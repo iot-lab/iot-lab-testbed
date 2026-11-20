@@ -1,0 +1,30 @@
+---
+# PoE through SNMP v2c, POWER-ETHERNET-MIB (RFC 3621) pethPsePortAdminEnable
+# The stack is the PSE group (1 on a switch alone).
+# The read-write community (switch.snmp_pwd) goes through POE_PASSWORD, out
+# of the process list.
+
+- name: Check action is supported on SNMP switches
+  ansible.builtin.assert:
+    that: poe_action in ['start', 'stop']
+    fail_msg: "Action '{{ poe_action }}' is not supported on snmp switches"
+  run_once: true
+
+- name: "{{ poe_action }} PoE on SNMP switches"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['python3', poe_control_script,
+         '--type', 'snmp',
+         '--switch', item.switch,
+         '--action', poe_action,
+         '--ports', item.ports | map('string') | join(' '),
+         '--stack', item.stack | string]
+      }}
+  environment:
+    POE_PASSWORD: "{{ (switch | default({})).snmp_pwd | default('') }}"
+  loop: "{{ switch_port_groups }}"
+  loop_control:
+    label: "{{ poe_action }} PoE on {{ item.switch }} stack {{ item.stack }}"
+  delegate_to: "{{ groups[inventory_hostname.split('.')[1] + '_host'][0] }}"
+  run_once: true

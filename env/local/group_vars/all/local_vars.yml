@@ -57,6 +57,8 @@ switch:
   cisco_pwd: "{{ local_switch.password | default('') }}"
   juniper_pwd: "{{ local_switch.password | default('') }}"
   tplink_pwd: "{{ local_switch.password | default('') }}"
+  # snmp: the read-write SNMP v2c community
+  snmp_pwd: "{{ local_switch.community | default(local_switch.password | default('')) }}"
 
 # site-command container: the site commands of the site manager (node power,
 # user images), on the servers network and on the nodes network (the

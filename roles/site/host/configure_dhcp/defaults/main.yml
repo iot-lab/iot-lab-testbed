@@ -14,6 +14,10 @@ brnodes_a8_srvtftp_ipaddr: "10.0.{{ brnodes_srv_subnet }}.195"
 # through the site host)
 dhcp_dns_server: "{{ hostvars[main_server]['services']['srvdns'] }}"
 
+# Fixed addresses of equipment of the nodes network that aren't nodes:
+# [{name: ..., hwaddr: ..., ipaddr: ...}] (local testbed: the PoE switch)
+dhcp_extra_hosts: []
+
 dhcp_config_path: "{{ iotlab_root }}/conf/dhcp/dhcpd.conf"
 dhcp_default_lease_time: 86400
 dhcp_max_lease_time: 86400

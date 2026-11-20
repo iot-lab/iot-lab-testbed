@@ -11,6 +11,13 @@
     name: python3-pexpect
     state: present
 
+# snmpset and snmpget of the switches of type snmp (POWER-ETHERNET-MIB)
+- name: Install the net-snmp tools (snmp switches)
+  ansible.builtin.apt:
+    name: snmp
+    state: present
+  when: (host.switch_type | default('')) == 'snmp'
+
 - name: Install poe_control.py on site host
   ansible.builtin.copy:
     src: "{{ poe_control_project_root }}/tools/poe_control/poe_control.py"

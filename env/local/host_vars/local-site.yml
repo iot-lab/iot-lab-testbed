@@ -36,6 +36,13 @@ configure_sm_host_power: "{{ local_site_command_ipaddr }}"
 # DNS of the gateways: the dns container on the nodes network
 dhcp_dns_server: "{{ local_dns_nodes_ipaddr }}"
 
+# Management address of the PoE switch given by the DHCP of the testbed,
+# when power.switch.hwaddr is set (switch left in DHCP mode)
+dhcp_extra_hosts: >-
+  {{ [{'name': 'poe-switch', 'hwaddr': local_switch.hwaddr, 'ipaddr': local_switch.ip}]
+     if local_power_mode == 'poe' and local_switch.hwaddr | default('') | length > 0
+     else [] }}
+
 # nfs image with the tools of the experiment scripts (python3, python3-ldap,
 # mkfs.ext4, losetup: one disk per experiment) and the cleanup of the
 # leftover disks at its start; release_experiment refuses an older one

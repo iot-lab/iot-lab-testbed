@@ -46,6 +46,7 @@ local_switch_types:
   - sg350
   - juniper
   - tplink
+  - snmp
 # Archis of the open Linux nodes without gateway (open_linux_rootfs_targets
 # with gw_type none)
 local_poe_archis: >-

@@ -18,6 +18,7 @@ roles/nodes/switch/tasks/
     cisco.yml
     sg350.yml
     tplink.yml
+    snmp.yml        # POWER-ETHERNET-MIB (RFC 3621) through SNMP v2c
 ```
 
 The dispatch is driven by `switch_type`, which is declared per site in the
@@ -36,7 +37,12 @@ deployment).
 
 Because the type lives in the inventory, the same command works for any site:
 to start nodes you always run `start_nodes.yml`, regardless of whether the site
-uses a Juniper, Cisco, SG350 or TP-Link switch. Adding support for a new switch
+uses a Juniper, Cisco, SG350, TP-Link or SNMP switch.
+
+`snmp` is any switch of the POWER-ETHERNET-MIB: no CLI, `pethPsePortAdminEnable.<stack>.<port>` set through SNMP v2c, with the
+read-write community `switch.snmp_pwd` of the site (vault). The site host
+needs the net-snmp tools (`snmp` package, installed by
+`site/host/install_poe_control`). Adding support for a new switch
 model only requires a new `tasks/<type>.yml` file and the matching
 `switch_type` in the site group vars.
 
