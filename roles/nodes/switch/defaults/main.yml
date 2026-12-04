@@ -1,0 +1,12 @@
+---
+# poe_action: start | stop  (set by playbook via -e poe_action=start)
+poe_action: start
+
+# Path of poe_control.py on the site host (installed by site/host/install_poe_control)
+poe_control_script: /usr/local/bin/poe_control.py
+
+# Seconds to wait after a PoE start before checking the nodes
+poe_post_start_sleep: 5
+
+# Ping attempts per node when checking the nodes after a PoE start
+poe_ping_retries: 5

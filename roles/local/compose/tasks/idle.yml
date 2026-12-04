@@ -1,0 +1,19 @@
+---
+# Idle root filesystem of the open Linux nodes without gateway, set up by
+# setup_nodes once the nfs container runs: after the services are up, once
+# its NFS server has started
+- name: Idle root filesystem of the open Linux nodes without gateway
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - nfs
+      - python3
+      - /iotlab/images/start_stop_experiment/idle.py
+      - --all
+  register: local_idle
+  retries: 6
+  delay: 10
+  until: local_idle.rc == 0
+  changed_when: true
+  when: nodes | selectattr('gw_type', 'defined') | selectattr('gw_type', 'equalto', 'none') | list | length > 0

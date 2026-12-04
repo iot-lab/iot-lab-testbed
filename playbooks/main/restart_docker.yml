@@ -1,0 +1,8 @@
+---
+# Restart all docker compose services on the main server.
+#
+#   ansible-playbook playbooks/main/restart_docker.yml
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: common/restart_docker

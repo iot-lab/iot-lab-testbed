@@ -1,0 +1,13 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /testbed/index.html [L]
+</IfModule>
+<IfModule mod_headers.c>
+  # index.html names the hashed bundles: checked at each visit, or a browser
+  # keeps a previous version of the portal after a deployment
+  <FilesMatch "^index\.html$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

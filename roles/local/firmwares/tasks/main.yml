@@ -1,0 +1,19 @@
+---
+# Preset firmwares of the testbed manager (deployed by main/configure_www on
+# the testbed, no www container here)
+- name: Create preset firmwares directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/testbed-manager/experiments/firmwares"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+
+- name: Deploy preset firmwares
+  ansible.builtin.copy:
+    src: "{{ testbed_root }}/roles/main/configure_www/files/firmwares/"
+    dest: "{{ data_root_path }}/testbed-manager/experiments/firmwares/"
+    owner: "1000"
+    group: "1000"
+    mode: "0644"
+    directory_mode: "0755"

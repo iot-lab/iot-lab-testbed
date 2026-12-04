@@ -1,0 +1,12 @@
+options {
+        directory "/var/cache/bind";
+
+        forwarders {
+                {{ host.dns_ipaddr }};
+        };
+
+        allow-query { any; };
+
+        auth-nxdomain no;
+        listen-on-v6 { any; };
+};

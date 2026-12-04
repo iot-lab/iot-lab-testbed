@@ -1,0 +1,20 @@
+---
+# Compose file of the local testbed (main or site services), then the
+# services up. The project name is in the file (name:), so that the two
+# files of /iotlab are two projects.
+- name: Deploy the compose file
+  ansible.builtin.template:
+    src: "docker-compose.{{ local_compose_kind }}.yml.j2"
+    dest: "{{ docker_compose_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Start the services
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    state: present
+    remove_orphans: true
+    pull: "{{ local_compose_pull }}"

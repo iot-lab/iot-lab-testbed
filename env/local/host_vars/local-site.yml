@@ -1,0 +1,39 @@
+---
+# Site host of the local testbed (doc/LOCAL_TESTBED.md): site "local",
+# nodes <archi>-<id>.local.iotlab.internal
+main_server: local-main
+site_name: local
+docker_compose_path: "{{ iotlab_root }}/docker-compose.site.yml"
+
+host:
+  # this machine on the nodes network
+  ipaddr: "172.16.{{ local_nodes_srv_subnet }}.254"
+  # DNS of the open nodes: the dns container on the nodes network
+  dns_ipaddr: "{{ local_dns_nodes_ipaddr }}"
+  brservers_subnet: "{{ local_servers_subnet }}"
+  brnodes_subnet: "{{ local_nodes_subnet }}"
+  # PoE switch of the node power command (poe power mode)
+  switch_type: "{{ local_switch.type | default('none') if local_power_mode == 'poe' else 'none' }}"
+
+# No SSH frontend: no firewall, no user scripts (site manager HOST_SSH)
+guest:
+  srvssh: ""
+configure_sm_frontend_iface_override: none
+
+# Site services on the iotlab_default network of the main server
+services:
+  srveh: "192.168.{{ local_servers_subnet }}.193"
+  srvtftp: "192.168.{{ local_servers_subnet }}.195"
+  srvnfs: "192.168.{{ local_servers_subnet }}.196"
+  srvcron: "192.168.{{ local_servers_subnet }}.197"
+
+# Node power (poe power mode) and user images: the site-command container
+configure_sm_host_power: "{{ local_site_command_ipaddr }}"
+
+# DNS of the gateways: the dns container on the nodes network
+dhcp_dns_server: "{{ local_dns_nodes_ipaddr }}"
+
+docker_nfs_version: trixie-3
+# FastAPI site manager with the no frontend mode, same version as the dev
+# sites
+docker_sm_version: 2.0.0-rc1

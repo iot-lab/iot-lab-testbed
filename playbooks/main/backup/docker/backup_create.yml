@@ -1,0 +1,65 @@
+---
+- hosts: main_host
+  user: root
+  gather_facts: no
+  vars:
+    remote_backup_dir: '/iotlab/backup'
+    local_backup_dir: '~/backups/iot-lab/{{ platform }}/main'
+
+  tasks:
+
+    - name: Create {{ local_backup_dir }} local dir with 0700
+      ansible.builtin.file:
+        path: '{{ local_backup_dir }}/{{ item }}'
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      with_items:
+        - /etc/ssh/
+        - /etc/openvpn/
+        - /iotlab/backup/
+        - /iotlab/data/testbed-manager/experiments
+        - /iotlab/data/oar-postgres/pgdata
+  
+    - name: Create {{ remote_backup_dir }} remote dir with 0700
+      ansible.builtin.file:
+        path: '{{ remote_backup_dir }}/{{ item }}'
+        state: directory
+        mode: '0700'
+      with_items:
+        - /ldap
+
+    - name: Dump LDAP database 
+      ansible.builtin.shell: 'docker exec -it ldap slapcat > /iotlab/backup/ldap/ldap.ldif'
+
+    - name: Download LDAP backup
+      ansible.builtin.fetch:
+        src: /iotlab/backup/ldap/ldap.ldif
+        dest: '{{ local_backup_dir }}/iotlab/backup/ldap/ldap.ldif'
+        flat: yes
+
+    - name: Dump OAR database 
+      ansible.builtin.shell: 'docker exec -it oar-postgres pg_dump -Fc -U oar -f /var/lib/postgresql/data/oar-backup.db' 
+
+    - name: Download OAR backup
+      ansible.builtin.fetch:
+        src: /iotlab/data/oar-postgres/pgdata/oar-backup.db
+        dest: '{{ local_backup_dir }}/iotlab/data/oar-postgres/pgdata/oar-backup.db'
+        flat: yes
+    
+    - name: Download SSH, OpenVPN, experiments setups configuration and data files
+      ansible.posix.synchronize:
+        src: '{{ item }}'
+        dest_port: 2222
+        dest: '{{ local_backup_dir }}/{{ item }}'
+        mode: pull
+        delete: yes
+        archive: yes
+        rsync_opts:
+          - "--no-motd"
+      with_items:
+        - /etc/ssh/
+        - /etc/openvpn/ 
+        - /iotlab/data/testbed-manager/experiments/
+
+

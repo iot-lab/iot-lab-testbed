@@ -1,0 +1,41 @@
+---
+- name: Debug node inventory
+  ansible.builtin.include_tasks: debug_inventory.yml
+  when: dhcp_debug | bool
+
+# node_custom and node_rpi3 share the open node range of the custom nodes
+# (nodes_archi): the same id in both would give two nodes the same address
+- name: Check the ids of the open Linux nodes of the custom range
+  ansible.builtin.assert:
+    that: shared_ids | length == 0
+    fail_msg: >-
+      node_custom and node_rpi3 nodes with the same node_id on {{ site_name }}:
+      {{ shared_ids | join(', ') }} (same address in 10.0.x)
+    quiet: true
+  vars:
+    custom_group: "{{ site_name ~ '_nodes_node_custom' }}"
+    rpi3_group: "{{ site_name ~ '_nodes_node_rpi3' }}"
+    custom_ids: >-
+      {{ (groups[custom_group] | default([])) | map('extract', hostvars, ['node_properties', 'node_id'])
+         | map('string') | list }}
+    rpi3_ids: >-
+      {{ (groups[rpi3_group] | default([])) | map('extract', hostvars, ['node_properties', 'node_id'])
+         | map('string') | list }}
+    shared_ids: "{{ custom_ids | intersect(rpi3_ids) }}"
+
+- name: Create dhcp config directory
+  ansible.builtin.file:
+    path: "{{ dhcp_config_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Deploy dhcpd.conf
+  ansible.builtin.template:
+    src: dhcpd.conf.j2
+    dest: "{{ dhcp_config_path }}"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart dhcp

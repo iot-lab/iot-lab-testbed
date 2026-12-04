@@ -1,0 +1,5 @@
+---
+# gateway_rootfs_nodes, gateway_rootfs_by_ip: gateways booting a root
+# filesystem image (doc/GATEWAY_ROOTFS.md)
+dependencies:
+  - role: site/host/rootfs_images_nodes

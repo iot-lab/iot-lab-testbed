@@ -1,0 +1,153 @@
+---
+# Apply the node inventory of a site: DNS, DHCP, netboot, node configuration
+# trees and OAR resources. Run it after editing
+# env/<env>/hosts/resources/<site>/nodes-properties.yml (and nodes-alias.yml).
+#
+#   ansible-playbook playbooks/nodes/add_nodes.yml -e target_site=site1
+#
+# Everything is regenerated from the inventory, so this is also how node
+# properties (coordinates, archi, midspan port, ...) are updated. See
+# doc/ADD_NODES.md.
+#
+# Skip the testbed manager cache refresh (e.g. credentials not available):
+#   -e nodes_refresh_api=false
+
+- name: Node configuration on the site host
+  hosts: "{{ target_site | default('undefined') }}_host"
+  gather_facts: false
+  pre_tasks:
+    - name: Assert target_site is defined
+      ansible.builtin.assert:
+        that:
+          - target_site is defined
+          - (target_site ~ '_nodes') in groups
+        fail_msg: >-
+          target_site must be a site name whose nodes are in the inventory,
+          e.g: -e target_site=site1
+      run_once: true
+      delegate_to: localhost
+      tags:
+        - always
+
+    - name: Report the nodes of the site
+      ansible.builtin.debug:
+        msg: >-
+          {{ groups[target_site ~ '_nodes'] | length }} nodes in
+          {{ target_site }}_nodes,
+          {{ groups[target_site ~ '_nodes_alias'] | default([]) | length }} aliases
+      run_once: true
+
+  roles:
+    - role: site/host/configure_dhcp
+      tags:
+        - configure_dhcp
+    - role: site/host/configure_rpi_netboot
+      tags:
+        - configure_rpi_netboot
+    - role: site/host/setup_nodes
+      tags:
+        - setup_nodes
+
+- name: DNS zones and OAR resources on the main server
+  hosts: main_host
+  gather_facts: false
+  vars:
+    nodes_refresh_api: true
+  pre_tasks:
+    # Needed by every task of this play, including when only some tags are
+    # selected (--tags refresh_api, --tags verify, ...)
+    - name: Resolve the main server of the site
+      ansible.builtin.set_fact:
+        nodes_site_main_server: >-
+          {{ hostvars[groups[target_site ~ '_host'][0]]['main_server'] }}
+      tags:
+        - always
+
+  roles:
+    # The zone file of this site only (its nodes and aliases): the zones of
+    # the other sites of this main server are left as they are. The role
+    # restarts the dns container when a file changes.
+    - role: main/install_bind
+      vars:
+        bind_zone_sites:
+          - "{{ target_site }}"
+      when: inventory_hostname == nodes_site_main_server
+      tags:
+        - install_bind
+    # Registers the resources missing from OAR and updates the properties of
+    # those already registered, for this site only.
+    - role: main/setup_oar_resources
+      vars:
+        oar_register_site: "{{ target_site }}"
+      when: inventory_hostname == nodes_site_main_server
+      tags:
+        - setup_oar_resources
+
+  tasks:
+    # PUT /api/nodes reloads the testbed manager node cache and asks every
+    # site manager to reload its own node properties from OAR; without it the
+    # new nodes show up only after NODE_CACHE_TTL_SECONDS (10 min).
+    - name: Refresh the testbed manager node properties
+      ansible.builtin.uri:
+        url: "https://{{ www_server }}/api/nodes"
+        method: PUT
+        user: webportal
+        password: "{{ ldap.webportal_passwd }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+        status_code: [200, 204]
+      register: nodes_api_refresh
+      failed_when: false
+      no_log: "{{ nodes_no_log | default(true) }}"
+      when:
+        - inventory_hostname == nodes_site_main_server
+        - nodes_refresh_api | bool
+        - not ansible_check_mode
+      tags:
+        - refresh_api
+
+    - name: Report the testbed manager refresh
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'node properties refreshed'
+             if (nodes_api_refresh.status | default(0)) in [200, 204]
+             else 'refresh failed (HTTP ' ~ (nodes_api_refresh.status | default('-')) ~ ': '
+                  ~ (nodes_api_refresh.json.message | default('', true)
+                     | default(nodes_api_refresh.content | default('', true), true)
+                     | default('empty body', true))
+                  ~ '), the cache expires on its own within 10 minutes' }}
+      when:
+        - inventory_hostname == nodes_site_main_server
+        - nodes_refresh_api | bool
+        - not ansible_check_mode
+      tags:
+        - refresh_api
+
+    # Read-only checks, also run in check mode
+    - name: Get the OAR resources of the site
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ oar_container_frontend | default('oar-frontend') }}"
+          - bash
+          - "-c"
+          - "oarnodes --sql \"site='{{ target_site }}'\" -J"
+      register: nodes_oarnodes
+      changed_when: false
+      check_mode: false
+      when: inventory_hostname == nodes_site_main_server
+      tags:
+        - verify
+
+    - name: Report the OAR resources of the site
+      ansible.builtin.debug:
+        msg: >-
+          {{ (nodes_oarnodes.stdout | from_json).values()
+             | map(attribute='network_address') | unique | list | sort }}
+      when:
+        - inventory_hostname == nodes_site_main_server
+        - nodes_oarnodes.stdout | default('') is match('^\s*\{')
+      tags:
+        - verify

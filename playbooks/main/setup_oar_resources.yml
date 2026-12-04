@@ -1,0 +1,10 @@
+---
+# Create OAR properties and register node resources from inventory.
+#
+#   ansible-playbook playbooks/main/setup_oar_resources.yml
+#   ansible-playbook playbooks/main/setup_oar_resources.yml --tags create_properties
+#   ansible-playbook playbooks/main/setup_oar_resources.yml --tags register_resources
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: main/setup_oar_resources

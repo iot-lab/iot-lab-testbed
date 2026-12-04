@@ -1,0 +1,10 @@
+---
+# Bootstrap initial SSH access on a fresh host (port 22 → port 2222).
+# Usage: ansible-playbook playbooks/bootstrap_admin_ssh.yml -e "target_host=main-host"
+- hosts: "{{ target_host }}"
+  gather_facts: false
+  vars:
+    ansible_port: 22
+  roles:
+    - role: common/configure_admin_ssh
+

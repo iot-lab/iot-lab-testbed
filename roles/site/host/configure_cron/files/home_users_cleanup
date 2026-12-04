@@ -1,0 +1,79 @@
+#! /usr/bin/env python
+# -*- coding:utf-8 -*
+""" Homedir cleanup of old experiment data
+
+Deletion :
+    We list all directories with path
+    (/iotlab/users/<user>/.iot-lab/<experiment_id>) on filesystem
+    If
+"""
+
+import argparse
+import glob
+import os
+import shutil
+import sys
+from datetime import datetime, timedelta
+
+
+def get_size(start_path='.'):
+    total_size = 0
+    for dirpath, dirnames, filenames in os.walk(start_path):
+        for f in filenames:
+            fp = os.path.join(dirpath, f)
+            total_size += os.path.getsize(fp)
+    return total_size
+
+
+QUOTA = 2 * 1024 ** 3  # 2 Gigabytes
+MONTH = timedelta(days=31)
+EXP_USERS = "/iotlab/users/*/.iot-lab/*"
+
+
+def should_delete(exp_dir, dir_size, dir_age):
+    # delete the big experiment directories that are older than 1 month
+    if dir_size > QUOTA and dir_age > MONTH:
+        print('BIG & >1 month: %s' % exp_dir)
+        return True
+    # delete the experiment dir that are older than 6 months
+    if dir_age > 6*MONTH:
+        print('>6 months     : %s' % exp_dir)
+        return True
+    else:
+        # do nothing, not enough time after announce
+        pass
+
+
+def main(dry):
+    now = datetime.utcnow()
+    links = []
+    for exp_dir in glob.glob(EXP_USERS):
+        if os.path.islink(exp_dir):
+            links.append(exp_dir)
+            continue
+
+        ctime = os.stat(exp_dir).st_ctime
+        dt_ctime = datetime.utcfromtimestamp(ctime)
+        dir_age = now - dt_ctime
+        dir_size = get_size(exp_dir)
+        if not should_delete(exp_dir, dir_size, dir_age):
+            continue
+        if not dry:
+            print 'deleting %s... ' % exp_dir,
+            if os.path.isdir(exp_dir):
+                shutil.rmtree(exp_dir)
+            elif os.path.isfile(exp_dir):
+                os.remove(exp_dir)
+            print 'ok'
+
+    for link in links:
+        if not os.path.isdir(link):
+            os.unlink(link)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--dry', action='store_true', required=False)
+    args = parser.parse_args()
+    now = datetime.utcnow()
+    main(args.dry)

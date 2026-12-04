@@ -1,0 +1,9 @@
+{# Names of the nodes and of their aliases, block of /etc/hosts #}
+{% for item in nodes | sort(attribute='group,node_id') %}
+{% set archi_cfg = nodes_archi[item.group] %}
+{% set node_id = item.node_id | int %}
+{% set name = item.group | replace('_', '-') ~ '-' ~ node_id %}
+{% set third = local_nodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256 %}
+{% set alias = (' ' ~ item.alias ~ '.' ~ site_name ~ '.' ~ dns.domain ~ ' ' ~ item.alias) if item.alias is defined else '' %}
+{{ archi_cfg.subnet }}.{{ third }}.{{ node_id % 256 }} {{ name }}.{{ site_name }}.{{ dns.domain }} {{ name }}{{ alias }}
+{% endfor %}

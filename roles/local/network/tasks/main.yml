@@ -1,0 +1,88 @@
+---
+# Nodes network of the local testbed on this machine (doc/LOCAL_TESTBED.md):
+# a NetworkManager bridge with the nodes interface as its only port and the
+# router addresses of the nodes, the macvlan Docker network of the services
+# on it, forwarding and NAT for the nodes, the node names in /etc/hosts.
+# Nothing else of the network configuration of this machine is changed.
+
+- name: Create the nodes bridge
+  community.general.nmcli:
+    conn_name: "{{ local_nm_bridge_connection }}"
+    type: bridge
+    ifname: "{{ local_nodes_bridge }}"
+    stp: false
+    ip4:
+      - "{{ local_nodes_gw_ipaddr }}/21"
+      - "{{ local_nodes_a8_gw_ipaddr }}/21"
+    never_default4: true
+    ip6:
+      - "{{ ipv6.brnodes_ipaddr6 }}/64"
+    autoconnect: true
+    state: present
+
+- name: Make the nodes interface the port of the bridge
+  community.general.nmcli:
+    conn_name: "{{ local_nm_port_connection }}"
+    type: ethernet
+    ifname: "{{ nodes_interface }}"
+    slave_type: bridge
+    # the bridge by its interface: NetworkManager 1.54 looks the controller
+    # of a port up by interface name or UUID, not by connection name
+    master: "{{ local_nodes_bridge }}"
+    autoconnect: true
+    state: present
+
+- name: Activate the bridge and its port
+  community.general.nmcli:
+    conn_name: "{{ item }}"
+    state: up
+  loop:
+    - "{{ local_nm_bridge_connection }}"
+    - "{{ local_nm_port_connection }}"
+
+- name: Find docker
+  ansible.builtin.command:
+    cmd: sh -c 'command -v docker'
+  register: local_docker_path
+  changed_when: false
+
+- name: Deploy the network script
+  ansible.builtin.template:
+    src: iotlab-local-net.j2
+    dest: "{{ local_net_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the network service
+  ansible.builtin.template:
+    src: iotlab-local-net.service.j2
+    dest: /etc/systemd/system/iotlab-local-net.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the network service
+  ansible.builtin.systemd_service:
+    name: iotlab-local-net.service
+    enabled: true
+    daemon_reload: true
+
+# At each run, not only when the script changes: playbooks/local/stop.yml
+# removes the Docker network and the rules
+- name: Apply the network now (the services need the Docker network)
+  ansible.builtin.command:
+    cmd: "{{ local_net_script }}"
+  register: local_net_apply
+  changed_when: local_net_apply.stdout | length > 0
+
+- name: Check the Docker network of the nodes
+  ansible.builtin.command:
+    cmd: docker network inspect iotlab_nodes
+  changed_when: false
+
+- name: Write the node names in /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "{{ local_hosts_marker }}"
+    block: "{{ lookup('ansible.builtin.template', 'hosts.j2') }}"

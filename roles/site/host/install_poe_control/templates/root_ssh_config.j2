@@ -1,0 +1,10 @@
+# Managed by Ansible - do not edit manually
+# PoE switches on the management subnet are old Cisco/SG350 gear that only
+# speaks legacy SSH algorithms modern OpenSSH clients disable by default.
+Host 192.168.{{ host.brservers_subnet }}.*
+    User root
+    IdentityAgent none
+    KexAlgorithms +diffie-hellman-group1-sha1
+    HostKeyAlgorithms +ssh-rsa
+    PubkeyAcceptedAlgorithms +ssh-rsa
+    Ciphers +aes128-cbc

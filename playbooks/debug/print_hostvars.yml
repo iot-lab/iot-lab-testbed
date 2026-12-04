@@ -1,0 +1,10 @@
+---
+- hosts: all
+  user: root
+  gather_facts: no
+
+  tasks:
+    - name: Print {{ inventory_hostname }} variables
+      debug:
+        msg: "''' {{ ansible_host }} ''' = '''{{ hostvars[ansible_host] | to_nice_json }}'''"
+

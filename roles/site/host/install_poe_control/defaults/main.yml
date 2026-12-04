@@ -1,0 +1,10 @@
+---
+poe_control_script: /usr/local/bin/poe_control.py
+# Power command of the open Linux nodes not behind a gateway (gw_type none,
+# Jetson, Raspberry Pi), forced command of the site manager key
+# (doc/OPEN_LINUX_ROOTFS.md)
+node_power_script: /usr/local/bin/iotlab-node-power
+node_power_conf_dir: /etc/iotlab
+# host.brnodes_subnet overrides the derived value (e.g. 64, legacy
+# addressing), as in setup_nodes: addresses of the nodes in the power table
+node_power_brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"

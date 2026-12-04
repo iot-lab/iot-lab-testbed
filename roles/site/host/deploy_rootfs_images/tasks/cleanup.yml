@@ -1,0 +1,62 @@
+---
+# Remove the versions that no tag points to anymore, keeping the
+# rootfs_images_keep most recent ones (rollback). A gateway still running
+# a removed version loses its root filesystem: only run this once the
+# gateways have rebooted on the current versions. The open Linux versions
+# mounted as lower layer of an experiment overlay (nfs container) are kept.
+
+# The nfs container sees the images in /iotlab/oci, the version is the
+# last component of the lower directory
+- name: List the open Linux versions used by running experiments
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      docker exec nfs findmnt -rn -t overlay -o OPTIONS \
+          | tr ',' '\n' | sed -n 's|^lowerdir=/iotlab/oci/.*/||p' | sort -u
+    executable: /bin/bash
+  register: rootfs_images_in_use
+  changed_when: false
+  # read only, also in check mode
+  check_mode: false
+
+- name: Remove the unused root filesystem versions
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      in_use="{{ rootfs_images_in_use.stdout_lines | join(' ') }}"
+      while read -r dir tftp_dir; do
+          for flavour_dir in "$dir"/*/; do
+              [ -d "$flavour_dir" ] || continue
+              flavour=$(basename "$flavour_dir")
+              flavour_dir="$dir/$flavour"
+              referenced=$(find "$flavour_dir" -mindepth 1 -maxdepth 1 -type l -printf '%l\n' | sort -u)
+              unused=0
+              for version in $(find "$flavour_dir" -mindepth 1 -maxdepth 1 -type d ! -name '*.tmp' -printf '%T@ %f\n' \
+                               | sort -rn | cut -d' ' -f2); do
+                  if printf '%s\n' "$referenced" | grep -qxF "$version"; then
+                      continue
+                  fi
+                  if printf '%s\n' $in_use | grep -qxF "$version"; then
+                      echo "keeping $flavour_dir/$version (running experiment)"
+                      continue
+                  fi
+                  unused=$((unused + 1))
+                  if [ "$unused" -le {{ rootfs_images_keep | int }} ]; then
+                      continue
+                  fi
+                  echo "removing $flavour_dir/$version"
+                  rm -rf "$flavour_dir/$version" "$tftp_dir/$flavour/$version"
+              done
+          done
+      done <<'DIRS'
+      {% for kind in rootfs_images_kinds.values() %}
+      {{ kind.dir }} {{ kind.tftp_dir }}
+      {% endfor %}
+      DIRS
+    executable: /bin/bash
+  register: rootfs_images_cleanup_result
+  changed_when: "'removing' in rootfs_images_cleanup_result.stdout"
+
+- name: Report the removed versions
+  ansible.builtin.debug:
+    msg: "{{ rootfs_images_cleanup_result.stdout_lines | default([]) or 'nothing to remove' }}"

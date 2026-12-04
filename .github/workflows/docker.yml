@@ -1,0 +1,64 @@
+name: docker
+
+# Build the Docker images of the services (docker/README.md), one job per
+# image, when their sources change. Nothing is pushed, except the site
+# command image when a tag is pushed.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+    paths:
+      - "docker/**"
+      - ".github/workflows/docker.yml"
+  pull_request:
+    paths:
+      - "docker/**"
+      - ".github/workflows/docker.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - apache2
+          - cron
+          - dhcp
+          - ldap
+          - nfs
+          - oar-api
+          - oar-frontend
+          - oar-server
+          - site-command
+          - tftp
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build fitiotlab/iot-lab-${{ matrix.image }}
+        run: make -C docker ${{ matrix.image }} TAG=ci
+
+  publish-site-command:
+    # Tag pushes only; the image tag is the git tag.
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push fitiotlab/iot-lab-site-command
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/site-command
+          push: true
+          tags: fitiotlab/iot-lab-site-command:${{ github.ref_name }}

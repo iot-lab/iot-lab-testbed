@@ -1,0 +1,14 @@
+---
+# Show LLDP neighbors on Juniper site switches.
+# Scope with --limit <site>_nodes (e.g. --limit site1_nodes).
+#
+# Example:
+#   ansible-playbook playbooks/nodes/switch/show_lldp_neighbors.yml --limit site1_nodes
+- hosts: nodes
+  user: root
+  gather_facts: false
+  any_errors_fatal: false
+  vars:
+    poe_action: lldp
+  roles:
+    - role: nodes/switch

@@ -1,0 +1,127 @@
+---
+# Custom-archi nodes (e.g. zigduino) are inventoried under their raw
+# "custom-X" hostname
+- name: Build alias lookup for custom nodes
+  ansible.builtin.set_fact:
+    oar_alias_lookup: >-
+      {%- set lookup = {} -%}
+      {%- set alias_group = register_site_name ~ '_nodes_alias' -%}
+      {%- if alias_group in groups -%}
+      {%- for alias_host in groups[alias_group] -%}
+      {%- set real_host = hostvars[alias_host].ansible_host | default('') -%}
+      {%- if real_host -%}
+      {%- set _ = lookup.update({real_host: alias_host}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {{ lookup }}
+
+# Add resources not yet registered in OAR
+- name: Add new OAR resource
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - >-
+        oarnodesetting -a -h {{ oar_name }} -p deploy='YES' -p site='{{ register_site_name }}'
+        {%- set cn_type = hostvars[node]['node_properties']['cn_type'] | default(oar_node_properties_defaults.cn_type, true) -%}
+        {%- set cn_type_defaults = {'power_consumption': ('1' if cn_type == 'iotlab' else '0'), 'radio_sniffing': ('1' if cn_type == 'iotlab' else '0'), 'power_control': ('1' if cn_type == 'iotlab' else '0')} -%}
+        {%- set node_props = oar_node_properties_defaults | combine(cn_type_defaults) | combine(hostvars[node]['node_properties'] | default({})) -%}
+        {%- set node_props = node_props | combine({'gpio': node_props.gpios | default([]) | length | string}) -%}
+        {%- for prop in oar_properties_node -%}
+        {%- set val = node_props[prop] | default('0' if prop in oar_properties_int else '') | string -%}
+        {%- if val %} -p {{ prop }}='{{ val }}'
+        {%- elif prop in ['circuit_name', 'mobility_type'] %} -p {{ prop }}=' '
+        {%- endif -%}
+        {%- endfor %}
+  vars:
+    oar_name: "{{ oar_alias_lookup[node] | default(node) }}"
+  loop: "{{ groups[register_nodes_group] }}"
+  loop_control:
+    loop_var: node
+  when:
+    - oar_name not in oar_registered
+    - node not in (groups[register_site_name ~ '_nodes_node_a8'] | default([]))
+  changed_when: true
+
+# Update properties for already registered resources
+- name: Update OAR resource properties
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - >-
+        oarnodesetting -h {{ oar_name }} -p deploy='YES' -p site='{{ register_site_name }}'
+        {%- set cn_type = hostvars[node]['node_properties']['cn_type'] | default(oar_node_properties_defaults.cn_type, true) -%}
+        {%- set cn_type_defaults = {'power_consumption': ('1' if cn_type == 'iotlab' else '0'), 'radio_sniffing': ('1' if cn_type == 'iotlab' else '0'), 'power_control': ('1' if cn_type == 'iotlab' else '0')} -%}
+        {%- set node_props = oar_node_properties_defaults | combine(cn_type_defaults) | combine(hostvars[node]['node_properties'] | default({})) -%}
+        {%- set node_props = node_props | combine({'gpio': node_props.gpios | default([]) | length | string}) -%}
+        {%- for prop in oar_properties_node -%}
+        {%- set val = node_props[prop] | default('0' if prop in oar_properties_int else '') | string -%}
+        {%- if val %} -p {{ prop }}='{{ val }}'
+        {%- elif prop in ['circuit_name', 'mobility_type'] %} -p {{ prop }}=' '
+        {%- endif -%}
+        {%- endfor %}
+  vars:
+    oar_name: "{{ oar_alias_lookup[node] | default(node) }}"
+  loop: "{{ groups[register_nodes_group] }}"
+  loop_control:
+    loop_var: node
+  when:
+    - oar_name in oar_registered
+    - node not in (groups[register_site_name ~ '_nodes_node_a8'] | default([]))
+  changed_when: true
+
+# Delete resources present in OAR but no longer in inventory
+- name: Build list of obsolete OAR nodes
+  ansible.builtin.set_fact:
+    oar_obsolete: >-
+      {%- set obsolete = [] -%}
+      {%- set raw_nodes = groups[register_nodes_group] | difference(groups[register_site_name ~ '_nodes_node_a8'] | default([])) -%}
+      {%- set site_nodes = [] -%}
+      {%- for raw_node in raw_nodes -%}
+        {%- set _ = site_nodes.append(oar_alias_lookup[raw_node] | default(raw_node)) -%}
+      {%- endfor -%}
+      {%- for rid, node in oar_nodes.items() -%}
+        {%- if ('.' ~ register_site_name ~ '.') in node.network_address and node.network_address not in site_nodes -%}
+          {%- set _ = obsolete.append({'network_address': node.network_address, 'resource_id': node.resource_id}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ obsolete }}
+
+- name: Set obsolete OAR resource to Dead
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "oarnodesetting -s Dead -h {{ item.network_address }}"
+  loop: "{{ oar_obsolete }}"
+  when: oar_obsolete | length > 0
+  changed_when: true
+
+- name: Wait before removing Dead resources
+  ansible.builtin.pause:
+    seconds: 2
+  when: oar_obsolete | length > 0
+
+- name: Remove obsolete OAR resource
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "oarremoveresource {{ item.resource_id }}"
+  loop: "{{ oar_obsolete }}"
+  when: oar_obsolete | length > 0
+  changed_when: true

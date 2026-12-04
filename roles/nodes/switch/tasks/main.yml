@@ -1,0 +1,94 @@
+---
+# Build the per-switch, per-stack port groups from node_properties in
+# hostvars. Only nodes with a midspan_ip (i.e. PoE-managed) are included,
+# and not those out of production (production: NO): their switch ports
+# can be stale and belong to other nodes now (e.g. ports of retired A8
+# nodes reused by custom and m3 gateways).
+# Ports must be grouped by stack member: the same port numbers exist on
+# every member of a stacked switch.
+# Result structure: [ {switch: <ip>, stack: M, ports: [N, ...]}, ... ]
+
+# The regex backreference must be templated in a var: inside an assert
+# expression Jinja would parse '\1' as the \x01 control character.
+- name: Check all selected nodes are on the same site
+  vars:
+    play_sites: >-
+      {{ ansible_play_hosts
+         | map('regex_replace', '^[^.]+\.([^.]+)\..*', '\1')
+         | unique | list }}
+  ansible.builtin.assert:
+    that: play_sites | length == 1
+    fail_msg: >-
+      Switch playbooks drive one site at a time,
+      use --limit <site>_nodes
+  run_once: true
+
+# Alias hosts (e.g. samr21-1 -> custom-1) point to the real node through
+# ansible_host and carry no node_properties of their own: resolve through it.
+- name: Compute per-switch port groups from selected nodes
+  ansible.builtin.set_fact:
+    switch_port_groups: >-
+      {%- set acc = {} -%}
+      {%- for host in ansible_play_hosts -%}
+        {%- set own = hostvars[host].get('node_properties', {}) -%}
+        {%- set target = hostvars[host].get('ansible_host', '') -%}
+        {%- set props = own if own
+            else (hostvars[target].get('node_properties', {})
+                  if target in hostvars else {}) -%}
+        {%- set ip = props.get('midspan_ip', '') -%}
+        {%- set port = props.get('midspan_port', '') -%}
+        {%- set stack = props.get('midspan_stack', '1') -%}
+        {%- if ip and port and props.get('production', '') != 'NO' -%}
+          {%- set key = ip ~ '/' ~ stack -%}
+          {%- if key not in acc -%}
+            {%- set _ = acc.update({key: {'switch': ip, 'stack': stack | int, 'ports': []}}) -%}
+          {%- endif -%}
+          {%- if port | int not in acc[key]['ports'] -%}
+            {%- set _ = acc[key]['ports'].append(port | int) -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ acc.values() | list }}
+  run_once: true
+
+- name: Run switch tasks for switch type {{ host.switch_type }}
+  ansible.builtin.include_tasks: "{{ host.switch_type }}.yml"
+  run_once: true
+
+- name: Wait for started nodes to boot
+  ansible.builtin.pause:
+    seconds: "{{ poe_post_start_sleep }}"
+  run_once: true
+  when: poe_action == 'start'
+
+- name: Check nodes answer to ping
+  vars:
+    poe_node_alias: "{{ hostvars[inventory_hostname].get('ansible_host', '') }}"
+    poe_node_props: >-
+      {{ hostvars[inventory_hostname].get('node_properties')
+         or (hostvars[poe_node_alias].get('node_properties', {})
+             if poe_node_alias in hostvars else {}) }}
+  ansible.builtin.command: ping -q -c 1 {{ inventory_hostname }}
+  delegate_to: "{{ groups[inventory_hostname.split('.')[1] + '_host'][0] }}"
+  register: poe_ping
+  until: poe_ping.rc == 0
+  retries: "{{ poe_ping_retries }}"
+  delay: 1
+  failed_when: false
+  changed_when: false
+  when:
+    - poe_action == 'start'
+    - poe_node_props.get('midspan_ip', '') != ''
+    - poe_node_props.get('production', '') != 'NO'
+
+- name: Report nodes not answering to ping
+  ansible.builtin.debug:
+    msg: >-
+      {{ ansible_play_hosts
+         | map('extract', hostvars)
+         | selectattr('poe_ping.rc', 'defined')
+         | selectattr('poe_ping.rc', 'ne', 0)
+         | map(attribute='inventory_hostname')
+         | list }}
+  run_once: true
+  when: poe_action == 'start'

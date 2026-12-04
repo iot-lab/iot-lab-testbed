@@ -1,0 +1,46 @@
+---
+- name: Check the streaming configuration
+  ansible.builtin.assert:
+    that:
+      - streaming_admin_token is defined
+      - streaming_gateway_networks | length > 0
+    fail_msg: >-
+      streaming_admin_token and streaming_gateway_networks are required
+
+- name: Create streaming directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ streaming_conf_path }}"
+    - "{{ streaming_data_path }}/vmstorage"
+
+# The proxy was named ingest-proxy until 2026-12-04 (dev only): its
+# environment file is replaced by streaming-proxy.env
+- name: Remove the environment file of the old name
+  ansible.builtin.file:
+    path: "{{ streaming_conf_path }}/ingest-proxy.env"
+    state: absent
+
+- name: Deploy streaming-proxy.env
+  ansible.builtin.template:
+    src: streaming-proxy.env.j2
+    dest: "{{ streaming_conf_path }}/streaming-proxy.env"
+    mode: "0600"
+
+- name: Deploy docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ streaming_conf_path }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Start the streaming services
+  community.docker.docker_compose_v2:
+    project_src: "{{ streaming_conf_path }}"
+    project_name: streaming
+    state: present
+    pull: always
+    remove_orphans: true
+  # the project directory does not exist yet on a first check run
+  when: not ansible_check_mode

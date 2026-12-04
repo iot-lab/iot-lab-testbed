@@ -1,0 +1,29 @@
+---
+install_kvm_guest_base_force_install: false
+
+kvm_osinfo_map:
+  buster: debian10
+  trixie: debiantesting
+
+kvm_country_cfg:
+  fr:
+    language: fr
+    country: FR
+    locale: fr_FR.UTF-8
+    mirror_country: fr
+    time_zone: Europe/Paris
+    keymap: fr-latin9
+  de:
+    language: de
+    country: DE
+    locale: de_DE.UTF-8
+    mirror_country: de
+    time_zone: Europe/Berlin
+    keymap: de-latin1
+  cl:
+    language: en
+    country: CL
+    locale: en_US.UTF-8
+    mirror_country: cl
+    time_zone: America/Santiago
+    keymap: pc105

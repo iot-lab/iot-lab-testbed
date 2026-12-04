@@ -1,0 +1,21 @@
+---
+# CoAP client of the users (aiocoap-client), e.g. for the CoAP servers of
+# the nodes behind a border router of the frontend (ethos_uhcpd.py,
+# otbr_agent.py), with DTLS (coaps://) through tinydtls
+# DTLSSocket, the tinydtls binding, is only published as sources: its build
+# runs autoreconf, and tinydtls needs the pkg.m4 macros of pkg-config
+- name: Install the build dependencies of DTLSSocket
+  ansible.builtin.apt:
+    name:
+      - autoconf
+      - build-essential
+      - pkg-config
+    state: present
+
+- name: Install aiocoap with DTLS support
+  ansible.builtin.pip:
+    name:
+      - "aiocoap[tinydtls]=={{ aiocoap_version }}"
+      - "DTLSSocket=={{ dtlssocket_version }}"
+    executable: pip3
+    extra_args: "{{ pip_extra_args | default('') }}"

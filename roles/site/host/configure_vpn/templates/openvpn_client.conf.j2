@@ -1,0 +1,18 @@
+client
+dev tun
+proto udp
+remote {{ main_host }} 1194
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+ca ca.crt
+cert {{ vpn_cert_name }}.crt
+key {{ vpn_cert_name }}.key
+remote-cert-tls server
+cipher AES-256-CBC
+comp-lzo
+
+verb 3
+log-append /var/log/openvpn/client.log
+status /var/log/openvpn/client-status.log

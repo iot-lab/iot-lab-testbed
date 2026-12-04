@@ -1,0 +1,89 @@
+---
+- name: Build DNS sites list from inventory
+  ansible.builtin.set_fact:
+    dns_sites: >-
+      {%- set sites = [] -%}
+      {%- set main_guests = [] -%}
+      {#- services may hold non-address entries (e.g. a password from the
+          vault): keep the dotted quads only -#}
+      {%- for name, ip in services.items() if (ip | string).split('.') | length == 4 -%}
+        {%- set octets = (ip | string).split('.') -%}
+        {%- set _ = main_guests.append({'name': name, 'ip': ip, 'ip_net': octets[3], 'brservers_subnet': host.brservers_subnet | int}) -%}
+      {%- endfor -%}
+      {%- set _ = sites.append({'site_name': site_name, 'host_ipaddr': host.ipaddr, 'brservers_subnet': host.brservers_subnet | int, 'guests': main_guests}) -%}
+      {%- for site_host in groups['sites'] if hostvars[site_host]['main_server'] == inventory_hostname -%}
+        {%- set hvars = hostvars[site_host] -%}
+        {%- set guests = [] -%}
+        {%- set site_ips = (hvars.guest | default({})) | combine(hvars.services | default({})) -%}
+        {%- for gname, gip in site_ips.items() if (gip | string).split('.') | length == 4 -%}
+          {%- set octets = (gip | string).split('.') -%}
+          {%- set _ = guests.append({'name': gname, 'ip': gip, 'ip_net': octets[3]}) -%}
+        {%- endfor -%}
+        {%- set brnodes_sub = (hvars.host.brnodes_subnet | default(hvars.host.brservers_subnet | int * 8)) | int -%}
+        {%- set site_entry = {'site_name': hvars.site_name, 'host_ipaddr': hvars.host.ipaddr, 'brservers_subnet': hvars.host.brservers_subnet | int, 'brnodes_subnet': brnodes_sub, 'guests': guests} -%}
+        {%- set _ = sites.append(site_entry) -%}
+      {%- endfor -%}
+      {{ sites }}
+
+- name: Debug dns_sites inventory
+  ansible.builtin.include_tasks: debug_inventory.yml
+  when: bind_debug | bool
+
+- name: Create bind config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ conf_root_path }}/bind/conf/iotlab"
+    - "{{ conf_root_path }}/bind/cache"
+
+- name: Deploy named.conf (static)
+  ansible.builtin.copy:
+    src: named.conf
+    dest: "{{ conf_root_path }}/bind/conf/named.conf"
+
+- name: Deploy named.conf.logging (static)
+  ansible.builtin.copy:
+    src: named.conf.logging
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/named.conf.logging"
+
+- name: Deploy named.conf.options
+  ansible.builtin.template:
+    src: named.conf.options.j2
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/named.conf.options"
+
+- name: Deploy named.conf.local
+  ansible.builtin.template:
+    src: named.conf.local.j2
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/named.conf.local"
+  notify: Restart dns
+
+- name: Deploy reverse zone 192.168.x.x
+  ansible.builtin.template:
+    src: db.168.192.in-addr.arpa.j2
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/db.168.192.in-addr.arpa"
+  notify: Restart dns
+
+- name: Deploy reverse zone 172.16.x.x
+  ansible.builtin.template:
+    src: db.16.172.in-addr.arpa.j2
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/db.16.172.in-addr.arpa"
+  notify: Restart dns
+
+- name: Deploy reverse zone 10.0.x.x
+  ansible.builtin.template:
+    src: db.0.10.in-addr.arpa.j2
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/db.0.10.in-addr.arpa"
+  notify: Restart dns
+
+- name: Deploy per-site zone files
+  ansible.builtin.template:
+    src: db.bind.j2
+    dest: "{{ conf_root_path }}/bind/conf/iotlab/db.{{ item.site_name }}.{{ dns.domain }}"
+  loop: >-
+    {{ dns_sites | selectattr('site_name', 'in', bind_zone_sites) | list
+       if bind_zone_sites | length > 0 else dns_sites }}
+  loop_control:
+    label: "db.{{ item.site_name }}.{{ dns.domain }}"
+  notify: Restart dns

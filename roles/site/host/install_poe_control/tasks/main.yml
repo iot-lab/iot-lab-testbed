@@ -1,0 +1,46 @@
+---
+# role_path is roles/site/host/install_poe_control, so four levels up is the
+# repository root regardless of how the playbook or inventory is invoked.
+- name: Resolve project root
+  ansible.builtin.set_fact:
+    poe_control_project_root: "{{ lookup('pipe', 'realpath ' + role_path + '/../../../..') }}"
+  delegate_to: localhost
+
+- name: Install pexpect (required by poe_control.py)
+  ansible.builtin.apt:
+    name: python3-pexpect
+    state: present
+
+- name: Install poe_control.py on site host
+  ansible.builtin.copy:
+    src: "{{ poe_control_project_root }}/tools/poe_control/poe_control.py"
+    dest: "{{ poe_control_script }}"
+    mode: "0755"
+
+# Cisco/SG350 switches only speak legacy SSH algorithms; poe_control.py
+# already passes them on the command line, this lets manual/interactive
+# `ssh root@192.168.x.y` from the site host work the same way.
+- name: Deploy root SSH client config for legacy PoE switches
+  ansible.builtin.template:
+    src: root_ssh_config.j2
+    dest: /root/.ssh/config
+    mode: "0600"
+  when: (host.switch_type | default('')) in ['cisco', 'sg350']
+
+# Power command of the open Linux nodes powered directly by a PoE port (no
+# gateway, gw_type none): the site manager cycles them at the start and end
+# of the experiments with its ssh key, restricted to this command. The
+# switch credentials stay on the site host.
+- name: Install iotlab-node-power on site host
+  ansible.builtin.copy:
+    src: "{{ poe_control_project_root }}/tools/poe_control/iotlab_node_power.py"
+    dest: "{{ node_power_script }}"
+    mode: "0755"
+
+# Node power table and switch password, also deployed for the site-command
+# container of the local testbed (roles/local/site_command)
+- name: Node power configuration
+  ansible.builtin.import_tasks: config.yml
+
+# The site manager key runs it through iotlab-site-command
+# (install_site_command)

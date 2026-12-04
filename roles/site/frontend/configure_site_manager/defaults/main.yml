@@ -1,0 +1,4 @@
+---
+configure_sm_user_ssh: senslabeh
+configure_sm_uid: "1000"
+configure_sm_gid: "1000"

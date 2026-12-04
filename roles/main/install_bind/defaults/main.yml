@@ -1,0 +1,8 @@
+---
+bind_debug: false
+# Sites whose zone file (nodes and their aliases) is written, all the sites
+# of this main server when empty. add_nodes writes the zone of its target
+# site only: the inventory of another site, maybe older in the checkout that
+# runs it, never rewrites the zones of the other sites. The reverse zones and
+# named.conf.local are built from the configuration of the sites only.
+bind_zone_sites: []

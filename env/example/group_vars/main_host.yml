@@ -1,0 +1,41 @@
+---
+# Main host main-host (main.example.org)
+site_name: main
+www_server: main.example.org
+api_server: api.example.org
+
+host:
+  iface: eth0
+  ipaddr: 192.0.2.10
+  netmask: 255.255.255.0
+  network: 192.0.2.0
+  gateway: 192.0.2.254
+  dns_ipaddr: 192.0.2.53
+  dns_domain: example.org
+  # servers network of the containers, subnet 0 on the main host (fixed in
+  # roles/main/configure_docker)
+  brservers_subnet: 0
+# Containers of the main host on the servers network
+services:
+  srvldap: 192.168.0.1
+  srvdns: 192.168.0.2
+  srvoar_server: 192.168.0.3
+  srvoar_postgres: 192.168.0.4
+  srvoar_api: 192.168.0.5
+  srvoar_frontend: 192.168.0.6
+  srvwww: 192.168.0.7
+  srvtm_old: 192.168.0.8
+  srvtm: 192.168.0.9
+  srvprometheus: 192.168.0.20
+  srvcadvisor: 192.168.0.21
+  srvnginx: 192.168.0.22
+lvm:
+  lv_main_size: 100G
+
+# Streaming of the measures (secrets: streaming_admin_token and
+# streaming_secret_key in group_vars/all/example_vars.yml). The gateways
+# reach the main host through the NAT of their site host: the public
+# addresses of the site hosts.
+streaming_enabled: true
+streaming_gateway_networks:
+  - 198.51.100.10

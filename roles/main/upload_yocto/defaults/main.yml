@@ -1,0 +1,11 @@
+---
+# yocto_distro, yocto_build_version, yocto_ssh_config, yocto_remote_storage
+# and the base yocto_targets (img_dir/build_prefix/kernel_dirs) are defined
+# in env/common/group_vars/all/yocto_vars.yml
+yocto_git_path: "{{ project_root }}/../iot-lab-yocto"
+yocto_exclude_dirs:
+  - bcm2835-bootfiles
+yocto_build_versions:
+  - nightly
+  - stable
+yocto_target: all

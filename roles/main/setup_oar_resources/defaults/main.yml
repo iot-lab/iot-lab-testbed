@@ -1,0 +1,76 @@
+---
+oar_container_server: oar-server
+oar_container_frontend: oar-frontend
+
+# Set to a site name to register/update the resources of that site only
+# (all the sites of this main server otherwise).
+# oar_register_site: site1
+
+oar_properties_string:
+  - site
+  - archi
+  - uid
+  - x
+  - y
+  - z
+  - midspan_ip
+  - circuit_name
+  - mobility_type
+  - production
+  # none: open Linux node without gateway, powered by a PoE port of the
+  # switch (site manager PoeLinuxNodeDriver)
+  - gw_type
+
+oar_properties_int:
+  - mobile
+  # number of GPIO lines with events (node_properties.gpios)
+  - gpio
+  - camera
+  - midspan_port
+  - power_consumption
+  - radio_sniffing
+  - power_control
+
+oar_clusters:
+  - 8
+  - 16
+  - 32
+  - 64
+  - 128
+  - 256
+  - 512
+
+# Default values applied to every node unless overridden in its own
+# node_properties (see nodes-properties.yml). power_consumption,
+# radio_sniffing and power_control additionally default based on cn_type
+# (see register_site_resources.yml) when not set here or per-node.
+oar_node_properties_defaults:
+  cn_type: iotlab
+  mobile: '0'
+  camera: '0'
+  mobility_type: ' '
+  circuit_name: ' '
+  power_consumption: '1'
+  radio_sniffing: '1'
+  power_control: '1'
+  production: 'YES'
+
+# Per-node properties (site is set explicitly, not from node_properties)
+oar_properties_node:
+  - archi
+  - uid
+  - x
+  - y
+  - z
+  - midspan_ip
+  - gw_type
+  - circuit_name
+  - mobility_type
+  - production
+  - mobile
+  - camera
+  - midspan_port
+  - power_consumption
+  - radio_sniffing
+  - power_control
+  - gpio

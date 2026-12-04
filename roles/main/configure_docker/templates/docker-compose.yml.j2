@@ -1,0 +1,248 @@
+services:
+  dns:
+    ports:
+      - 53:53/tcp
+      - 53:53/udp
+    image: ventz/bind:{{ bind_version }}
+    container_name: dns
+    volumes:
+      - {{ conf_root_path }}/bind/conf/named.conf:/etc/bind/named.conf
+      - {{ conf_root_path }}/bind/conf/iotlab:/etc/bind/iotlab
+      - {{ conf_root_path }}/bind/cache:/var/cache/bind
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvdns }}
+    logging:
+      driver: syslog
+      options:
+        tag: bind
+    restart: always
+
+  ldap:
+    container_name: ldap
+    ports:
+      - 389:389/tcp
+    image: fitiotlab/iot-lab-ldap:{{ ldap_version }}
+    environment:
+      - LDAP_LOG_LEVEL=0
+    volumes:
+      - {{ conf_root_path }}/ldap/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
+      - {{ conf_root_path }}/ldap/conf/slapd.conf:/etc/ldap/slapd.conf
+      - {{ conf_root_path }}/ldap/conf/quota.schema:/etc/ldap/schema/quota.schema
+      - {{ conf_root_path }}/ldap/conf/openssh.schema:/etc/ldap/schema/openssh.schema
+      - {{ conf_root_path }}/ldap/slapd_config:/etc/ldap/slapd.d
+      - {{ data_root_path }}/ldap/db:/var/lib/ldap
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvldap }}
+    logging:
+      driver: syslog
+      options:
+        tag: slapd
+    restart: always
+
+  www:
+    container_name: www
+    ports:
+      - 80:80
+      - 443:443
+    image: fitiotlab/iot-lab-apache2:{{ www_version }}
+    volumes:
+      - {{ conf_root_path }}/apache2/conf-available/testbed-webportal.conf:/etc/apache2/conf-enabled/testbed-webportal.conf
+      - {{ conf_root_path }}/apache2/conf-available/yocto-images.conf:/etc/apache2/conf-enabled/yocto-images.conf
+      - {{ conf_root_path }}/apache2/conf-available/security.conf:/etc/apache2/conf-available/security.conf
+      - {{ conf_root_path }}/apache2/mods-available/proxy.conf:/etc/apache2/mods-available/proxy.conf
+      - {{ conf_root_path }}/apache2/mods-available/ssl.conf:/etc/apache2/mods-available/ssl.conf
+      - {{ conf_root_path }}/apache2/sites-available/000-default.conf:/etc/apache2/sites-available/000-default.conf
+      - {{ conf_root_path }}/apache2/sites-available/default-ssl.conf:/etc/apache2/sites-available/default-ssl.conf
+      - {{ conf_root_path }}/ssl/certs/ssl-iot-lab.crt:/etc/ssl/certs/ssl-iot-lab.crt
+      - {{ conf_root_path }}/ssl/private/ssl-iot-lab.key:/etc/ssl/private/ssl-iot-lab.key
+      - {{ data_root_path }}/www/html:/var/www/html
+      - {{ data_root_path }}/www/yocto-images:/var/www/images
+      - {{ data_root_path }}/www/testbed-webportal:/var/www/testbed-webportal
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvwww }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: syslog
+      options:
+        tag: apache2
+    restart: always
+
+  # Testbed manager services
+  testbed-manager-old:
+    container_name: testbed-manager-old
+    image: fitiotlab/iot-lab-testbed-manager:legacy
+    volumes:
+      - {{ conf_root_path }}/testbed-manager/conf/config.properties:/etc/iotlab/config.properties
+      - {{ data_root_path }}/testbed-manager/experiments:/iotlab/experiments
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvtm_old }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: syslog
+      options:
+        tag: testbed-manager-old
+    restart: always
+
+  testbed-manager:
+    container_name: testbed-manager
+    image: {{ tm_image }}:{{ tm_version }}
+    # The experiments directory is owned by 1000:1000 (legacy testbedmgt user)
+    user: "1000:1000"
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8081"
+      - --workers
+      - "{{ tm_workers }}"
+      - --timeout-worker-healthcheck
+      - "{{ tm_worker_healthcheck_timeout }}"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "*"
+    env_file:
+      - {{ conf_root_path }}/testbed-manager/conf/testbed-manager.env
+    volumes:
+      - {{ data_root_path }}/testbed-manager/experiments:/iotlab/experiments
+      - {{ data_root_path }}/testbed-manager/radio:/iotlab/radio
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvtm }}
+    dns: {{ services.srvdns }}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: syslog
+      options:
+        tag: testbed-manager
+    restart: always
+
+  # OAR services
+  oar-postgres:
+    container_name: oar-postgres
+    image: postgres:9.6-stretch
+    environment:
+      - POSTGRES_USER=oar
+      - POSTGRES_PASSWORD={{ oar.oar_passwd }}
+      - POSTGRES_USER_RO=oar_ro
+      - POSTGRES_PASSWORD_RO={{ oar.oar_ro_passwd }}
+    volumes:
+      - {{ conf_root_path }}/oar/postgres/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
+      - {{ data_root_path }}/oar-postgres/pgdata:/var/lib/postgresql/data
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvoar_postgres }}
+    logging:
+      driver: syslog
+      options:
+        tag: oar-postgres
+    restart: always
+
+  oar-frontend:
+    container_name: oar-frontend
+    image: fitiotlab/iot-lab-oar-frontend:{{ oar_version }}
+    volumes:
+      - {{ conf_root_path }}/oar/ssh:/var/lib/oar/.ssh
+      - {{ conf_root_path }}/oar/oar.conf:/etc/oar/oar.conf
+      - {{ conf_root_path }}/oar/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/oar/libnss-ldap.conf:/etc/libnss-ldap.conf
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvoar_frontend }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: syslog
+      options:
+        tag: oar-frontend
+    restart: always
+
+  oar-server:
+    container_name: oar-server
+    image: fitiotlab/iot-lab-oar-server:{{ oar_version }}
+    volumes:
+      - {{ conf_root_path }}/oar/ssh:/var/lib/oar/.ssh
+      - {{ conf_root_path }}/oar/oar.conf:/etc/oar/oar.conf
+      - {{ conf_root_path }}/oar/oar-server/admission_rules:/etc/oar/admission_rules
+      - {{ conf_root_path }}/oar/oar-server/server_prologue:/etc/oar/server_prologue
+      - {{ conf_root_path }}/oar/oar-server/server_epilogue:/etc/oar/server_epilogue
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvoar_server }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: syslog
+      options:
+        tag: oar-server
+    depends_on:
+      - oar-postgres
+    restart: always
+
+  oar-api:
+    container_name: oar-api
+    image: fitiotlab/iot-lab-oar-api:{{ oar_version }}
+    volumes:
+      - {{ conf_root_path }}/oar/ssh:/var/lib/oar/.ssh
+      - {{ conf_root_path }}/oar/oar.conf:/etc/oar/oar.conf
+      - {{ conf_root_path }}/oar/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/oar/libnss-ldap.conf:/etc/libnss-ldap.conf
+      - {{ conf_root_path }}/oar/oar-api/oar-restful-api.conf:/etc/oar/apache2/oar-restful-api.conf
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvoar_api }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: syslog
+      options:
+        tag: oar-api
+    restart: always
+  
+  certbot:
+    container_name: certbot
+    restart: no
+    image: certbot/certbot
+    volumes:
+      - /var/log/iotlab/certbot:/var/log/letsencrypt
+      - {{ conf_root_path }}/letsencrypt:/etc/letsencrypt
+      - {{ conf_root_path }}/ssl:/etc/iotlab/ssl
+      - {{ data_root_path }}/www/html:/var/www/html/
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - 'TZ=Europe/Paris'
+    networks:
+      default-backend:
+    command: >-
+      certonly --webroot -w /var/www/html
+      -d {{ www_server }} -d {{ api_server }}
+      --non-interactive --agree-tos --register-unsafely-without-email
+      --deploy-hook "cp /etc/letsencrypt/live/{{ www_server }}/fullchain.pem /etc/iotlab/ssl/certs/ssl-iot-lab.crt &&
+        cp /etc/letsencrypt/live/{{ www_server }}/privkey.pem /etc/iotlab/ssl/private/ssl-iot-lab.key &&
+        python3 -c 'import socket; s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(\"/var/run/docker.sock\"); s.send(b\"POST /containers/www/restart HTTP/1.1\r\nHost: localhost\r\n\r\n\"); s.recv(200)'"
+
+networks:
+  iotlab:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 192.168.0.0/24
+          gateway: 192.168.0.254
+    driver_opts:
+      com.docker.network.bridge.name: br-iotlab
+  default-backend:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-default
+    ipam:
+      driver: default

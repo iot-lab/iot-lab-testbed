@@ -1,0 +1,21 @@
+# Managed by Ansible - do not edit manually
+[Unit]
+Description=Recreate IoT-LAB Docker macvlan networks and (re)start the compose stack
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/iotlab_recreate_docker_networks.sh
+# A plain "up -d" only runs here (not from the Ansible-triggered script
+# execution): after a reboot every container is already stopped, so
+# starting them back up this way doesn't single out nfs for extra
+# disruption the way an unconditional recreate would. See
+# docker_compose_preserve_services in common/restart_docker for why nfs
+# needs special handling during normal Ansible-driven reconciliation.
+ExecStart=/usr/bin/docker compose -f {{ docker_compose_path }} up -d
+
+[Install]
+WantedBy=multi-user.target

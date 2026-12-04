@@ -1,0 +1,25 @@
+# ssh configuration of the example deployment (conf/example/ansible.cfg):
+# the inventory names of env/example. The site hosts are the jump hosts of
+# their frontend and nodes. The main and site hosts listen on port 2222 once
+# playbooks/bootstrap_admin_ssh.yml has run (common/configure_admin_ssh); the
+# bootstrap itself connects on port 22 (ansible_port of the playbook).
+ForwardAgent=yes
+
+Host main-host
+    HostName main.example.org
+    User root
+    Port 2222
+
+Host site1-host
+    HostName site1.example.org
+    User root
+    Port 2222
+
+Host site1-srvssh
+    HostName 192.168.1.4
+    User root
+    ProxyJump site1-host
+
+Host *.site1.example.org
+    User root
+    ProxyJump site1-host

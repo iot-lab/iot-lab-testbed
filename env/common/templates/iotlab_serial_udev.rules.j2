@@ -1,0 +1,15 @@
+# multi Open Nodes with USB serial number
+{%- for archi_name in nodes_archi %}
+{%- set group_name = site_name ~ "_nodes_" ~ archi_name %}
+{%- if group_name in groups %}
+{%- for node in groups[group_name] | sort %}
+{%- set props = hostvars[node].node_properties %}
+{%- set board_type = props.archi.split(':')[0] %}
+{%- if board_type in udev_archi_rules and props.usbserial is defined and props.usbserial %}
+{%- set usb = udev_archi_rules[board_type] %}
+# {{ node.split('.')[0] }}
+SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="{{ usb.idvendor }}", ATTRS{idProduct}=="{{ usb.idproduct }}", ATTRS{manufacturer}=="{{ usb.manufacturer }}", ATTRS{serial}=="{{ props.usbserial }}", SYMLINK+="iotlab/tty_{{ props.usbserial }}"
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}

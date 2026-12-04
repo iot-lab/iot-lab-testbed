@@ -1,0 +1,86 @@
+---
+# site-command container (docker/site-command): the forced command of the
+# site manager key (iotlab-site-command) runs the node power and user image
+# commands, as on the site hosts. Its image is built here, its service is
+# in the site compose file.
+
+- name: Create the site-command directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ local_site_command_conf_dir }}", mode: "0755"}
+    - {path: "{{ local_site_command_conf_dir }}/bin", mode: "0755"}
+    - {path: "{{ local_site_command_conf_dir }}/keys", mode: "0700"}
+    - {path: "{{ local_site_command_data_dir }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Deploy the site commands
+  ansible.builtin.copy:
+    src: "{{ testbed_root }}/tools/{{ item.value }}"
+    dest: "{{ local_site_command_conf_dir }}/bin/{{ item.key }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ local_site_command_tools | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+# One key, one forced command, as install_site_command
+- name: Authorize the site manager key for the site commands only
+  ansible.builtin.copy:
+    content: 'restrict,command="/usr/local/bin/iotlab-site-command" {{ ssh_sm_public_key | trim }}{{ "\n" }}'
+    dest: "{{ local_site_command_conf_dir }}/keys/authorized_keys"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart the site-command container
+
+- name: Deploy the client key of the switch
+  ansible.builtin.copy:
+    src: "{{ local_secrets_dir }}/ssh_switch"
+    dest: "{{ local_site_command_conf_dir }}/keys/id_rsa"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart the site-command container
+
+- name: Node power table and switch password
+  ansible.builtin.include_role:
+    name: site/host/install_poe_control
+    tasks_from: config.yml
+  vars:
+    node_power_conf_dir: "{{ local_site_command_conf_dir }}/etc"
+
+- name: User images directory and configuration
+  ansible.builtin.include_role:
+    name: site/host/install_user_image
+    tasks_from: config.yml
+  vars:
+    install_user_image_conf_dir: "{{ local_site_command_conf_dir }}/etc"
+
+- name: Look for the image of the site-command container
+  ansible.builtin.command:
+    cmd: "docker image inspect --format {{ '{{.Id}}' }} {{ local_site_command_image }}"
+  register: local_site_command_image_before
+  changed_when: false
+  failed_when: false
+
+# Rebuilt at each run, from the cache when docker/site-command is unchanged
+- name: Build the image of the site-command container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - build
+      - --quiet
+      - --tag
+      - "{{ local_site_command_image }}"
+      - "{{ testbed_root }}/docker/site-command"
+  register: local_site_command_build
+  changed_when: >-
+    local_site_command_build.stdout | trim
+    != local_site_command_image_before.stdout | default('') | trim

@@ -1,0 +1,4 @@
+---
+# No task: the ssha filter (filter_plugins/ssha.py) for the roles that
+# depend on this one (main/install_slapd, local/ldap)
+dependencies: []

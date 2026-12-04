@@ -1,0 +1,162 @@
+---
+# Render the configuration files of the local testbed into a directory,
+# nothing applied to this machine (CI, .github/workflows/checks.yml): the
+# compose files, the node configuration (dhcpd, exports, /etc/hosts block,
+# power table) and the environment of the site manager, from a test
+# configuration.
+#
+#   export ANSIBLE_CONFIG=conf/local/ansible.cfg
+#   ansible-playbook playbooks/local/render.yml -e local_config_file=<local.yml> \
+#     -e local_state_dir=<dir> -e local_render_dir=<dir>
+#
+# The secrets are generated in <local_state_dir>/secrets. The configuration
+# files are written in the iotlab_dir of the configuration
+# (tests/local/local.yml: <local_render_dir>/iotlab), so that docker compose
+# config finds the env files.
+
+- name: Configuration and nodes
+  hosts: main_host:local_host
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Configuration and nodes of the local testbed
+      ansible.builtin.include_role:
+        name: local/preflight
+        tasks_from: config.yml
+
+    - name: Secrets
+      ansible.builtin.include_role:
+        name: local/preflight
+        tasks_from: secrets.yml
+
+- name: Main server files
+  hosts: main_host
+  gather_facts: false
+  become: false
+  roles:
+    - role: main/configure_oar
+      when: false
+    - role: local/compose
+      when: false
+    - role: local/ldap
+      when: false
+  tasks:
+    - name: Create the directories
+      ansible.builtin.file:
+        path: "{{ conf_root_path }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - oar/oar-server
+        - ldap
+        - testbed-manager/conf
+
+    - name: Render the main server files
+      ansible.builtin.template:
+        src: "{{ testbed_root }}/roles/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - src: local/compose/templates/docker-compose.main.yml.j2
+          dest: "{{ docker_compose_path }}"
+        - src: main/configure_oar/templates/server_prologue.j2
+          dest: "{{ conf_root_path }}/oar/oar-server/server_prologue"
+        - src: main/configure_oar/templates/server_epilogue.j2
+          dest: "{{ conf_root_path }}/oar/oar-server/server_epilogue"
+        - src: local/ldap/templates/user.ldif.j2
+          dest: "{{ conf_root_path }}/ldap/user.ldif"
+      loop_control:
+        label: "{{ item.src }}"
+
+    # The testbed manager environment of main/configure_testbed_manager
+    - name: Environment file of the testbed manager
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ conf_root_path }}/testbed-manager/conf/testbed-manager.env"
+        mode: "0644"
+
+- name: Site files
+  hosts: local_host
+  gather_facts: false
+  become: false
+  roles:
+    # facts only: the nodes booting a root filesystem image (dhcpd.conf)
+    - role: site/host/rootfs_images_nodes
+    - role: site/host/configure_dhcp
+      when: false
+    - role: site/host/configure_nfs
+      when: false
+    - role: site/host/configure_site_manager
+      when: false
+    - role: local/network
+      when: false
+    - role: local/compose
+      when: false
+    - role: local/site_command
+      when: false
+  tasks:
+    - name: Create the directories
+      ansible.builtin.file:
+        path: "{{ conf_root_path }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - dhcp
+        - nfs
+        - network
+        - site-manager/conf
+
+    - name: Find docker (network script)
+      ansible.builtin.command:
+        cmd: sh -c 'command -v docker || echo /usr/bin/docker'
+      register: local_docker_path
+      changed_when: false
+
+    - name: Render the site files
+      ansible.builtin.template:
+        src: "{{ testbed_root }}/roles/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      vars:
+        brservers_ipaddr: "192.168.{{ host.brservers_subnet }}.254"
+        brservers_network: "192.168.{{ host.brservers_subnet }}.0"
+      loop:
+        - src: local/compose/templates/docker-compose.site.yml.j2
+          dest: "{{ docker_compose_path }}"
+        - src: site/host/configure_dhcp/templates/dhcpd.conf.j2
+          dest: "{{ conf_root_path }}/dhcp/dhcpd.conf"
+        - src: site/host/configure_nfs/templates/exports.j2
+          dest: "{{ conf_root_path }}/nfs/exports"
+        - src: site/host/configure_nfs/templates/hosts.allow.j2
+          dest: "{{ conf_root_path }}/nfs/hosts.allow"
+        - src: site/host/configure_site_manager/templates/site-manager.env.j2
+          dest: "{{ conf_root_path }}/site-manager/conf/site-manager.env"
+        - src: local/network/templates/iotlab-local-net.j2
+          dest: "{{ conf_root_path }}/network/iotlab-local-net"
+        - src: local/network/templates/iotlab-local-net.service.j2
+          dest: "{{ conf_root_path }}/network/iotlab-local-net.service"
+        - src: local/network/templates/hosts.j2
+          dest: "{{ conf_root_path }}/network/hosts"
+      loop_control:
+        label: "{{ item.src }}"
+
+    # Their tasks set root as owner: check mode, the content in the diff
+    - name: Power table of the nodes without gateway
+      ansible.builtin.include_role:
+        name: site/host/install_poe_control
+        tasks_from: config.yml
+        apply:
+          check_mode: true
+          diff: true
+      vars:
+        node_power_conf_dir: "{{ conf_root_path }}/site-command/etc"
+
+    - name: User images configuration
+      ansible.builtin.include_role:
+        name: site/host/install_user_image
+        tasks_from: config.yml
+        apply:
+          check_mode: true
+          diff: true
+      vars:
+        install_user_image_conf_dir: "{{ conf_root_path }}/site-command/etc"

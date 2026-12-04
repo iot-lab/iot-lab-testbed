@@ -1,0 +1,10 @@
+---
+# Build (locally, via Docker) and deploy the testbed-webportal app to the
+# main server.
+#
+#   ansible-playbook playbooks/main/deploy_testbed_webportal.yml
+#   ansible-playbook playbooks/main/deploy_testbed_webportal.yml -e testbed_webportal_version=last
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: main/deploy_testbed_webportal

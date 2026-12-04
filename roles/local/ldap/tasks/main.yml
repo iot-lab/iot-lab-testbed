@@ -1,0 +1,74 @@
+---
+# LDAP of the local testbed: the configuration of main/install_slapd with
+# the generated passwords instead of the hashes of the repository, and the
+# default user (the account running the playbook), admin. The ldif files
+# are loaded by the ldap container on its first start only (empty
+# database): -e ldap_reset=true to load them again (the users are lost).
+
+- name: Create LDAP data directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/ldap/db"
+    state: directory
+    mode: "0755"
+
+- name: Create LDAP conf directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ conf_root_path }}/ldap/conf"
+    - "{{ conf_root_path }}/ldap/slapd_config"
+    - "{{ conf_root_path }}/ldap/docker-entrypoint-initdb.d"
+
+- name: Deploy slapd.conf with the generated admin password
+  ansible.builtin.template:
+    src: "{{ local_ldap_templates }}/slapd.conf.j2"
+    dest: "{{ conf_root_path }}/ldap/conf/slapd.conf"
+    mode: "0600"
+  vars:
+    install_slapd_rootpw_hash: "{{ ldap.admin_passwd | ssha(local_ldap_salt) }}"
+  no_log: true
+
+- name: Deploy the LDAP schemas
+  ansible.builtin.copy:
+    src: "{{ local_ldap_files }}/{{ item }}"
+    dest: "{{ conf_root_path }}/ldap/conf/{{ item }}"
+    mode: "0644"
+  loop:
+    - quota.schema
+    - openssh.schema
+
+# The service accounts of racine.ldif with the generated passwords, the
+# default user in the admin group
+- name: Deploy initial LDIF
+  ansible.builtin.copy:
+    content: "{{ local_ldap_racine }}"
+    dest: "{{ conf_root_path }}/ldap/docker-entrypoint-initdb.d/racine.ldif"
+    mode: "0600"
+  vars:
+    local_ldap_racine: >-
+      {{ lookup('ansible.builtin.template', local_ldap_templates ~ '/racine.ldif.j2',
+                template_vars={
+                  'install_slapd_web_hash': ldap.web_passwd | ssha(local_ldap_salt),
+                  'install_slapd_webportal_hash': ldap.webportal_passwd | ssha(local_ldap_salt)})
+         | regex_replace('(cn: admin\ngidNumber: 3000\nmemberuid: webportal)',
+                         '\g<1>\nmemberuid: ' ~ local_user_login) }}
+  no_log: true
+
+- name: Deploy the default user LDIF
+  ansible.builtin.template:
+    src: user.ldif.j2
+    dest: "{{ conf_root_path }}/ldap/docker-entrypoint-initdb.d/user.ldif"
+    mode: "0600"
+  no_log: true
+
+- name: Reset LDAP database
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/ldap/db"
+    state: "{{ item }}"
+    mode: "0755"
+  loop:
+    - absent
+    - directory
+  when: ldap_reset | default(false) | bool

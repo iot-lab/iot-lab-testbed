@@ -1,0 +1,23 @@
+- name: force IPv4
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99force-ipv4
+    content: 'Acquire::ForceIPv4 "true";'
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Update packages
+  ansible.builtin.apt:
+    update_cache: yes
+    upgrade: yes
+  environment:
+    DEBIAN_FRONTEND: "{{ 'noninteractive' if not interactive_mode else '' }}"
+
+- name: Install packages
+  ansible.builtin.apt:
+    name: "{{ apt_packages_list }}"
+    state: present
+    install_recommends: no
+    dpkg_options: "{{ apt_options | default(omit) }}"
+  environment:
+    DEBIAN_FRONTEND: "{{ 'noninteractive' if not interactive_mode else '' }}"

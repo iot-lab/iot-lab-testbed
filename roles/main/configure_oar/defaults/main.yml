@@ -1,0 +1,22 @@
+---
+# Number of persistent oarapi.pl FastCGI processes kept alive by
+# mod_fastcgi in the oar-api container. Each one pins the OAR Perl stack in
+# memory (tens of MB), size it to the host and the expected concurrency.
+oar_api_processes: 30
+
+# Seconds between two checks of the nodes (finaud): a Suspected node back
+# online is Alive at the next check
+oar_finaud_frequency: 1200
+
+# Testbed manager API called by the server prologue and epilogue: through
+# the www container (Apache, self-signed certificate on the docker network)
+oar_testbed_manager_url: https://www/api
+
+# Seconds OAR lets the server prologue/epilogue run before killing it and
+# stopping all its scheduling queues (SERVER_PROLOGUE_EPILOGUE_TIMEOUT); the
+# scripts bound their request 30 s below it
+oar_server_script_timeout: 480
+
+# Install oar-queues-watchdog.timer on the host (re-enables the OAR
+# scheduling queues when all of them are stopped); off on the local testbed
+oar_queues_watchdog: true

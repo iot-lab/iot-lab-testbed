@@ -1,0 +1,38 @@
+---
+- name: Wait for OAR server container to be ready
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "timeout 20 oarproperty -l > /dev/null 2>&1"
+  register: oar_server_ready
+  until: oar_server_ready.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+
+- name: Wait for OAR frontend container to be ready
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_frontend }}"
+      - bash
+      - "-c"
+      - "timeout 20 oarstat > /dev/null 2>&1"
+  register: oar_frontend_ready
+  until: oar_frontend_ready.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+
+- name: Create OAR properties
+  ansible.builtin.include_tasks: create_properties.yml
+  tags: create_properties
+
+- name: Register OAR resources
+  ansible.builtin.include_tasks: register_resources.yml
+  tags: register_resources

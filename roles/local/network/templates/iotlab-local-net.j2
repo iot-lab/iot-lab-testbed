@@ -1,0 +1,62 @@
+#!/bin/sh
+# Managed by Ansible - do not edit manually
+# Nodes network of the local testbed (doc/LOCAL_TESTBED.md), at each boot
+# (iotlab-local-net.service) and at each run of the playbook: the macvlan
+# Docker network of the services on the nodes bridge, the forwarding and
+# the NAT of the nodes (internet access through the uplink of this
+# machine). Rules are only added, never flushed: the other rules of this
+# machine are left alone. What it adds is reported on stdout (changed in
+# the playbooks), removed by playbooks/local/stop.yml.
+set -eu
+
+BRIDGE={{ local_nodes_bridge }}
+
+sysctl -q -w net.ipv4.ip_forward=1
+
+SUBNETS="{{ local_nodes_network }} {{ local_nodes_a8_network }} "
+if ! docker network inspect iotlab_nodes >/dev/null 2>&1; then
+    docker network create --driver macvlan --opt parent="$BRIDGE" \
+        --subnet {{ local_nodes_network }} --gateway {{ local_nodes_gw_ipaddr }} \
+        --subnet {{ local_nodes_a8_network }} --gateway {{ local_nodes_a8_gw_ipaddr }} \
+        iotlab_nodes > /dev/null
+    echo "iotlab-local-net: Docker network iotlab_nodes created"
+elif [ "$(docker network inspect -f '{% raw %}{{range .IPAM.Config}}{{.Subnet}} {{end}}{% endraw %}' iotlab_nodes)" != "$SUBNETS" ]; then
+    # nodes_subnet changed: the network can't change under its containers
+    echo "iotlab-local-net: iotlab_nodes is not on $SUBNETS: stop the testbed" \
+        "(playbooks/local/stop.yml), then run the setup playbook" >&2
+    exit 1
+fi
+
+# The FORWARD policy of Docker drops what it doesn't know: let the nodes
+# out, and their replies in (DOCKER-USER, the chain Docker keeps for that)
+if iptables -n -L DOCKER-USER >/dev/null 2>&1; then
+    for rule in "-i $BRIDGE -j ACCEPT" \
+                "-o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"; do
+        # shellcheck disable=SC2086
+        if ! iptables -C DOCKER-USER $rule 2>/dev/null; then
+            iptables -I DOCKER-USER $rule
+            echo "iotlab-local-net: DOCKER-USER $rule added"
+        fi
+    done
+else
+    echo "iotlab-local-net: no DOCKER-USER chain (Docker firewall backend?), forwarding rules not added" >&2
+fi
+
+for net in {{ local_nodes_network }} {{ local_nodes_a8_network }}; do
+    if ! iptables -t nat -C POSTROUTING -s "$net" ! -o "$BRIDGE" -j MASQUERADE 2>/dev/null; then
+        iptables -t nat -A POSTROUTING -s "$net" ! -o "$BRIDGE" -j MASQUERADE
+        echo "iotlab-local-net: NAT of $net added"
+    fi
+done
+
+# Routes to the M3 prefix of each open A8 node, through the node (border
+# router experiments), as routes6_brnodes.sh on the sites. No IPv6
+# forwarding: this machine reaches them, it doesn't route for others.
+{% for node in groups[site_name ~ '_nodes_node_a8'] | default([]) | sort %}
+{% set node_id = hostvars[node].node_properties.node_id | int %}
+{% set m3_prefix_parts = ipv6.open_a8_m3_base_prefix6.split(':') %}
+{% set m3_last_val = (m3_prefix_parts[3] | int(0, 16)) + node_id - 1 %}
+{% set m3_prefix = (m3_prefix_parts[0:3] + ['%x' % (m3_last_val | int)]) | join(':') %}
+ip -6 route replace {{ m3_prefix }}::/64 via {{ ipv6.open_a8_prefix6 }}::{{ '%x' % node_id }} dev "$BRIDGE" \
+    || echo "iotlab-local-net: no route to {{ m3_prefix }}::/64" >&2
+{% endfor %}

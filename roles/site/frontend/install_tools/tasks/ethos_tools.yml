@@ -1,0 +1,96 @@
+---
+- name: Remove ethos_tools directory
+  ansible.builtin.file:
+    path: /opt/ethos_tools
+    state: absent
+
+- name: Copy ethos_tools directory to /opt
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/ethos_tools/"
+    dest: /opt/ethos_tools/
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Copy iotlabsudo directory to /opt/ethos_tools
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/iotlabsudo/"
+    dest: /opt/ethos_tools/iotlabsudo/
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Set ethos_uhcpd.py as executable
+  ansible.builtin.file:
+    path: /opt/ethos_tools/ethos_uhcpd.py
+    mode: '0755'
+
+- name: Create bin directory
+  ansible.builtin.file:
+    path: /opt/ethos_tools/bin
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Remove existing RIOT clone
+  ansible.builtin.file:
+    path: /tmp/RIOT
+    state: absent
+
+- name: Clone RIOT repository at version {{ ethos_tools_version }}
+  ansible.builtin.git:
+    repo: "{{ riot_url }}"
+    dest: /tmp/RIOT
+    version: "{{ ethos_tools_version }}"
+    depth: 1
+
+- name: Compile uhcpd
+  ansible.builtin.command:
+    cmd: make -C /tmp/RIOT/dist/tools/uhcpd clean all
+  changed_when: true
+
+- name: Copy uhcpd binary
+  ansible.builtin.copy:
+    src: /tmp/RIOT/dist/tools/uhcpd/bin/uhcpd
+    dest: /opt/ethos_tools/bin/uhcpd
+    remote_src: true
+    mode: '0755'
+
+- name: Compile ethos
+  ansible.builtin.command:
+    cmd: make -C /tmp/RIOT/dist/tools/ethos clean all
+  changed_when: true
+
+- name: Copy ethos binary
+  ansible.builtin.copy:
+    src: /tmp/RIOT/dist/tools/ethos/ethos
+    dest: /opt/ethos_tools/bin/ethos
+    remote_src: true
+    mode: '0755'
+
+- name: Remove RIOT clone
+  ansible.builtin.file:
+    path: /tmp/RIOT
+    state: absent
+
+- name: Set cap_net_raw capability on uhcpd
+  ansible.builtin.command:
+    cmd: setcap cap_net_raw+ei /opt/ethos_tools/bin/uhcpd
+  changed_when: true
+
+- name: Create symlink for ethos_uhcpd.py in /sbin
+  ansible.builtin.file:
+    src: /opt/ethos_tools/ethos_uhcpd.py
+    dest: /sbin/ethos_uhcpd.py
+    state: link
+    force: true
+
+- name: Configure sudoers for ethos_uhcpd.py
+  ansible.builtin.copy:
+    content: "%senslab ALL = NOPASSWD:NOSETENV: /sbin/ethos_uhcpd.py\n"
+    dest: /etc/sudoers.d/ethos_uhcpd
+    owner: root
+    group: root
+    mode: '0440'
+    validate: visudo -cf %s

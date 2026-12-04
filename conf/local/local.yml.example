@@ -1,0 +1,86 @@
+---
+# Configuration of the local testbed (doc/LOCAL_TESTBED.md). Copy it to
+# conf/local/local.yml (git-ignored) and edit it, then:
+#
+#   export ANSIBLE_CONFIG=conf/local/ansible.cfg
+#   ansible-playbook -K playbooks/local/setup.yml
+
+# Ethernet interface of this machine dedicated to the nodes (USB adapter or
+# second NIC), connected to the switch of the nodes. Never the interface of
+# your network: the testbed runs a DHCP server on it.
+nodes_interface: enx00e04c680001
+
+# Power of the nodes.
+# manual: the nodes are on their own power supply, any switch.
+# poe: managed PoE switch of IoT-LAB (cisco, sg350, juniper, tplink); needed
+# by the open Linux nodes without gateway, power cycled at each experiment.
+# Its management address in the nodes network (static, in
+# 172.16.<nodes_subnet>.0/21), e.g. 172.16.207.250 with the default
+# nodes_subnet. Juniper: user iotlab. Cisco and TP-Link: password, or key
+# authentication with ~/.local/share/iotlab-local/secrets/ssh_switch.pub
+power:
+  mode: manual
+  # switch:
+  #   type: tplink
+  #   ip: 172.16.207.250
+  #   user: admin
+  #   password: "..."
+
+# Directory of the configuration, data (images, results of the
+# experiments) and compose files of the testbed, owned by root; 10 to 30 GB.
+# Not on an encrypted home directory (ecryptfs) or a network filesystem: the
+# kernel NFS server exports it to the nodes.
+# iotlab_dir: ~/iotlab
+
+# Addresses of the nodes: gateways in 172.16.<nodes_subnet>.0/21, open nodes
+# in 10.0.<nodes_subnet>.0/21. A multiple of 8; change it if these ranges
+# are used on your networks.
+# nodes_subnet: 200
+
+# Network of the containers: 192.168.<servers_subnet>.0/24, a number from 0
+# to 255; change it if this range is used on your networks (default 0, often
+# the network of home routers).
+# servers_subnet: 0
+
+# Forwarder of the DNS of the testbed (default: the resolver of this machine)
+# dns_forwarder: 9.9.9.9
+
+# Default user (default: your login, uid and ~/.ssh/id_*.pub)
+# local_user:
+#   login: jdoe
+#   uid: 1000
+#   ssh_public_key: ~/.ssh/id_ed25519.pub
+
+# Released images (default: env/local/group_vars/all/local_vars.yml)
+# gateway_rootfs_tags:
+#   rpi4: 2.11.0-rc14
+# open_linux_rootfs_tags:
+#   jetson-nano: test
+
+# Nodes.
+# Gateways: group m3, a8 or custom (any other board), node_id, MAC address
+# of the gateway, archi of its open node (<board>:<radio>), gw_type (a8
+# gateways: iotlab, Raspberry Pi gateways: rpi2, rpi3, rpi4, rpi5), cn_type
+# (control node: iotlab, rpi3 or no).
+# Open Linux nodes without gateway (poe mode only): group node_custom,
+# gw_type none, archi jetson-nano:maxwell, jetson-orin:ampere, rpi4:none or
+# rpi5:none, cn_type no, port (and stack, default 1) of the switch.
+# alias (optional): another name of the node, e.g. jetson-nano-1.
+# port and stack of a gateway: its PoE port (poe mode, OAR properties only).
+# The node names are <group>-<node_id>.local.iotlab.internal with - for _,
+# e.g. custom-1, node-custom-7.
+nodes:
+  - group: custom
+    node_id: 1
+    hwaddr: "dc:a6:32:00:00:01"
+    archi: nrf52840dk:multi
+    gw_type: rpi4
+    cn_type: "no"
+  # - group: node_custom
+  #   node_id: 7
+  #   alias: jetson-nano-1
+  #   hwaddr: "48:b0:2d:00:00:07"
+  #   archi: jetson-nano:maxwell
+  #   gw_type: none
+  #   cn_type: "no"
+  #   port: 7

@@ -1,0 +1,4 @@
+---
+# ssha filter: {SSHA} hashes of the LDAP passwords
+dependencies:
+  - role: common/ldap_ssha

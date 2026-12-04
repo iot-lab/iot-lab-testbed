@@ -1,0 +1,13 @@
+---
+# site-command container of the local testbed (doc/LOCAL_TESTBED.md): the
+# site commands of the site manager, as on the site hosts
+# (install_site_command, install_poe_control, install_user_image)
+local_site_command_conf_dir: "{{ conf_root_path }}/site-command"
+local_site_command_data_dir: "{{ data_root_path }}/site-command"
+# Commands, mounted on /usr/local/bin of the container (the paths of
+# iotlab_site_command.py and iotlab_node_power.py)
+local_site_command_tools:
+  iotlab-site-command: site_command/iotlab_site_command.py
+  iotlab-node-power: poe_control/iotlab_node_power.py
+  poe_control.py: poe_control/poe_control.py
+  iotlab-user-image: user_image/iotlab_user_image.py

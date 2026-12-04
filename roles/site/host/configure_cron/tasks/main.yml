@@ -1,0 +1,41 @@
+- name: Ensure cron directory exists
+  file:
+    path: "{{ iotlab_conf_path }}/cron"
+    state: directory
+    mode: '0755'
+
+- name: Copy crontab file
+  copy:
+    src: crontab
+    dest: "{{ iotlab_conf_path }}/cron/crontab"
+    mode: '0644'
+
+- name: Copy home_users_cleanup script
+  copy:
+    src: home_users_cleanup
+    dest: "{{ iotlab_conf_path }}/cron/home_users_cleanup"
+    mode: '0755'
+
+- name: Template home_users_sync script
+  template:
+    src: home_users_sync.j2
+    dest: "{{ iotlab_conf_path }}/cron/home_users_sync"
+    mode: '0755'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+
+- name: Template ldap.conf
+  template:
+    src: "{{ testbed_shared_templates }}/ldap.conf.j2"
+    dest: "{{ iotlab_conf_path }}/cron/ldap.conf"
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+
+- name: Template libnss-ldap.conf
+  template:
+    src: "{{ testbed_shared_templates }}/libnss-ldap.conf.j2"
+    dest: "{{ iotlab_conf_path }}/cron/libnss-ldap.conf"
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"

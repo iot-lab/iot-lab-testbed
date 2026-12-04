@@ -1,0 +1,10 @@
+---
+# Public FQDN of this main server (used for the Apache ServerName and the
+# Let's Encrypt certificate request). Derived from inventory_hostname
+# (e.g. "main-host" -> "main.example.org"), assuming the
+# "<prefix>-host" naming convention. Override per-host in group_vars if a
+# host doesn't follow it, e.g. www_server: www.example.org
+www_server: "{{ inventory_hostname | regex_replace('-host$', '') }}.{{ dns.domain }}"
+# Public FQDN of the API vhost. Override per-host in group_vars,
+# e.g. api_server: api.example.org
+api_server: "api.{{ dns.domain }}"

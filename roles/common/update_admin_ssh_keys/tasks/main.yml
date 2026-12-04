@@ -1,0 +1,24 @@
+---
+# Deploying the admin key is split out of common/configure_admin_ssh so that it
+# can be re-run on its own, on a host that is already bootstrapped and answers
+# on the admin port.
+- name: Ensure /root/.ssh directory exists
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    mode: "0700"
+    owner: root
+    group: root
+
+# copy, not authorized_key: this file is the whole list of admins, so a key
+# removed from env/common/files/admin_authorized_keys has to disappear here too.
+# It also removes the other keys of root: on a site host, the site manager
+# key of install_site_command, added back by the playbooks that run this
+# role (update_admin_ssh_keys.yml, setup_host.yml).
+- name: Deploy admin authorized_keys
+  ansible.builtin.copy:
+    src: "{{ shared_files }}/admin_authorized_keys"
+    dest: /root/.ssh/authorized_keys
+    mode: "0600"
+    owner: root
+    group: root

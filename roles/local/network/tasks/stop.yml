@@ -1,0 +1,49 @@
+---
+# Nodes network after the services are stopped (playbooks/local/stop.yml):
+# the testbed no longer starts at boot and, unless local_stop_network is
+# false, what main.yml set up for the nodes is removed: the Docker network
+# iotlab_nodes, the forwarding and NAT rules of the bridge, the bridge and
+# its port (the nodes interface is released). The network script, the unit
+# and the /etc/hosts block stay: start.yml or setup.yml set it up again.
+
+- name: Do not start the testbed at boot
+  ansible.builtin.systemd_service:
+    name: iotlab-local-net.service
+    enabled: false
+    state: stopped
+
+- name: Remove the nodes network
+  when: local_stop_network | bool
+  block:
+    - name: Remove the Docker network of the nodes
+      ansible.builtin.command:
+        cmd: docker network rm iotlab_nodes
+      register: local_net_rm
+      failed_when: local_net_rm.rc != 0 and 'not found' not in local_net_rm.stderr
+      changed_when: local_net_rm.rc == 0
+
+    # The rules of the bridge, whatever their subnets (nodes_subnet changed
+    # since they were added)
+    - name: Remove the forwarding and NAT rules of the bridge
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          for table_chain in "filter DOCKER-USER" "nat POSTROUTING"; do
+              set -- $table_chain
+              iptables -t "$1" -S "$2" 2>/dev/null | grep -F -- "{{ local_nodes_bridge }}" | sed 's/^-A //' \
+                  | while read -r rule; do
+                  eval "iptables -t $1 -D $rule"
+                  echo "$1 $rule removed"
+              done
+          done
+        executable: /bin/sh
+      register: local_rules_rm
+      changed_when: local_rules_rm.stdout | length > 0
+
+    - name: Remove the bridge and its port
+      community.general.nmcli:
+        conn_name: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ local_nm_port_connection }}"
+        - "{{ local_nm_bridge_connection }}"

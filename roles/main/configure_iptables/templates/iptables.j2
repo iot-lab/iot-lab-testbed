@@ -1,0 +1,108 @@
+#!/bin/sh
+####################################################################
+# IoT-LAB FW script
+# /etc/network/iptables
+####################################################################
+
+IPTABLES=/sbin/iptables
+WAN={{ host.iface }}
+
+SERVERS_IFACE=br-iotlab
+CONTAINER_DEFAULT_IFACE=br-default
+DOM0_WAN={{ host.ipaddr }}
+SRV_DNS={{ services.srvdns }}
+SRV_LDAP={{ services.srvldap }}
+SRV_OAR_API={{ services.srvoar_api }}
+SRV_OAR_SERVER={{ services.srvoar_server }}
+SRV_TM={{ services.srvtm }}
+SRV_TM_OLD={{ services.srvtm_old }}
+SRV_WWW={{ services.srvwww }}
+#SRV_PROM={{ services.srvprometheus }}
+#SRV_NGINX={{ services.srvnginx }}
+#SERVICE_MONITORING={{ sup.external_ip }}
+
+####################################################################
+# Flush
+$IPTABLES -F
+$IPTABLES -t nat -F
+$IPTABLES -X
+
+# Default Policies
+$IPTABLES -P INPUT DROP
+$IPTABLES -P FORWARD DROP
+$IPTABLES -P OUTPUT ACCEPT
+
+# Accept established connections
+$IPTABLES -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+$IPTABLES -A FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# Allow ICMP (ping)
+$IPTABLES -A INPUT -p icmp -j ACCEPT
+$IPTABLES -A FORWARD -p icmp -j ACCEPT
+
+# Allow All traffic from local interface
+$IPTABLES -A INPUT -i lo -j ACCEPT
+
+# Allow SSH input on dom0
+$IPTABLES -A INPUT -p tcp --dport 2222 -i $WAN -j ACCEPT
+
+# Allow OpenVPN
+$IPTABLES -A INPUT -p udp --dport 1194 -j ACCEPT
+
+# Apache port forwarding
+$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN -d $DOM0_WAN --dport 80 -j DNAT --to $SRV_WWW:80
+$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN -d $DOM0_WAN --dport 443 -j DNAT --to $SRV_WWW:443
+$IPTABLES -A FORWARD -p tcp -d $SRV_WWW --dport 80 -j ACCEPT
+$IPTABLES -A FORWARD -p tcp -d $SRV_WWW --dport 443 -j ACCEPT
+
+# Authorize DNS access from VPN
+$IPTABLES -A INPUT -i tun0 -d $SRV_DNS -p tcp --dport 53 -j ACCEPT
+$IPTABLES -A INPUT -i tun0 -d $SRV_DNS -p udp --dport 53 -j ACCEPT
+
+# Authorize LDAP access from VPN
+$IPTABLES -A INPUT -i tun0 -d $SRV_LDAP -p tcp --dport 389 -j ACCEPT
+$IPTABLES -A INPUT -i tun0 -d $SRV_LDAP -p udp --dport 389 -j ACCEPT
+
+# Authorize OAR access from VPN
+$IPTABLES -A INPUT -i tun0 -d $SRV_OAR_API -p tcp --dport 80 -j ACCEPT
+
+# authorize DNS
+$IPTABLES -A FORWARD -i tun0 -d $SRV_DNS -p tcp --dport 53 -j ACCEPT
+$IPTABLES -A FORWARD -i tun0 -d $SRV_DNS -p udp --dport 53 -j ACCEPT
+
+# authorize REST/HTTP OAR
+$IPTABLES -A FORWARD -i tun0 -d $SRV_OAR_API -p tcp --dport 80 -j ACCEPT
+
+# authorize SSH Node Checker OAR
+$IPTABLES -A FORWARD -s $SRV_OAR_SERVER -o tun0 -p tcp --dport 22 -j ACCEPT
+
+# authorize REST/HTTP testbed-manager
+$IPTABLES -A FORWARD -s $SRV_TM -o tun0 -p tcp --dport 8080 -j ACCEPT
+$IPTABLES -A FORWARD -s $SRV_TM_OLD -o tun0 -p tcp --dport 8080 -j ACCEPT
+
+# authorize WebSocket EH
+$IPTABLES -A FORWARD -s $SRV_WWW -o tun0 -p tcp --dport 8082 -j ACCEPT
+
+# authorize Camera proxy
+$IPTABLES -A FORWARD -s $SRV_WWW -o tun0 -p tcp --dport 8083 -j ACCEPT
+
+# authorize SMTP
+$IPTABLES -A FORWARD -i $SERVERS_IFACE -s $SRV_TM -p tcp --dport 25 -j ACCEPT
+
+# authorize LDAP
+$IPTABLES -A FORWARD -i tun0 -d $SRV_LDAP -p tcp --dport 389 -j ACCEPT
+$IPTABLES -A FORWARD -i tun0 -d $SRV_LDAP -p udp --dport 389 -j ACCEPT
+
+# Enable NAT Masquerading
+$IPTABLES -t nat -A POSTROUTING -o $WAN -j MASQUERADE
+
+# Allow outside access from server
+$IPTABLES -A FORWARD -i $SERVERS_IFACE -o $WAN -j ACCEPT
+$IPTABLES -A FORWARD -i $CONTAINER_DEFAULT_IFACE -o $WAN -j ACCEPT
+
+# Redirect Prometheus Federation pull traffic on port 9090 to SRV_NGINX
+#$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 9090 -j DNAT -s $SERVICE_MONITORING --to $SRV_NGINX:9090
+#$IPTABLES -A FORWARD -p tcp -s $SERVICE_MONITORING -d $SRV_NGINX --dport 9090 -j ACCEPT
+
+# Allow node exporter from SRV_PROM
+#$IPTABLES -A INPUT -i $SERVERS_IFACE -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT

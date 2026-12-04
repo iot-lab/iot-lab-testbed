@@ -1,0 +1,5 @@
+# Managed by Ansible - do not edit manually
+base {{ ldap.root_dn }}
+
+uri ldap://{{ srvldap_ipaddr }}/
+ldap_version 3

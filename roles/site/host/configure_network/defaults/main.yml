@@ -1,0 +1,8 @@
+---
+# host.brnodes_subnet overrides the derived value (e.g. 64, legacy addressing)
+brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+brnodes_srv_subnet: "{{ brnodes_subnet | int + 7 }}"
+brnodes_network: "172.16.{{ brnodes_subnet }}.0"
+brnodes_ipaddr: "172.16.{{ brnodes_srv_subnet }}.254"
+brnodes_a8_network: "10.0.{{ brnodes_subnet }}.0"
+brnodes_a8_ipaddr: "10.0.{{ brnodes_srv_subnet }}.254"

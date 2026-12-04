@@ -1,0 +1,35 @@
+---
+- name: Get current OAR nodes
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_frontend }}"
+      - bash
+      - "-c"
+      - "oarnodes -J"
+  register: oar_nodes_raw
+  changed_when: false
+
+- name: Parse OAR nodes
+  ansible.builtin.set_fact:
+    oar_nodes: "{{ oar_nodes_raw.stdout | from_json if oar_nodes_raw.stdout is match('^\\s*\\{') else {} }}"
+
+- name: Build list of registered network addresses
+  ansible.builtin.set_fact:
+    oar_registered: >-
+      {{ oar_nodes.values() | map(attribute='network_address') | list | unique }}
+
+- name: Register resources for site
+  ansible.builtin.include_tasks: register_site_resources.yml
+  vars:
+    register_site_name: "{{ hostvars[site_host]['site_name'] }}"
+    register_nodes_group: "{{ hostvars[site_host]['site_name'] ~ '_nodes' }}"
+  loop: "{{ groups['sites'] }}"
+  loop_control:
+    loop_var: site_host
+  when:
+    - hostvars[site_host]['main_server'] == inventory_hostname
+    - (hostvars[site_host]['site_name'] ~ '_nodes') in groups
+    # oar_register_site restricts the run to one site (playbooks/nodes/add_nodes.yml)
+    - oar_register_site is not defined or hostvars[site_host]['site_name'] == oar_register_site

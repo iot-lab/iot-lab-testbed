@@ -1,0 +1,62 @@
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+# The primary network interface
+allow-hotplug {{ host.iface }}
+iface {{ host.iface }} inet static
+        address {{ host.ipaddr }}
+        netmask {{ host.netmask }}
+        network {{ host.network }}
+        gateway {{ host.gateway }}
+        # dns-* options are implemented by the resolvconf package, if installed
+        dns-nameservers {{ host.dns_ipaddr }}
+        dns-search {{ host.dns_domain }} 
+
+# Servers bridge
+auto brservers
+iface brservers inet static
+        address {{ brservers_ipaddr }}
+        network {{ brservers_network }}
+        netmask {{ host.brservers_netmask }}
+        pre-up ip link set dev {{ host.iface_br }} up
+        pre-up ip link add link {{ host.iface_br }} name {{ host.iface_br }}.{{ host.brservers_vlan }} type vlan id {{ host.brservers_vlan }}
+        pre-up brctl addbr brservers
+        pre-up brctl addif brservers {{ host.iface_br }}.{{ host.brservers_vlan }}
+        pre-up ip link set dev {{ host.iface_br }}.{{ host.brservers_vlan }} up
+        post-up ip link add macvlan_servers link brservers type macvlan mode bridge
+        post-up ip addr add {{ brservers_macvlan_ipaddr }}/27 dev macvlan_servers
+        post-up ip link set macvlan_servers up
+        pre-down ip link set macvlan_servers down
+        pre-down ip link delete macvlan_servers type macvlan 
+        post-down brctl delif brservers {{ host.iface_br }}.{{ host.brservers_vlan }}
+        post-down brctl delbr brservers
+        post-down ip link del {{ host.iface_br }}.{{ host.brservers_vlan }}
+        bridge_stp off
+        bridge_fd 0      
+
+# Nodes bridge
+auto brnodes
+iface brnodes inet static
+        address {{ brnodes_ipaddr }}
+        network {{ brnodes_network }}
+        netmask {{ host.brnodes_netmask }}
+        pre-up ip link set dev {{ host.iface_br }} up
+        pre-up ip link add link {{ host.iface_br }} name {{ host.iface_br }}.{{ host.brnodes_vlan }} type vlan id {{ host.brnodes_vlan }}       
+        pre-up brctl addbr brnodes
+        pre-up brctl addif brnodes {{ host.iface_br }}.{{ host.brnodes_vlan }}
+        pre-up ip link set dev {{ host.iface_br }}.{{ host.brnodes_vlan }} up
+        up ip addr add {{ brnodes_a8_ipaddr }}/21 dev brnodes
+        post-up ip link add macvlan_nodes link brnodes type macvlan mode bridge
+        post-up ip addr add {{ brnodes_macvlan_ipaddr }}/27 dev macvlan_nodes
+        post-up ip addr add {{ brnodes_macvlan_a8_ipaddr }}/27 dev macvlan_nodes
+        post-up ip link set macvlan_nodes up
+        pre-down ip link set macvlan_nodes down
+        pre-down ip link delete macvlan_nodes type macvlan
+        down ip addr del {{ brnodes_a8_ipaddr }}/21 dev brnodes
+        post-down brctl delif brnodes {{ host.iface_br }}.{{ host.brnodes_vlan }}
+        post-down brctl delbr brnodes
+        post-down ip link del {{ host.iface_br }}.{{ host.brnodes_vlan }}
+        bridge_stp off
+        bridge_fd 0
+

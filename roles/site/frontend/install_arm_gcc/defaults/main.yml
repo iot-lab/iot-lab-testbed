@@ -1,0 +1,36 @@
+---
+arm_gcc_bash_iotlab: /opt/bash.senslab
+
+# Launchpad version (install_arm_gcc)
+arm_gcc_version: "4.9-2015-q1-update"
+arm_gcc_build_date: "20150306"
+arm_gcc_folder: "gcc-arm-none-eabi-4_9-2015q1"
+arm_gcc_archive: "gcc-arm-none-eabi-4_9-2015q1-20150306-linux.tar.bz2"
+arm_gcc_major_version: "4.9"
+arm_gcc_url: >-
+  https://launchpad.net/gcc-arm-embedded/{{ arm_gcc_major_version }}/{{ arm_gcc_version }}/+download/{{ arm_gcc_archive }}
+
+# Upstream arm.com version (install_arm_gcc_upstream): the toolchain of the
+# RIOT CI (riotbuild) for RIOT 2026.10. RIOT lists the nRF5x UART as
+# unreliable with GCC 9.3.1, the 9-2020-q2 toolchain (RIOT issue 21842).
+arm_gcc_upstream_version: "10.3-2021.10-x86_64"
+arm_gcc_upstream_api_version: "10.3-2021.10"
+arm_gcc_upstream_archive_name: "gcc-arm-none-eabi-10.3-2021.10-x86_64"
+arm_gcc_upstream_archive: "gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2"
+arm_gcc_upstream_url: >-
+  https://developer.arm.com/-/media/Files/downloads/gnu-rm/{{ arm_gcc_upstream_api_version }}/{{ arm_gcc_upstream_archive }}
+arm_gcc_upstream_install_dir: "/opt/gcc-arm-none-eabi-10.3-2021.10/bin"
+# PATH line of an upstream toolchain (9-2020-q2, 10.3-2021.10, ...), not the
+# Launchpad one (4_9-2015q1): replaced in place when the version changes
+arm_gcc_upstream_path_regexp: '/opt/gcc-arm-none-eabi-[0-9]+[-.][^_/]*/bin:\$PATH'
+
+# On trixie, the distro cmake (3.31+) emits a --dependency-file link flag
+# that the bundled ld of the 9-2020-q2 toolchain (binutils 2.34) does not
+# understand. Pin a compatible cmake from Kitware and put it ahead of the
+# distro one in PATH. Kept with 10.3-2021.10 (binutils 2.36.1) until a
+# build with the distro cmake is checked.
+cmake_compat_version: "3.27.9"
+cmake_compat_archive: "cmake-{{ cmake_compat_version }}-linux-x86_64"
+cmake_compat_url: >-
+  https://github.com/Kitware/CMake/releases/download/v{{ cmake_compat_version }}/{{ cmake_compat_archive }}.tar.gz
+cmake_compat_install_dir: "/opt/{{ cmake_compat_archive }}/bin"

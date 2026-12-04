@@ -1,0 +1,56 @@
+---
+# Default node_properties of the nodes of conf/local/local.yml (the keys of
+# the nodes-properties.yml files of the sites)
+local_node_properties_defaults:
+  production: "YES"
+  uid: ""
+  x: "0"
+  y: "0"
+  z: "0"
+  mobile: "0"
+# Directories refused as iotlab_dir
+local_forbidden_roots:
+  - ""
+  - /
+  - /etc
+  - /home
+  - /root
+  - /tmp
+  - /usr
+  - /var
+# File systems the kernel NFS server can't export (iotlab_dir)
+local_unsupported_fstypes:
+  - ecryptfs
+  - nfs
+  - nfs4
+  - cifs
+  - smb3
+  - tmpfs
+# Commands needed on this machine
+local_required_commands:
+  - docker
+  - nmcli
+  - rsync
+  - ssh-keygen
+  - iptables
+  - modprobe
+# Keys of the nodes of conf/local/local.yml that aren't node properties
+local_node_config_keys:
+  - group
+  - alias
+  - port
+  - stack
+# Switches of the node power command (tools/poe_control/poe_control.py)
+local_switch_types:
+  - cisco
+  - sg350
+  - juniper
+  - tplink
+# Archis of the open Linux nodes without gateway (open_linux_rootfs_targets
+# with gw_type none)
+local_poe_archis: >-
+  {{ open_linux_rootfs_targets.values() | selectattr('gw_type', 'defined')
+     | selectattr('gw_type', 'equalto', 'none') | map(attribute='archi') | list }}
+# Host part of the service addresses on 172.16.<nodes_subnet + 7>: dns,
+# site manager, dhcp, tftp, nfs, site-command, this machine
+local_reserved_host_ids: [192, 193, 194, 195, 196, 197, 254]

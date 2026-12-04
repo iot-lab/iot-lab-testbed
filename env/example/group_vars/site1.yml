@@ -1,0 +1,58 @@
+---
+# Site site1: site host site1-host (site1.example.org), SSH frontend
+# site1-srvssh, nodes in hosts/resources/site1/
+main_server: main-host
+site_name: site1
+
+host:
+  # PoE switch of the nodes: cisco, sg350, juniper or tplink (its account:
+  # switch in group_vars/all/example_vars.yml)
+  switch_type: cisco
+  # Three interfaces: the WAN (iface), the servers network (iface_brservers)
+  # and the nodes network (iface_brnodes). With one interface for both
+  # networks, set iface_br instead: the networks are VLANs on it
+  # (host.brservers_vlan, host.brnodes_vlan of common_vars)
+  iface: eth0
+  iface_brservers: eth1
+  iface_brnodes: eth2
+  ipaddr: 198.51.100.10
+  netmask: 255.255.255.0
+  network: 198.51.100.0
+  gateway: 198.51.100.1
+  dns_ipaddr: 198.51.100.53
+  dns_domain: example.org
+  # Subnet of the servers network (/24, bridge .254) and, times 8, of the
+  # nodes networks (/21, nodes_archi of common_vars): one per site, the
+  # main host has 0
+  brservers_subnet: 1
+# SSH frontend (KVM guest) on the servers network
+guest:
+  srvssh: 192.168.1.4
+# Containers of the site host on the servers network: in .193 to .222 (the
+# macvlan range of the site host, see roles/site/host/configure_network)
+services:
+  srvdhcp: 192.168.1.193
+  srvnfs: 192.168.1.194
+  srveh: 192.168.1.195
+  srvtftp: 192.168.1.196
+  srvcron: 192.168.1.197
+  srvws: 192.168.1.198
+# IPv6 (remove it for an IPv4 only site): a /60 routed to the site, one /64
+# for the open A8 nodes, one per A8 M3 co-processor, one for the servers
+ipv6:
+  ipaddr6: 2001:db8:100::10
+  gateway6: 2001:db8:100::1
+  netmask6: 64
+  open_a8_prefix6: 2001:db8:1:10
+  brnodes_ipaddr6: '2001:db8:1:10:ff::'
+  open_a8_m3_base_prefix6: 2001:db8:1:11
+  brservers_ipaddr6: '2001:db8:1:1f:ff::'
+  srvssh6: 2001:db8:1:1f::4
+  srvssh_prefix6: '2001:db8:1:10::/60'
+lvm:
+  lv_site_size: 100G
+
+# Root filesystem images of the gateways (gateway_rootfs_vars.yml): the
+# Raspberry Pi 4 gateways boot this tag
+gateway_rootfs_tags:
+  rpi4: "2.13.0"

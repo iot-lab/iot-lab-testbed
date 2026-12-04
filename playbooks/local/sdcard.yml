@@ -1,0 +1,120 @@
+---
+# SD card image of a Raspberry Pi 2, 3 or 4 node of the local testbed
+# (doc/LOCAL_TESTBED.md): the boot files with U-Boot and the first stage
+# script of the root filesystem images (boot.scr: loads <node address>/boot.scr
+# from the TFTP server). Written in a file, never on a device: copy it on the
+# SD card yourself (printed command). No root needed.
+#
+#   export ANSIBLE_CONFIG=conf/local/ansible.cfg
+#   ansible-playbook playbooks/local/sdcard.yml -e node=custom-1
+#
+# Boot files: the ones of the IoT-LAB Raspberry Pi gateways for the Raspberry
+# Pi 2 and 3 (roles/nodes/rpi_gateway), iot-lab-uboot-rpi boot-sd-rpi4 next
+# to this repository for the Raspberry Pi 4 (u-boot.bin built as in its
+# README), or -e sdcard_boot_dir=<directory>.
+
+- name: SD card image of a Raspberry Pi node
+  hosts: local_host
+  gather_facts: false
+  become: false
+  vars:
+    sdcard_dir: "{{ local_state_dir }}/sdcard"
+    sdcard_boot_dirs:
+      rpi2: "{{ testbed_root }}/roles/nodes/rpi_gateway/files/boot-sd"
+      rpi3: "{{ testbed_root }}/roles/nodes/rpi_gateway/files/boot-sd"
+      rpi4: "{{ project_root | dirname }}/iot-lab-uboot-rpi/boot-sd-rpi4"
+    sdcard_boot_scr: "{{ testbed_root }}/roles/nodes/rpi_gateway/files/bootscr/boot.scr.rootfs"
+  tasks:
+    - name: Load the configuration of the local testbed
+      ansible.builtin.include_vars:
+        file: "{{ local_config_file }}"
+
+    - name: Find the node
+      ansible.builtin.set_fact:
+        sdcard_node: >-
+          {%- set found = [] -%}
+          {%- for item in nodes if node | default('') | length > 0 -%}
+            {%- set name = item.group | default('') | replace('_', '-') ~ '-' ~ item.node_id | default('') -%}
+            {%- if node in [name, item.alias | default('')] -%}
+              {%- set _ = found.append(item) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ found | first | default({}) }}
+
+    # Gateways: gw_type, open Linux nodes without gateway: archi
+    - name: Board of the node
+      ansible.builtin.set_fact:
+        sdcard_board: >-
+          {{ sdcard_node.gw_type if sdcard_node.gw_type | default('') not in ['', 'none', 'iotlab']
+             else (sdcard_node.archi | default('')).split(':')[0] }}
+
+    - name: Check the node
+      ansible.builtin.assert:
+        that:
+          - sdcard_node | length > 0
+          - sdcard_board in sdcard_boot_dirs
+        fail_msg: >-
+          -e node=<node>: a Raspberry Pi 2, 3 or 4 node of conf/local/local.yml
+          (<group>-<node_id> or its alias). The Raspberry Pi 5 boot from their
+          EEPROM (network boot), without SD card; the A8 from their NAND.
+
+    # -e sdcard_boot_dir relative to the directory of the command, ~ expanded
+    # (in a fact of its own: set_fact doesn't override an -e variable)
+    - name: Boot files of the board
+      ansible.builtin.set_fact:
+        sdcard_boot_path: "{{ sdcard_boot_dir | default(sdcard_boot_dirs[sdcard_board]) | expanduser | realpath }}"
+
+    - name: Look for U-Boot in the boot files
+      ansible.builtin.stat:
+        path: "{{ sdcard_boot_path }}/{{ item }}"
+      loop:
+        - u-boot.bin
+        - config.txt
+      register: sdcard_boot_files
+
+    - name: Check the boot files
+      ansible.builtin.assert:
+        that: sdcard_boot_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          {{ sdcard_boot_path }} needs u-boot.bin and config.txt (Raspberry Pi 4:
+          iot-lab-uboot-rpi README, Build U-Boot), or -e sdcard_boot_dir=<directory>
+
+    - name: Check the commands
+      ansible.builtin.command:
+        cmd: "sh -c 'PATH=$PATH:/usr/sbin:/sbin command -v {{ item }}'"
+      loop:
+        - mkfs.fat
+        - mcopy
+        - sfdisk
+      changed_when: false
+      register: sdcard_commands
+      failed_when: false
+
+    - name: Fail without the commands
+      ansible.builtin.fail:
+        msg: >-
+          Missing {{ sdcard_commands.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }}:
+          install dosfstools, mtools and fdisk (Debian, Ubuntu)
+      when: sdcard_commands.results | selectattr('rc', 'ne', 0) | list | length > 0
+
+    - name: Create the SD card images directory
+      ansible.builtin.file:
+        path: "{{ sdcard_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Write the SD card image
+      ansible.builtin.command:
+        argv:
+          - "{{ playbook_dir }}/files/make-sdcard.sh"
+          - "{{ sdcard_dir }}/{{ node }}.img"
+          - "{{ sdcard_boot_path }}"
+          - "{{ sdcard_boot_scr }}"
+      changed_when: true
+
+    - name: Report how to write the SD card
+      ansible.builtin.debug:
+        msg:
+          - "SD card image of {{ node }} ({{ sdcard_board }}): {{ sdcard_dir }}/{{ node }}.img"
+          - "Find the device of the SD card (lsblk), then, as it erases the device:"
+          - "sudo dd if={{ sdcard_dir }}/{{ node }}.img of=/dev/<SD card device> bs=4M conv=fsync"

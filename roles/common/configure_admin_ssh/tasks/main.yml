@@ -1,0 +1,25 @@
+---
+- name: Deploy the admin SSH keys
+  ansible.builtin.include_role:
+    name: common/update_admin_ssh_keys
+
+- name: Disable password authentication
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: 'PasswordAuthentication no'
+  notify: restart sshd
+
+- name: Disable reverse DNS
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?UseDNS'
+    line: 'UseDNS no'
+  notify: restart sshd
+
+- name: Set SSH admin port
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?Port\b'
+    line: 'Port {{ ssh_admin_port }}'
+  notify: restart sshd

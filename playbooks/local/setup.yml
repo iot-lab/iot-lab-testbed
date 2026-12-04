@@ -1,0 +1,105 @@
+---
+# Local testbed (doc/LOCAL_TESTBED.md): the main server and one site on this
+# machine, the nodes on a switch connected to a dedicated Ethernet
+# interface. Configuration in conf/local/local.yml.
+#
+#   export ANSIBLE_CONFIG=conf/local/ansible.cfg
+#   ansible-playbook -K playbooks/local/setup.yml
+
+- name: Check this machine and the configuration, generate the secrets
+  hosts: main_host:local_host
+  gather_facts: false
+  become: true
+  roles:
+    - role: local/preflight
+      tags:
+        - always
+
+- name: Nodes network
+  hosts: local_host
+  gather_facts: false
+  become: true
+  roles:
+    - role: local/network
+      tags:
+        - network
+
+- name: Main server services
+  hosts: main_host
+  gather_facts: false
+  become: true
+  roles:
+    - role: local/ldap
+      tags:
+        - ldap
+    - role: main/configure_oar
+      vars:
+        oar_queues_watchdog: false
+      tags:
+        - configure_oar
+    - role: main/configure_testbed_manager
+      tags:
+        - configure_testbed_manager
+    - role: local/firmwares
+      tags:
+        - configure_testbed_manager
+    - role: main/install_bind
+      tags:
+        - install_bind
+    - role: local/compose
+      tags:
+        - compose
+    - role: main/setup_oar_resources
+      tags:
+        - setup_oar_resources
+
+- name: Site services
+  hosts: local_host
+  gather_facts: false
+  become: true
+  roles:
+    - role: site/host/configure_dhcp
+      tags:
+        - configure_dhcp
+    - role: site/host/configure_nfs
+      tags:
+        - configure_nfs
+    - role: site/host/deploy_rootfs_images
+      tags:
+        - deploy_rootfs_images
+    - role: site/host/configure_rpi_netboot
+      tags:
+        - configure_rpi_netboot
+    - role: site/host/setup_nodes
+      tags:
+        - setup_nodes
+    - role: site/host/configure_cron
+      tags:
+        - configure_cron
+    - role: site/host/release_experiment
+      tags:
+        - release_experiment
+    - role: site/host/configure_site_manager
+      tags:
+        - configure_site_manager
+    - role: local/site_command
+      tags:
+        - site_command
+    - role: local/compose
+      tags:
+        - compose
+    - role: local/client
+      tags:
+        - always
+  post_tasks:
+    - name: Idle root filesystems
+      ansible.builtin.include_role:
+        name: local/compose
+        tasks_from: idle.yml
+        apply:
+          tags:
+            - compose
+            - setup_nodes
+      tags:
+        - compose
+        - setup_nodes

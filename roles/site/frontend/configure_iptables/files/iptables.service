@@ -1,0 +1,15 @@
+[Unit]
+Description=Packet Filtering Framework
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/init.d/iptables start
+ExecStop=/etc/init.d/iptables stop
+ExecReload=/etc/init.d/iptables restart
+
+[Install]
+WantedBy=multi-user.target

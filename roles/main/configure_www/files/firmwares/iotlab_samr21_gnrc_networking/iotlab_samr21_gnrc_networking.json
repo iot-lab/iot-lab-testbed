@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_samr21_gnrc_networking",
+  "filename": "samr21-gnrc-networking.elf",
+  "description": "RIOT GNRC networking example",
+  "archi": "samr21",
+  "os": "RIOT"
+}

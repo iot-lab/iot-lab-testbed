@@ -1,0 +1,1 @@
+root=/dev/nfs nfsroot={{ brnodes_srvnfs_ipaddr }}:/iotlab/images/{{ item.ip_addr }}/image,v3,tcp ro rootwait ip=dhcp console=ttyAMA0,115200 net.ifnames=0 panic=15

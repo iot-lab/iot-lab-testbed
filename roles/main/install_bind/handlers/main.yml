@@ -1,0 +1,22 @@
+---
+# The zone files are bind-mounted in the dns container, which caches them:
+# restart it when they change. Skipped when the container does not exist yet
+# (first install: configure_docker and restart_docker come later).
+- name: Check dns container
+  ansible.builtin.command:
+    cmd: docker ps --quiet --filter name=^dns$
+  register: bind_dns_container
+  changed_when: false
+  failed_when: false
+  listen: Restart dns
+
+- name: Restart dns container
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    services:
+      - dns
+    state: restarted
+  when: bind_dns_container.stdout | default('') | length > 0
+  listen: Restart dns

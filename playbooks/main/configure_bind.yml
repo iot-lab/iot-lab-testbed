@@ -1,0 +1,6 @@
+---
+# Update DNS zone files (e.g. after adding a site).
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: main/install_bind

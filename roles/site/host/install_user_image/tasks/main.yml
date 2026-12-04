@@ -1,0 +1,28 @@
+---
+# role_path is roles/site/host/install_user_image, so four levels up is the
+# repository root regardless of how the playbook or inventory is invoked.
+- name: Resolve project root
+  ansible.builtin.set_fact:
+    install_user_image_project_root: "{{ lookup('pipe', 'realpath ' + role_path + '/../../../..') }}"
+  delegate_to: localhost
+
+- name: Install iotlab-user-image on site host
+  ansible.builtin.copy:
+    src: "{{ install_user_image_project_root }}/tools/user_image/iotlab_user_image.py"
+    dest: "{{ install_user_image_script }}"
+    mode: "0755"
+
+# Images directory and configuration, also deployed for the site-command
+# container of the local testbed (roles/local/site_command)
+- name: User images directory and configuration
+  ansible.builtin.import_tasks: config.yml
+
+# The pulled images stay in the Docker cache of the host: daily cleanup, also
+# when no experiment pulls an image. Also removes the unpacked images of the
+# experiments that didn't stop cleanly.
+- name: Remove the expired user images daily
+  ansible.builtin.cron:
+    name: iotlab-user-image gc
+    special_time: daily
+    job: "{{ install_user_image_script }} gc"
+    user: root

@@ -1,0 +1,49 @@
+---
+- name: Add site-manager SSH public key to root authorized_keys
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ ssh_sm_public_key | trim }}"
+    state: present
+
+- name: Create senslabeh group
+  ansible.builtin.group:
+    name: "{{ configure_sm_user_ssh }}"
+    gid: "{{ configure_sm_gid }}"
+    state: present
+
+- name: Create senslabeh user
+  ansible.builtin.user:
+    name: "{{ configure_sm_user_ssh }}"
+    uid: "{{ configure_sm_uid }}"
+    group: "{{ configure_sm_gid }}"
+    create_home: true
+    state: present
+
+- name: Create .ssh directory for senslabeh
+  ansible.builtin.file:
+    path: "/home/{{ configure_sm_user_ssh }}/.ssh"
+    state: directory
+    owner: "{{ configure_sm_user_ssh }}"
+    group: "{{ configure_sm_user_ssh }}"
+    mode: '0700'
+
+- name: Generate SSH key for senslabeh if not present
+  ansible.builtin.command:
+    cmd: ssh-keygen -q -t rsa -N '' -f /home/{{ configure_sm_user_ssh }}/.ssh/id_rsa
+  args:
+    creates: "/home/{{ configure_sm_user_ssh }}/.ssh/id_rsa"
+
+- name: Set ownership on .ssh directory
+  ansible.builtin.file:
+    path: "/home/{{ configure_sm_user_ssh }}/.ssh"
+    state: directory
+    owner: "{{ configure_sm_user_ssh }}"
+    group: "{{ configure_sm_user_ssh }}"
+    recurse: true
+
+- name: Add senslabeh to sudoers with NOPASSWD
+  ansible.builtin.lineinfile:
+    path: /etc/sudoers
+    line: "{{ configure_sm_user_ssh }} ALL=(ALL) NOPASSWD:ALL"
+    validate: visudo -cf %s
+    state: present

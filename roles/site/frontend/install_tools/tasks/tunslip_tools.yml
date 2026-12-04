@@ -1,0 +1,101 @@
+---
+- name: Remove tunslip_tools directory
+  ansible.builtin.file:
+    path: /opt/tunslip_tools
+    state: absent
+
+- name: Copy tunslip_tools directory to /opt
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/tunslip_tools/"
+    dest: /opt/tunslip_tools/
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Copy iotlabsudo directory to /opt/tunslip_tools
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/iotlabsudo/"
+    dest: /opt/tunslip_tools/iotlabsudo/
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Create bin directory
+  ansible.builtin.file:
+    path: /opt/tunslip_tools/bin
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Set tunslip6.py as executable
+  ansible.builtin.file:
+    path: /opt/tunslip_tools/tunslip6.py
+    mode: '0755'
+
+- name: Remove existing contiki clone
+  ansible.builtin.file:
+    path: /tmp/contiki
+    state: absent
+
+- name: Clone contiki tools only (sparse checkout)
+  ansible.builtin.shell:
+    cmd: |
+      git init /tmp/contiki
+      cd /tmp/contiki
+      git remote add origin {{ contiki_url }}
+      git config core.sparseCheckout true
+      echo "tools/" > .git/info/sparse-checkout
+      git pull --depth=1 origin {{ tunslip_tools_version }}
+  args:
+    creates: /tmp/contiki/tools/tunslip6.c
+
+- name: Compile tunslip6
+  ansible.builtin.command:
+    cmd: make -C /tmp/contiki/tools tunslip6 CFLAGS="-Wno-implicit-function-declaration"
+  changed_when: true
+
+- name: Copy tunslip6 binary
+  ansible.builtin.copy:
+    src: /tmp/contiki/tools/tunslip6
+    dest: /opt/tunslip_tools/bin/tunslip6
+    remote_src: true
+    mode: '0755'
+
+- name: Remove contiki clone
+  ansible.builtin.file:
+    path: /tmp/contiki
+    state: absent
+
+- name: Set cap_net_admin capability on tunslip6
+  ansible.builtin.command:
+    cmd: setcap cap_net_admin+ei /opt/tunslip_tools/bin/tunslip6
+  changed_when: true
+
+- name: Copy ifconfig binary
+  ansible.builtin.copy:
+    src: /sbin/ifconfig
+    dest: /opt/tunslip_tools/bin/ifconfig
+    remote_src: true
+    mode: '0755'
+
+- name: Set cap_net_admin capability on ifconfig
+  ansible.builtin.command:
+    cmd: setcap cap_net_admin+ei /opt/tunslip_tools/bin/ifconfig
+  changed_when: true
+
+- name: Create symlink for tunslip6.py in /sbin
+  ansible.builtin.file:
+    src: /opt/tunslip_tools/tunslip6.py
+    dest: /sbin/tunslip6.py
+    state: link
+    force: true
+
+- name: Configure sudoers for tunslip6.py
+  ansible.builtin.copy:
+    content: "%senslab ALL = NOPASSWD:NOSETENV: /sbin/tunslip6.py\n"
+    dest: /etc/sudoers.d/tunslip6
+    owner: root
+    group: root
+    mode: '0440'
+    validate: visudo -cf %s

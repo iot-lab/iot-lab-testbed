@@ -1,0 +1,154 @@
+---
+- name: Resolve project root directory
+  ansible.builtin.set_fact:
+    yocto_project_root: "{{ project_root }}"
+  delegate_to: localhost
+
+# This role mirrors everything available on yocto_remote_storage, so it
+# doesn't take a yocto_distro selection: it walks every distro and every
+# target that distro can build (yocto_distro_targets), and probes what's
+# actually there (failed_when: false below) rather than assuming it all
+# exists -- a distro/target combo not yet built and uploaded is simply
+# skipped instead of aborting the whole download. The probe is
+# "readlink -e": it fails when "latest" itself is missing, where "-f" only
+# needs its parent directory and answered the path of a link that is not
+# there, which the download then failed on.
+- name: Build list of distro/target image candidates
+  ansible.builtin.set_fact:
+    yocto_image_candidates: >-
+      {%- set result = [] -%}
+      {%- for distro in yocto_distros -%}
+        {%- for tgt in yocto_distro_targets[distro] -%}
+          {%- set _ = result.append({'distro': distro, 'target': tgt}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Resolve latest symlink for images
+  ansible.builtin.command:
+    cmd: >-
+      ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}
+      {{ yocto_storage_host }}
+      readlink -e {{ yocto_remote_storage }}/{{ item.distro }}/{{ yocto_targets[item.target].img_dir }}/{{ yocto_build_version }}/latest
+  loop: "{{ yocto_image_candidates }}"
+  loop_control:
+    label: "{{ item.distro }}/{{ item.target }}"
+  register: yocto_image_latest
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+
+- name: Warn about distro/target combos skipped because no image is available remotely
+  ansible.builtin.debug:
+    msg: "Skipping {{ item.item.distro }}/{{ item.item.target }}: {{ item.stderr | default('no image found', true) }}"
+  loop: "{{ yocto_image_latest.results }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.target }}"
+  when: item.rc != 0
+
+- name: Set list of images to download
+  ansible.builtin.set_fact:
+    yocto_image_downloads: "{{ yocto_image_latest.results | selectattr('rc', 'equalto', 0) | list }}"
+
+- name: Create local download directories for images
+  ansible.builtin.file:
+    path: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ yocto_targets[item.item.target].img_dir }}/{{ yocto_build_version }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ yocto_image_downloads }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.target }}"
+  delegate_to: localhost
+  become: false
+
+- name: Download yocto images
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='*.tar.gz'
+      --exclude='*'
+      --prune-empty-dirs
+      {{ yocto_storage_host }}:{{ item.stdout }}/
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ yocto_targets[item.item.target].img_dir }}/{{ yocto_build_version }}/
+  loop: "{{ yocto_image_downloads }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.target }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Build kernel rsync candidate list
+  ansible.builtin.set_fact:
+    yocto_kernel_syncs: >-
+      {%- set result = [] -%}
+      {%- for distro in yocto_distros -%}
+        {%- for tgt in yocto_distro_targets[distro] -%}
+          {%- for kname in yocto_targets[tgt].kernel_dirs.values() -%}
+            {%- set _ = result.append({'distro': distro, 'target': tgt, 'dir': kname}) -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Resolve latest symlink for kernels
+  ansible.builtin.command:
+    cmd: >-
+      ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}
+      {{ yocto_storage_host }}
+      readlink -e {{ yocto_remote_storage }}/{{ item.distro }}/{{ item.dir }}/{{ yocto_build_version }}/latest
+  loop: "{{ yocto_kernel_syncs }}"
+  loop_control:
+    label: "{{ item.distro }}/{{ item.dir }}"
+  register: yocto_kernel_latest
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+
+- name: Warn about kernels skipped because none is available remotely
+  ansible.builtin.debug:
+    msg: "Skipping kernel {{ item.item.distro }}/{{ item.item.dir }}: {{ item.stderr | default('no kernel found', true) }}"
+  loop: "{{ yocto_kernel_latest.results }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.dir }}"
+  when: item.rc != 0
+
+- name: Set list of kernels to download
+  ansible.builtin.set_fact:
+    yocto_kernel_downloads: "{{ yocto_kernel_latest.results | selectattr('rc', 'equalto', 0) | list }}"
+
+- name: Create local download directories for kernels
+  ansible.builtin.file:
+    path: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ item.item.dir }}/{{ yocto_build_version }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ yocto_kernel_downloads }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.dir }}"
+  delegate_to: localhost
+  become: false
+
+- name: Download yocto kernels
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='uImage*'
+      --include='zImage*'
+      --include='Image*'
+      --include='*.dtb'
+      --include='*.dtbo'
+      --exclude='*'
+      --prune-empty-dirs
+      {{ yocto_storage_host }}:{{ item.stdout }}/
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ item.item.dir }}/{{ yocto_build_version }}/
+  loop: "{{ yocto_kernel_downloads }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.dir }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true

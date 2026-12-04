@@ -1,0 +1,117 @@
+---
+# otbr-agent for the OpenThread RCP of the nodes (tools/otbr_tools): built
+# without the features global to the host or speaking on its network
+# (border routing, backbone router, mDNS, firewall, NAT64, D-Bus, REST), so
+# that several users run an instance each.
+- name: Install otbr_tools build and run dependencies
+  ansible.builtin.apt:
+    name:
+      - build-essential
+      - cmake
+      - git
+      - ninja-build
+      - python3-prctl
+      - socat
+    state: present
+
+- name: Remove otbr_tools directory
+  ansible.builtin.file:
+    path: /opt/otbr_tools
+    state: absent
+
+- name: Copy otbr_tools directory to /opt
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/otbr_tools/otbr_agent.py"
+    dest: /opt/otbr_tools/
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Copy iotlabsudo directory to /opt/otbr_tools
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/iotlabsudo/"
+    dest: /opt/otbr_tools/iotlabsudo/
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Create bin directory
+  ansible.builtin.file:
+    path: /opt/otbr_tools/bin
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Remove existing ot-br-posix clone
+  ansible.builtin.file:
+    path: /tmp/ot-br-posix
+    state: absent
+
+- name: Clone ot-br-posix at version {{ otbr_tools_version }}
+  ansible.builtin.git:
+    repo: "{{ otbr_url }}"
+    dest: /tmp/ot-br-posix
+    version: "{{ otbr_tools_version }}"
+    depth: 1
+    recursive: true
+    track_submodules: false
+
+- name: Configure otbr-agent
+  ansible.builtin.command:
+    cmd: >-
+      cmake -S /tmp/ot-br-posix -B /tmp/ot-br-posix/build -GNinja
+      -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+      {{ otbr_tools_cmake_options | join(' ') }}
+  changed_when: true
+
+- name: Compile otbr-agent and ot-ctl
+  ansible.builtin.command:
+    cmd: ninja -C /tmp/ot-br-posix/build otbr-agent ot-ctl
+  changed_when: true
+
+- name: Copy otbr-agent binary
+  ansible.builtin.copy:
+    src: /tmp/ot-br-posix/build/src/agent/otbr-agent
+    dest: /opt/otbr_tools/bin/otbr-agent
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Copy ot-ctl binary
+  ansible.builtin.copy:
+    src: /tmp/ot-br-posix/build/third_party/openthread/repo/src/posix/ot-ctl
+    dest: /opt/otbr_tools/bin/ot-ctl
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Remove ot-br-posix clone
+  ansible.builtin.file:
+    path: /tmp/ot-br-posix
+    state: absent
+
+- name: Create symlink for ot-ctl in /usr/local/bin
+  ansible.builtin.file:
+    src: /opt/otbr_tools/bin/ot-ctl
+    dest: /usr/local/bin/ot-ctl
+    state: link
+    force: true
+
+- name: Create symlink for otbr_agent.py in /sbin
+  ansible.builtin.file:
+    src: /opt/otbr_tools/otbr_agent.py
+    dest: /sbin/otbr_agent.py
+    state: link
+    force: true
+
+- name: Configure sudoers for otbr_agent.py
+  ansible.builtin.copy:
+    content: "%senslab ALL = NOPASSWD:NOSETENV: /sbin/otbr_agent.py\n"
+    dest: /etc/sudoers.d/otbr_agent
+    owner: root
+    group: root
+    mode: '0440'
+    validate: visudo -cf %s

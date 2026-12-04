@@ -1,0 +1,46 @@
+---
+# OCI images of the nodes unpacked on the site host, one tree per kind
+# (gw: gateways, open: open Linux nodes) and base image family (flavour):
+# <kind dir>/<flavour>/<version>/  root filesystem, one per image version
+# <kind dir>/<flavour>/<tag> -> <version>
+# Read-only NFS export and mount in the nfs container (/iotlab/oci).
+rootfs_images_dir: "{{ data_root_path }}/oci"
+# Boot files of each version, served by the tftp containers:
+# <tftp kind dir>/<flavour>/<version>/<type>/, <tftp kind dir>/<flavour>/<tag>
+rootfs_images_tftp_dir: "{{ data_root_path }}/tftpd/oci"
+
+# Kinds of images deployed by this role, with their directories. The
+# gateway images get the site configuration (keys, udev rules), the open
+# Linux images are completed per experiment by tools/start_stop_experiment
+# (doc/OPEN_LINUX_ROOTFS.md).
+rootfs_images_kinds:
+  gateway:
+    image: "{{ gateway_rootfs_image }}"
+    dir: "{{ rootfs_images_dir }}/gw"
+    tftp_dir: "{{ rootfs_images_tftp_dir }}/gw"
+    site_layer: true
+  open-linux:
+    # default, each open Linux type has its own (open_linux_rootfs_targets)
+    image: "{{ open_linux_rootfs_image }}"
+    dir: "{{ rootfs_images_dir }}/open"
+    tftp_dir: "{{ rootfs_images_tftp_dir }}/open"
+    site_layer: false
+
+# ssh keys added to the images, shared with the Yocto images (upload_yocto)
+rootfs_images_site_files: "{{ site_keys_dir }}"
+# authorized keys of root, public key of the nodes key pair (private key:
+# ssh_nodes_private_key) and sshd host keys (archive of a
+# sshd_gateway_keys/ directory) of the gateway images
+rootfs_images_root_authorized_keys: |
+  {{ lookup('file', shared_files + '/admin_authorized_keys') }}
+  {{ lookup('file', rootfs_images_site_files + '/servers_authorized_keys') }}
+rootfs_images_nodes_public_key: "{{ lookup('file', rootfs_images_site_files + '/ssh_nodes_id_rsa.pub') }}"
+rootfs_images_sshd_keys_archive: "{{ rootfs_images_site_files }}/sshd_gateway_keys.tar.gz.vault"
+
+# Remove the versions that no tag points to anymore, except the
+# rootfs_images_keep most recent ones. Off by default: a gateway keeps
+# using the version it booted until it reboots, so only clean up once the
+# gateways have rebooted on the current versions. The open Linux versions
+# used by a running experiment (overlay lower layer) are never removed.
+rootfs_images_cleanup: false
+rootfs_images_keep: 2

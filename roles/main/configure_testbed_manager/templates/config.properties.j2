@@ -1,0 +1,48 @@
+# Server REST properties
+web.api.url = http://{{ www_server }}
+oar.api.url = http://oar-api/oarapi/
+
+# OAR DB properties
+oar.db.url = jdbc:postgresql://oar-postgres:5432/oar
+oar.db.user = oar_ro
+oar.db.password = {{ oar_ro_passwd }}
+
+# LDAP server
+ldap.host = ldap
+ldap.people.dn = {{ people_dn }}
+ldap.group.dn = {{ group_dn }}
+ldap.group.batch.name = {{ group_batch_name }}
+ldap.user.web.dn = {{ user_web_dn }}
+ldap.user.web.password = {{ user_web_password }}
+# 2 Go Soft and 2,5 Go Hard limit
+ldap.user.quota.nfs = {{ user_quota }}
+ldap.user.uid.number.min = {{ user_uid_gid }}
+ldap.user.gid.number = {{ user_uid_gid }}
+ldap.user.home.path = {{ home_users_path }}
+ldap.email.admin = {{ email_admin }}
+
+# Experiments
+experiments.home.path = {{ experiments_path }}
+experiments.profiles.path = {{ profiles_path }}
+experiments.tmp.path = {{ tmp_path }}
+
+# Mail
+smtp.host = {{ smtp_host }}
+smtp.port = {{ smtp_port }}
+
+# Robots
+# old robots API
+robots.circuits.path = {{ robots_circuits_path }}
+# new robots API
+robots.mobilities.circuits.path = {{ robots_mobilities_circuits_path }}
+robots.mobilities.models.path = {{ robots_mobilities_models_path }}
+robots.maps.path = {{ robots_maps_path }}
+robots.path = {{ robots_path }}
+
+# Firmwares
+firmwares.path = {{ firmwares_path }}
+
+# Site managers
+{% for site_host in groups['sites'] if hostvars[site_host]['main_server'] == inventory_hostname -%}
+sitemanager.api.{{ hostvars[site_host]['site_name'] }}.url = http://{{ hostvars[site_host]['services']['srveh'] }}:8080/eh/
+{% endfor -%}

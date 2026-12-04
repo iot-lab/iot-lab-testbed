@@ -1,0 +1,17 @@
+---
+install_frontend_guest_name: srvssh
+install_frontend_force_clone: false
+
+# Carry the guest's SSH host keys over to the clone, so that rebuilding the
+# frontend (a distrib migration, for instance) does not invalidate every
+# known_hosts entry pointing at it. Set to false to let the clone keep the
+# guestbase keys.
+install_frontend_preserve_host_keys: true
+install_frontend_host_keys_dir: "/var/tmp/{{ install_frontend_guest_name }}-host-keys"
+
+# known_hosts files on the site host that reference the frontend and must be
+# purged when its host keys change. The second one is mounted in the
+# site-manager container as /home/senslabeh/.ssh.
+install_frontend_known_hosts_files:
+  - /root/.ssh/known_hosts
+  - "{{ conf_root_path }}/site-manager/ssh/known_hosts"

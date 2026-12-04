@@ -1,0 +1,201 @@
+---
+- name: Validate yocto_distro
+  ansible.builtin.assert:
+    that: yocto_distro is defined and yocto_distro in yocto_distros
+    fail_msg: >-
+      yocto_distro is required (e.g. -e yocto_distro=dunfell): the local
+      iot-lab-yocto checkout could be on either branch, so it can't be
+      guessed. Must be one of {{ yocto_distros }}.
+
+- name: Validate yocto_build_version
+  ansible.builtin.assert:
+    that: yocto_build_version in yocto_build_versions
+    fail_msg: "yocto_build_version must be one of {{ yocto_build_versions }}"
+
+- name: Validate yocto_target
+  ansible.builtin.assert:
+    that: yocto_target == 'all' or yocto_target in yocto_distro_targets[yocto_distro]
+    fail_msg: >-
+      yocto_target must be 'all' or one of {{ yocto_distro_targets[yocto_distro] }}
+      for distro {{ yocto_distro }}
+
+# A target's tmp/deploy/images/<img_dir> directory always exists
+# once a build has been attempted, even if it produced nothing usable, so
+# check for the actual rootfs archive rather than just the directory.
+- name: Check for local rootfs image output per candidate target
+  ansible.builtin.find:
+    paths: "{{ yocto_git_path }}/{{ yocto_targets[item].build_prefix }}/tmp/deploy/images/{{ yocto_targets[item].img_dir }}"
+    patterns: "*.tar.gz"
+    file_type: any
+  register: yocto_target_image_files
+  loop: "{{ yocto_distro_targets[yocto_distro] if yocto_target == 'all' else [yocto_target] }}"
+  delegate_to: localhost
+  become: false
+
+- name: Fail if the explicitly requested target hasn't been built
+  ansible.builtin.fail:
+    msg: >-
+      No rootfs image (*.tar.gz) found under
+      {{ yocto_git_path }}/{{ yocto_targets[item.item].build_prefix }}/tmp/deploy/images/{{ yocto_targets[item.item].img_dir }}
+  loop: "{{ yocto_target_image_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - yocto_target != 'all'
+    - item.matched == 0
+
+- name: Set list of targets to upload
+  ansible.builtin.set_fact:
+    yocto_upload_targets: "{{ yocto_target_image_files.results | selectattr('matched') | map(attribute='item') | list }}"
+
+- name: Warn about distro targets skipped because they haven't been built yet
+  ansible.builtin.debug:
+    msg: >-
+      Skipping {{ yocto_target_image_files.results | rejectattr('matched') | map(attribute='item') | list }}
+      for {{ yocto_distro }}: no rootfs image found locally.
+  when:
+    - yocto_target == 'all'
+    - yocto_target_image_files.results | rejectattr('matched') | list | length > 0
+
+- name: Compute rsync exclude flags
+  ansible.builtin.set_fact:
+    yocto_rsync_excludes: "{{ yocto_exclude_dirs | map('regex_replace', '^(.+)$', \"--exclude='\\1'\") | join(' ') }}"
+
+- name: Compute rotation directory (day of week, Monday=0)
+  ansible.builtin.set_fact:
+    yocto_rotate_dir: "{{ (lookup('pipe', 'date +%u') | int) - 1 }}"
+
+- name: Ensure remote image directory exists
+  ansible.builtin.command:
+    cmd: >-
+      ssh -F {{ project_root }}/{{ yocto_ssh_config }}
+      {{ inventory_hostname }}
+      mkdir -p {{ yocto_remote_storage }}/{{ yocto_distro }}/{{ yocto_targets[item].img_dir }}/{{ yocto_build_version }}/{{ yocto_rotate_dir }}
+  loop: "{{ yocto_upload_targets }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Upload yocto images
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='*.tar.gz'
+      --exclude='*'
+      {{ yocto_rsync_excludes }}
+      --prune-empty-dirs
+      {{ yocto_git_path }}/{{ yocto_targets[item].build_prefix }}/tmp/deploy/images/{{ yocto_targets[item].img_dir }}/
+      {{ inventory_hostname }}:{{ yocto_remote_storage }}/{{ yocto_distro }}/{{ yocto_targets[item].img_dir }}/{{ yocto_build_version }}/{{ yocto_rotate_dir }}/
+  loop: "{{ yocto_upload_targets }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Update latest symlink for images
+  ansible.builtin.command:
+    cmd: >-
+      ssh -F {{ project_root }}/{{ yocto_ssh_config }}
+      {{ inventory_hostname }}
+      ln -nfs {{ yocto_rotate_dir }} {{ yocto_remote_storage }}/{{ yocto_distro }}/{{ yocto_targets[item].img_dir }}/{{ yocto_build_version }}/latest
+  loop: "{{ yocto_upload_targets }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Build kernel upload list
+  ansible.builtin.set_fact:
+    yocto_kernel_uploads: >-
+      {%- set result = [] -%}
+      {%- for tgt in yocto_upload_targets -%}
+        {%- for kdir, kname in yocto_targets[tgt].kernel_dirs.items() -%}
+          {%- set _ = result.append({'build_prefix': yocto_targets[tgt].build_prefix, 'kdir': kdir, 'kname': kname}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+# A target can have several kernel_dirs (e.g. a8: var-som-am35 and
+# var-som-am35-mtd-rw)
+- name: Check for local kernel output per candidate kernel dir
+  ansible.builtin.find:
+    paths: "{{ yocto_git_path }}/{{ item.build_prefix }}/tmp/deploy/images/{{ item.kdir }}"
+    patterns:
+      - "uImage*"
+      - "zImage*"
+      - "Image*"
+    file_type: any
+  register: yocto_kernel_build_files
+  loop: "{{ yocto_kernel_uploads }}"
+  loop_control:
+    label: "{{ item.kdir }}"
+  delegate_to: localhost
+  become: false
+
+- name: Fail if the explicitly requested target's kernel hasn't been built
+  ansible.builtin.fail:
+    msg: >-
+      No kernel image (uImage/zImage/Image) found under
+      {{ yocto_git_path }}/{{ item.item.build_prefix }}/tmp/deploy/images/{{ item.item.kdir }}
+  loop: "{{ yocto_kernel_build_files.results }}"
+  loop_control:
+    label: "{{ item.item.kdir }}"
+  when:
+    - yocto_target != 'all'
+    - item.matched == 0
+
+- name: Restrict kernel upload list to kernel dirs with actual output
+  ansible.builtin.set_fact:
+    yocto_kernel_uploads: "{{ yocto_kernel_build_files.results | selectattr('matched') | map(attribute='item') | list }}"
+
+- name: Warn about kernel dirs skipped because they haven't been built yet
+  ansible.builtin.debug:
+    msg: >-
+      Skipping kernels {{ yocto_kernel_build_files.results | rejectattr('matched') | map(attribute='item.kdir') | list }}
+      for {{ yocto_distro }}: no kernel image found locally.
+  when:
+    - yocto_target == 'all'
+    - yocto_kernel_build_files.results | rejectattr('matched') | list | length > 0
+
+- name: Ensure remote kernel directory exists
+  ansible.builtin.command:
+    cmd: >-
+      ssh -F {{ project_root }}/{{ yocto_ssh_config }}
+      {{ inventory_hostname }}
+      mkdir -p {{ yocto_remote_storage }}/{{ yocto_distro }}/{{ item.kname }}/{{ yocto_build_version }}/{{ yocto_rotate_dir }}
+  loop: "{{ yocto_kernel_uploads }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Upload yocto kernels
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='uImage*'
+      --include='zImage*'
+      --include='Image*'
+      --include='*.dtb'
+      --include='*.dtbo'
+      --exclude='*'
+      {{ yocto_rsync_excludes }}
+      --prune-empty-dirs
+      {{ yocto_git_path }}/{{ item.build_prefix }}/tmp/deploy/images/{{ item.kdir }}/
+      {{ inventory_hostname }}:{{ yocto_remote_storage }}/{{ yocto_distro }}/{{ item.kname }}/{{ yocto_build_version }}/{{ yocto_rotate_dir }}/
+  loop: "{{ yocto_kernel_uploads }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Update latest symlink for kernels
+  ansible.builtin.command:
+    cmd: >-
+      ssh -F {{ project_root }}/{{ yocto_ssh_config }}
+      {{ inventory_hostname }}
+      ln -nfs {{ yocto_rotate_dir }} {{ yocto_remote_storage }}/{{ yocto_distro }}/{{ item.kname }}/{{ yocto_build_version }}/latest
+  loop: "{{ yocto_kernel_uploads }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true

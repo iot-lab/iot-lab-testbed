@@ -1,0 +1,103 @@
+---
+# Checks of this machine before the local testbed touches it
+
+- name: Check the commands of this machine
+  ansible.builtin.command:
+    cmd: "sh -c 'command -v {{ item }}'"
+  loop: "{{ local_required_commands }}"
+  changed_when: false
+  run_once: true
+
+- name: Check Docker compose
+  ansible.builtin.command:
+    cmd: docker compose version
+  changed_when: false
+  run_once: true
+
+- name: Check NetworkManager
+  ansible.builtin.command:
+    cmd: systemctl is-active NetworkManager
+  changed_when: false
+  run_once: true
+
+# A network of the testbed already routed on this machine (home or office
+# network, VPN, other Docker networks) would be cut off by its bridges
+- name: Look for the networks of the testbed in the routes of this machine
+  ansible.builtin.script:
+    cmd: >-
+      route_conflicts.py {{ local_nodes_bridge }} br-iotlab-srv --
+      {{ local_servers_network }} 172.16.{{ local_nodes_subnet }}.0/21
+      10.0.{{ local_nodes_subnet }}.0/21
+    executable: python3
+  register: local_route_conflicts
+  changed_when: false
+  run_once: true
+
+- name: Refuse networks already in use
+  ansible.builtin.assert:
+    that: local_route_conflicts.stdout_lines | length == 0
+    fail_msg: >-
+      Networks of the testbed already routed on this machine (network, route,
+      device): {{ local_route_conflicts.stdout_lines | join('; ') }}. Choose
+      other ones in conf/local/local.yml: servers_subnet
+      (192.168.<servers_subnet>.0/24), nodes_subnet (172.16 and 10.0
+      .<nodes_subnet>.0/21).
+  run_once: true
+
+- name: Check the nodes interface
+  ansible.builtin.command:
+    cmd: "ip -o link show dev {{ nodes_interface }}"
+  register: local_nodes_link
+  changed_when: false
+  failed_when: local_nodes_link.rc != 0
+  run_once: true
+
+# The testbed runs a DHCP server on the nodes interface: never on the
+# interface of the user's network
+- name: Look for addresses and routes on the nodes interface
+  ansible.builtin.command:
+    cmd: "{{ item }}"
+  loop:
+    - "ip -4 -o route show default dev {{ nodes_interface }}"
+    - "ip -4 -o addr show dev {{ nodes_interface }}"
+  register: local_nodes_iface
+  changed_when: false
+  run_once: true
+
+- name: Refuse an interface of the user's network
+  ansible.builtin.assert:
+    that: local_nodes_iface.results | map(attribute='stdout') | select | list | length == 0
+    fail_msg: >-
+      {{ nodes_interface }} has an IPv4 address or the default route: it is
+      connected to a network. The nodes interface must only be connected to
+      the switch of the nodes (and get no address from NetworkManager).
+  run_once: true
+
+# The directory may not exist yet: its nearest existing parent
+- name: Find the file system of the directory of the testbed
+  ansible.builtin.shell:
+    cmd: |
+      d={{ iotlab_root | quote }}
+      while [ ! -e "$d" ]; do d=$(dirname "$d"); done
+      findmnt -n -o FSTYPE -T "$d"
+    executable: /bin/sh
+  register: local_root_fstype
+  changed_when: false
+  run_once: true
+
+- name: Refuse a file system the NFS server can't export
+  ansible.builtin.assert:
+    that:
+      - local_root_fstype.stdout | trim not in local_unsupported_fstypes
+      - not (local_root_fstype.stdout | trim).startswith('fuse')
+    fail_msg: >-
+      {{ iotlab_root }} is on {{ local_root_fstype.stdout | trim }}: the
+      kernel NFS server can't export it to the nodes, choose another
+      iotlab_dir in conf/local/local.yml
+  run_once: true
+
+- name: Check the nfs server module of the kernel
+  ansible.builtin.command:
+    cmd: modprobe --dry-run nfsd
+  changed_when: false
+  run_once: true

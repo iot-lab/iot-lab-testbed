@@ -1,0 +1,6 @@
+---
+- hosts: sites
+  roles:
+    - role: site/host/resize_kvm_guest
+      tags:
+        - resize_kvm_guest

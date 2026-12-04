@@ -1,0 +1,34 @@
+//
+// Do any local configuration here
+//
+
+// Consider adding the 1918 zones here, if they are not used in your
+// organization
+//include "/etc/bind/zones.rfc1918";
+
+zone "168.192.in-addr.arpa." {
+             type master;
+             file "/etc/bind/iotlab/db.168.192.in-addr.arpa";
+             forwarders{};
+        };
+
+zone "16.172.in-addr.arpa." {
+             type master;
+             file "/etc/bind/iotlab/db.16.172.in-addr.arpa";
+             forwarders{};
+        };
+
+zone "0.10.in-addr.arpa." {
+             type master;
+             file "/etc/bind/iotlab/db.0.10.in-addr.arpa";
+             forwarders{};
+        };
+
+{% for site in dns_sites %}
+zone "{{ site.site_name }}.{{ dns.domain }}." {
+         type master;
+         file "/etc/bind/iotlab/db.{{ site.site_name }}.{{ dns.domain }}";
+         forwarders{};
+     };
+
+{% endfor %}

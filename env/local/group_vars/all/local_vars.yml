@@ -1,0 +1,145 @@
+---
+# Local testbed (doc/LOCAL_TESTBED.md): overrides of the common variables
+# (common_vars). No vault: the passwords and ssh keys are generated on the
+# first run in local_secrets_dir, owned by the user who runs the playbook,
+# and kept by the next runs. The user's choices come from
+# conf/local/local.yml (local_config_file), loaded by
+# playbooks/local/setup.yml.
+
+platform: local
+project_root: "{{ ansible_config_file | dirname | dirname | dirname }}"
+iotlab_mode: local
+
+# sudo-rs (the sudo of Ubuntu 25.10 and later) wraps the password prompt
+# that Ansible gives it ("[sudo: <prompt>] Password:"): Ansible doesn't
+# recognize it and times out with -K. The classic sudo, installed beside it
+# as sudo.ws, when there is one.
+ansible_become_exe: "{{ 'sudo.ws' if lookup('ansible.builtin.pipe', 'command -v sudo.ws || true') else 'sudo' }}"
+
+local_config_file: "{{ project_root }}/conf/local/local.yml"
+# Configuration, data and compose files of the services: iotlab_dir of
+# conf/local/local.yml (e.g. ~/iotlab), /iotlab by default
+iotlab_root: "{{ (iotlab_dir | default('/iotlab', true) | string | expanduser).rstrip('/') }}"
+# State of the local testbed outside the repository, read by the controller
+# (the user, not root: lookups don't become root)
+local_state_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/share/iotlab-local"
+local_secrets_dir: "{{ local_state_dir }}/secrets"
+
+# Nodes network: the gateways in 172.16.<subnet>.0/21, the open nodes in
+# 10.0.<subnet>.0/21 (multiple of 8, see doc/LOCAL_TESTBED.md)
+local_nodes_subnet: "{{ nodes_subnet | default(200) }}"
+local_nodes_srv_subnet: "{{ local_nodes_subnet | int + 7 }}"
+# Servers network of the containers (Docker network iotlab_default):
+# 192.168.<servers_subnet>.0/24
+local_servers_subnet: "{{ servers_subnet | default(0) }}"
+local_servers_network: "192.168.{{ local_servers_subnet }}.0/24"
+# Bridge of the nodes network on this machine, parent of the iotlab_nodes
+# macvlan Docker network
+local_nodes_bridge: br-iotlab-nodes
+# The dns container on the nodes network: DNS of the nodes
+local_dns_nodes_ipaddr: "172.16.{{ local_nodes_srv_subnet }}.192"
+# Forwarder of the dns container: dns_forwarder of conf/local/local.yml, or
+# the first IPv4 resolver of this machine that isn't on the loopback
+# (systemd-resolved lists the real ones in /run/systemd/resolve/resolv.conf)
+local_dns_forwarder: >-
+  {{ dns_forwarder | default(lookup('ansible.builtin.pipe',
+     "cat /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null"
+     ~ " | awk '/^nameserver/ && $2 ~ /^[0-9.]+$/ && $2 !~ /^127[.]/ {print $2; exit}'"), true)
+     | default('9.9.9.9', true) | trim }}
+
+# Power of the nodes (conf/local/local.yml power): manual (own power
+# supplies) or poe (managed PoE switch, the nodes without gateway)
+local_power_mode: "{{ (power | default({})).mode | default('manual') }}"
+local_switch: "{{ (power | default({})).switch | default({}) }}"
+# Switch of the node power command (install_poe_control config.yml)
+switch:
+  cisco_user: "{{ local_switch.user | default('root') }}"
+  cisco_pwd: "{{ local_switch.password | default('') }}"
+  juniper_pwd: "{{ local_switch.password | default('') }}"
+  tplink_pwd: "{{ local_switch.password | default('') }}"
+
+# site-command container: the site commands of the site manager (node power,
+# user images), on the servers network and on the nodes network (the
+# switch), image built from docker/site-command
+local_site_command_ipaddr: "192.168.{{ local_servers_subnet }}.198"
+local_site_command_nodes_ipaddr: "172.16.{{ local_nodes_srv_subnet }}.197"
+local_site_command_image: fitiotlab/iot-lab-site-command:local
+
+# Port of the testbed manager API on 127.0.0.1 (IOTLAB_API_URL of the CLI)
+local_api_port: 8081
+
+# Default user of the testbed: the account running the playbook
+local_user_login: "{{ (local_user | default({})).login | default(lookup('ansible.builtin.env', 'USER')) }}"
+local_user_uid: "{{ (local_user | default({})).uid | default(lookup('ansible.builtin.pipe', 'id -u')) }}"
+local_user_ssh_public_key_file: >-
+  {{ (local_user | default({})).ssh_public_key
+     | default(lookup('ansible.builtin.first_found',
+                      ['id_ed25519.pub', 'id_ecdsa.pub', 'id_rsa.pub'],
+                      paths=[lookup('ansible.builtin.env', 'HOME') ~ '/.ssh'],
+                      errors='ignore'), true) }}
+local_user_ssh_public_key: "{{ lookup('ansible.builtin.file', local_user_ssh_public_key_file | expanduser) | trim }}"
+local_user_password: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/user', chars=['ascii_letters', 'digits'], length=20) }}"
+
+dns:
+  domain: iotlab.internal
+
+# A few nodes: a node back online is quickly usable
+oar_finaud_frequency: 60
+
+# No mail server: the mails of the testbed manager (signup, password reset)
+# fail, the default user needs none
+mail:
+  admin: admin@localhost
+  smtp_host: localhost
+  smtp_port: 25
+
+# The directory base of the ldap container image
+ldap:
+  root_dn: dc=senslab,dc=info
+  people_dn: ou=People,dc=senslab,dc=info
+  admin_dn: cn=Manager,dc=senslab,dc=info
+  group_dn: ou=Group,dc=senslab,dc=info
+  service_dn: uid=web,ou=Service,dc=senslab,dc=info
+  admin_passwd: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/ldap_admin', chars=['ascii_letters', 'digits'], length=24) }}"
+  webportal_passwd: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/ldap_webportal', chars=['ascii_letters', 'digits'], length=24) }}"
+  web_passwd: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/ldap_web', chars=['ascii_letters', 'digits'], length=24) }}"
+
+oar:
+  oar_passwd: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/oar', chars=['ascii_letters', 'digits'], length=24) }}"
+  oar_ro_passwd: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/oar_ro', chars=['ascii_letters', 'digits'], length=24) }}"
+
+# Key pairs generated by playbooks/local/setup.yml (local/preflight role)
+ssh_sm_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_sm') }}"
+ssh_sm_public_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_sm.pub') }}"
+ssh_nodes_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_nodes') }}"
+
+# Gateway images: the local keys only, never the IoT-LAB admin and servers
+# keys of the repository
+rootfs_images_root_authorized_keys: "{{ local_user_ssh_public_key }}\n"
+rootfs_images_nodes_public_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_nodes.pub') }}"
+rootfs_images_sshd_keys_archive: "{{ local_secrets_dir }}/sshd_gateway_keys.tar.gz"
+release_experiment_authorized_keys: "{{ local_user_ssh_public_key }}\n"
+
+# Released images, overridable in conf/local/local.yml
+gateway_rootfs_tags:
+  a8: 2.11.0-rc14
+  rpi2: 2.11.0-rc14
+  rpi3: 2.11.0-rc14
+  rpi4: 2.11.0-rc14
+  rpi5: 2.11.0-rc14
+
+# Default open Linux images: a8, rpi4 (armhf), rpi5 (arm64) from
+# open_linux_rootfs_image, the Jetson images
+open_linux_rootfs_tags:
+  a8: 1.0.5
+  rpi4: 1.0.5
+  rpi5: 1.0.5
+  jetson-nano: 1.0.5
+  jetson-orin: 1.0.5
+
+ipv6:
+  # Unique local addresses (RFC 4193) of the nodes network: global ID
+  # ab:ad1e:1071, subnet IDs from 48xx
+  brnodes_ipaddr6: "fdab:ad1e:1071:4800:ff::"
+  open_a8_prefix6: fdab:ad1e:1071:4800
+  open_a8_m3_base_prefix6: fdab:ad1e:1071:4801

@@ -1,0 +1,8 @@
+---
+# async+poll:0 avoids connection drop when the port changes mid-play
+- name: restart sshd
+  ansible.builtin.service:
+    name: sshd
+    state: restarted
+  async: 15
+  poll: 0

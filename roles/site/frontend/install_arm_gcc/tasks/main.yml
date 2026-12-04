@@ -1,0 +1,31 @@
+---
+- ansible.builtin.include_tasks:
+    file: install_arm_gcc.yml
+    apply:
+      tags: install_arm_gcc
+  tags: install_arm_gcc
+  when: ansible_facts['distribution_release'] != 'trixie'
+
+- ansible.builtin.include_tasks:
+    file: install_arm_gcc_upstream.yml
+    apply:
+      tags: install_arm_gcc_upstream
+  tags: install_arm_gcc_upstream
+
+- ansible.builtin.include_tasks:
+    file: install_cmake_compat.yml
+    apply:
+      tags: install_cmake_compat
+  tags: install_cmake_compat
+  when: ansible_facts['distribution_release'] == 'trixie'
+
+# The arm-none-eabi-gdb of the ARM toolchains (9-2020-q2, 10.3-2021.10) needs
+# libncurses.so.5 and libtinfo.so.5, gone in trixie: it does not start there.
+# gdb-multiarch, from Debian, debugs the Cortex-M nodes of the testbed too
+# (target remote <node>:3333) and is packaged on every release.
+- name: Install gdb-multiarch for the debugging of the nodes
+  ansible.builtin.apt:
+    name: gdb-multiarch
+    state: present
+    install_recommends: false
+  tags: install_gdb_multiarch

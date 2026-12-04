@@ -1,0 +1,745 @@
+# Open Linux Root Filesystem Images
+
+The open Linux nodes (open A8 nodes, `node-a8-<id>`) can boot a Debian root
+filesystem image built as an OCI (Docker) image by iot-lab-open-linux,
+instead of the Yocto open image extracted for each experiment. The images
+are deployed on the site host like the gateway images
+([GATEWAY_ROOTFS.md](GATEWAY_ROOTFS.md)). Each node of an experiment gets its
+own writable root filesystem on top of the deployed version.
+
+The switch is per site and per node: the nodes without a selected tag keep
+booting the Yocto image, unchanged.
+
+## Overview
+
+```
+                 site host                                          open A8 node
+ +------------------------------------------------------+
+ | docker pull fitiotlab/iot-lab-open-linux-iotlab:<tag> |
+ | unpack: /iotlab/data/oci/open/debian-armhf/<ver>/     |  read-only, shared
+ | boot files: /iotlab/data/tftpd/oci/open/...           |
+ |                                                       |
+ | experiment start (nfs container, start.py):           |
+ |   overlay per node                                    |
+ |     lower: deployed version                           |
+ |     upper: experiments-rootfs/<exp>/<ip>/upper        |
+ |   mounted on /iotlab/images/<ip>/image                |
+ |   exported rw to <ip> only                    --NFS-->|  / (NFS root)
+ |   ssh keys of the user in /root/.ssh                  |
+ +------------------------------------------------------+
+     tftp-open-linux: <ip>/uImage (kernel of the image) -->  NAND U-Boot
+```
+
+- **Images**: iot-lab-open-linux. `fitiotlab/iot-lab-open-linux-iotlab` is
+  the official image, built on `iot-lab-open-linux-base` (open node services:
+  shared directory, IPv6, idle firmware of the M3, serial redirection), itself
+  built on `iot-lab-linux-base` (netbooted system, kernels, IoT-LAB tools).
+- **Kernel**: the node boots the kernel of the deployed image
+  (`/boot/iotlab/a8/uImage`), loaded by the U-Boot of its NAND (unchanged)
+  from its TFTP directory. Never a kernel selected by a user, never the
+  kernel with writable NAND partitions (`uImage-mtd-rw`): the A8 open nodes
+  can't be switched to it, unlike the A8 gateways.
+- **Root filesystem**: one per node and per experiment, writable, removed at
+  the end of the experiment. Two modes (`open_linux_rootfs_mode`):
+  - `overlay` (default): overlayfs per node, the deployed version as
+    read-only lower layer, the changes of the node in its upper layer. Fast
+    to create, uses only the space of the changes.
+  - `copy`: full copy of the deployed version per node (`cp -a`, no
+    reflinks on the ext4 data partitions: 2.3 GB per node for the official
+    image).
+- **Experiment setup**: `tools/start_stop_experiment`, run by the site
+  manager in the `nfs` container. Python 3 rewrite of the Yocto scripts,
+  handling both kinds of nodes. Same interface: the site manager is
+  unchanged.
+
+## How it works
+
+### Deployment
+
+`playbooks/site/deploy_rootfs_images.yml` deploys the gateway and the open
+Linux images of a site:
+
+| Role | Effect for the open Linux nodes |
+|---|---|
+| `rootfs_images_nodes` | `open_linux_rootfs_nodes`: open Linux nodes with a tag, their address, type, image platform |
+| `deploy_rootfs_images` | pulls each selected image, unpacks a new version in `/iotlab/data/oci/open/<flavour>/<version>/` (version = 12 first characters of the image ID), copies its boot files to `/iotlab/data/tftpd/oci/open/<flavour>/<version>/`, points the tag links to the version |
+| `configure_dhcp` | `filename "<ip>/uImage"` for the open A8 nodes booting an image (`"uImage"` for the others, the Yocto kernel) |
+| `setup_nodes` | per node: `/iotlab/data/images/<ip>/rootfs -> /iotlab/oci/open/<flavour>/<tag>` (path in the nfs container), `/iotlab/data/tftpd/<ip> -> oci/open/<flavour>/<tag>/a8`; both removed for the nodes back on Yocto |
+
+Unlike the gateway images, nothing of the site is added to an open Linux
+image (keys, udev rules): its versions are the image as built, the keys
+are added per experiment. Only the files written by Docker for the container
+are fixed (`.dockerenv`, `/etc/hostname`, `/etc/hosts`). The base version of
+the image (`org.iot-lab.linux-base.version` label) is recorded in
+`<version>/.base-version`.
+
+`release_experiment` (`playbooks/site/setup_host.yml`, tag
+`release_experiment`) deploys the scripts in
+`/iotlab/data/images/start_stop_experiment` (`/iotlab/images/...` in the nfs
+container), with `start_stop.ini` (LDAP server, `open_linux_rootfs_mode`) and
+`authorized_keys` (admin and servers keys, the same as in the gateway
+images).
+
+### Experiment start
+
+The site manager runs, in the `nfs` container (ssh, `host_nfs`), as with the
+Yocto images:
+
+```
+/iotlab/images/start_stop_experiment/start.py <yocto image> <user> <exp_id>_<n> <ip>...
+```
+
+`start.py`, for each node:
+
+- **node booting an image** (`/iotlab/images/<ip>/rootfs` link): resolves the
+  tag to its version (a later deployment of the tag doesn't change a running
+  experiment), and mounts on `/iotlab/images/<ip>/image`:
+  - `overlay`: `mount -t overlay -o lowerdir=<version>,upperdir=.../upper,workdir=.../work,index=on,nfs_export=on,metacopy=off`,
+    upper and work in `/iotlab/images/experiments-rootfs/<exp_id>/<ip>/`
+  - `copy`: copy of the version in
+    `/iotlab/images/experiments-rootfs/<exp_id>/<ip>/root`, bind mounted
+
+  then writes the ssh keys in `/root/.ssh` of the node root filesystem.
+- **other nodes**: the Yocto image is extracted once in
+  `/iotlab/images/experiments/<exp_id>/`, keys in `home/root/.ssh`, bind
+  mounted on `/iotlab/images/<ip>/image` of each of these nodes (as before).
+- binds `/iotlab/users/<user>/shared` on `/iotlab/images/<ip>/shared`.
+- exports to the node only: `image` (rw, `no_root_squash`, and an `fsid`
+  per experiment and node for an overlay: nfsd needs one, an overlay has no
+  device uuid), `conf` (ro), `shared` (rw, squashed to the user).
+
+ssh keys: the key pairs of the user (`/iotlab/users/<user>/.ssh/id_*`, from
+the ssh frontend), and appended to `authorized_keys` (the keys of the image
+are kept): admin and servers keys, the frontend key of the user, the keys
+registered on the web portal (LDAP).
+
+### Boot of the node
+
+The site manager powers the node on, as before:
+
+1. DHCP: `filename "<ip>/uImage"`, root path
+   `/iotlab/images/<ip>/image`.
+2. The NAND U-Boot loads `<ip>/uImage` from `tftp-open-linux` (same TFTP
+   directory as the gateways): the kernel of the deployed image.
+3. The kernel mounts the root filesystem over NFS (`root=/dev/nfs ip=dhcp`),
+   writable: the `/sbin/init` of the image starts systemd directly (no RAM
+   overlay, unlike the gateways).
+4. Image services: `iotlab-boot-setup` (DNS, hosts, chrony, `conf` mount on
+   `/var/local/config`, host name), `iotlab-ssh-hostkeys` (host keys
+   generated at the first boot of the experiment, kept until its end),
+   `iotlab-open-node-setup` (`/root/shared`, IPv6 from `conf/ipv6`),
+   `iotlab-flash-idle` (idle firmware on the M3, `conf/linux_open_node_type`),
+   `iotlab-serial-redirection` (M3 serial port on TCP port 20000).
+
+### Experiment stop
+
+`stop.py` (same arguments): unexports the node directories, unmounts
+`shared` and `image` (lazy), removes `experiments/<exp_id>` and
+`experiments-rootfs/<exp_id>`.
+
+## Inventory
+
+`env/common/group_vars/all/open_linux_rootfs_vars.yml`:
+
+- `open_linux_rootfs_image`: image name,
+  `fitiotlab/iot-lab-open-linux-iotlab`
+- `open_linux_rootfs_tags`: tag per node type; by default the Jetson nodes
+  (`jetson-nano`, `jetson-orin`) boot `1.0.5`, the other types boot the
+  Yocto image until a site sets their tag
+- `open_linux_rootfs_targets`: inventory group, platform, flavour (directory
+  of the base image family) and bootloader of each node type (`a8`:
+  `node_a8`, `linux/arm/v7`, `debian-armhf`, `uboot-nand`)
+- `open_linux_rootfs_mode`: `overlay` or `copy`
+
+Select the image of a site in its group_vars
+(`env/<env>/group_vars/<site>.yml`, dicts merged):
+
+```yaml
+open_linux_rootfs_tags:
+  a8: "1.0.0"
+```
+
+Or a single node (canary, rollback), in `nodes-properties.yml`:
+
+```yaml
+            node-a8-1.site1.example.org:
+              node_properties:
+                open_linux_rootfs_tag: "1.0.0-rc1"
+```
+
+The tags are the tags of `fitiotlab/iot-lab-open-linux-iotlab`
+(iot-lab-open-linux, `make push-open-linux-iotlab TAG=<tag>`, built with the
+A8 kernels: `IOTLAB_YOCTO_DIR`).
+
+## Prerequisites
+
+### nfs container image with python3
+
+The scripts are Python 3 (`python3-ldap` for the web portal keys), the
+current `fitiotlab/iot-lab-nfs` image is Debian 10 with Python 2 only.
+`release_experiment` checks the configured image
+(`fitiotlab/iot-lab-nfs:{{ docker_nfs_version }}`) and fails without
+touching the scripts of the site if it can't run them, so a site keeps its
+Python 2 scripts until its nfs image is updated.
+
+The image is built from `docker/nfs`. Its package installation
+becomes:
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libnss-ldap \
+        nfs-kernel-server \
+        openssh-server \
+        python3 \
+        python3-ldap \
+        supervisor \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+(Python 3.7 or later, tested with 3.7 and 3.14.) Then, on the site host:
+
+```bash
+ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
+    --tags configure_docker,restart_docker -e docker_nfs_version=<tag>
+ansible-playbook playbooks/site/setup_host.yml -l <site>-host --tags release_experiment
+```
+
+Restarting the nfs container is visible to the gateways and the running
+experiments: do it outside experiments.
+
+### overlay over NFS
+
+The `overlay` mode needs, on the site host kernel: overlayfs with
+`nfs_export` (Linux 4.16 and later) and the `overlay` module loaded
+(`lsmod | grep overlay`, normally loaded on demand by the mount in the
+privileged nfs container). Validate it on a test site first (below); use the
+`copy` mode where it doesn't work.
+
+## Deployment
+
+### First deployment on a site
+
+1. Update the nfs image and deploy the scripts (Prerequisites).
+2. If the site has no gateway images yet: the read-only export and volume of
+   `/iotlab/oci` ([GATEWAY_ROOTFS.md](GATEWAY_ROOTFS.md#first-deployment-on-a-site)).
+3. Select a tag for one node, deploy:
+
+   ```bash
+   export ANSIBLE_CONFIG=conf/<env>/ansible.cfg
+   ansible-playbook playbooks/site/deploy_rootfs_images.yml -e target_site=<site> --check --diff
+   ansible-playbook playbooks/site/deploy_rootfs_images.yml -e target_site=<site>
+   ```
+
+   With `--check`, the images are only listed (not pulled nor unpacked),
+   with the DHCP and per-node link changes.
+
+4. Submit an experiment with the node: it boots the image.
+
+The open Linux nodes boot the deployed version at their next experiment, no
+reboot to schedule. The deployment fails if the image has no A8 kernel
+(image built without `IOTLAB_YOCTO_DIR`).
+
+### Validation on a test site
+
+On a test site, with a tag on one open A8 node (`node-a8-1` here),
+during an experiment on it:
+
+```bash
+# deployed version, links of the node, DHCP
+ssh -F conf/<env>/ssh_config <site>-host \
+    'ls -l /iotlab/data/oci/open/debian-armhf/ /iotlab/data/images/<ip>/rootfs /iotlab/data/tftpd/<ip>/;
+     cat /iotlab/data/oci/open/debian-armhf/*/.complete /iotlab/data/oci/open/debian-armhf/*/.base-version;
+     grep "<hwaddr>" /iotlab/conf/dhcp/dhcpd.conf'
+
+# overlay and exports of the node, script logs
+ssh -F conf/<env>/ssh_config <site>-host \
+    'docker exec nfs findmnt /iotlab/images/<ip>/image; docker exec nfs exportfs -v | grep -A1 <ip>;
+     docker logs --tail 50 nfs 2>&1 | grep -i experiment'
+
+# on the node (ssh from the ssh frontend as the user, or from the site host)
+ssh root@node-a8-1 'cat /etc/os-release | head -2; uname -r; findmnt /; findmnt /root/shared;
+    systemctl --failed; systemctl status iotlab-flash-idle iotlab-serial-redirection; ip -6 addr; free -m'
+```
+
+Expected: Debian trixie, `/` on NFS, an empty `systemctl --failed`, the
+user shared directory mounted, the IPv6 address of the node.
+
+Overlay over NFS, to validate on the node before using the `overlay` mode in
+production:
+
+- `apt-get update && apt-get install -y <package>`, reboot the node
+  (`iotlab-node --reboot -l <site>,a8,<id>`): the package is still there, the ssh host keys
+  didn't change.
+- Two nodes of the same experiment: a file written on one is not on the
+  other.
+- Directory renames: with `nfs_export`, renaming a directory of the image
+  (lower layer) fails with `EXDEV`, `mv` and package upgrades fall back to
+  copy and delete. Check usual workflows: `apt-get upgrade`, `pip install`,
+  building in `/root`.
+- Stop the experiment while the node runs: the node loses its root
+  filesystem (stale NFS handle), as with Yocto, and the next experiment
+  starts clean.
+- Performance against a Yocto experiment: boot time (power on to ssh), an
+  `apt-get install`, `dd if=/dev/zero of=/root/f bs=1M count=200`. The extra
+  lookups of the overlay are negligible next to the 100 Mbit/s network of
+  the A8; the first write of a file of the image copies it to the upper
+  layer (copy up), once.
+
+If one of them fails, set `open_linux_rootfs_mode: copy` in the site
+group_vars and run `release_experiment` again.
+
+### Rollback
+
+Remove the tag (node or site), run `deploy_rootfs_images.yml` again: the
+next experiments of the nodes boot the Yocto image (DHCP `uImage`, no
+`rootfs` link). A running experiment keeps its root filesystem until it
+stops.
+
+### Cleanup
+
+As for the gateway images (GATEWAY_ROOTFS.md, Cleanup), the same command
+also removes the open Linux versions no tag points to anymore, keeping the
+`rootfs_images_keep` most recent ones. A version mounted as lower layer of
+a running experiment overlay is never removed (checked in the nfs
+container). Copies (`copy` mode) don't depend on the version.
+
+## Linux nodes without gateway (PoE)
+
+Open Linux nodes of the `node_custom` group with `gw_type: none`: nothing
+sits in front of them, no gateway, no control node, no serial console. They
+are powered by a PoE port of the switch (with a splitter) and boot over the
+network. Their type of `open_linux_rootfs_targets` is selected by their
+archi and `gw_type: none` (OAR property `gw_type`, which also selects the
+`PoeLinuxNodeDriver` of the site manager):
+
+| Type          | archi                  | Image                                      | Boot                                   | Docker |
+|---------------|------------------------|--------------------------------------------|----------------------------------------|--------|
+| `jetson-nano` | `jetson-nano:<GPU>`    | `iot-lab-open-linux-jetson-nano` (Ubuntu 18.04, Jetson Linux R32) | U-Boot of the board, scripts of the image (no SD card) | yes |
+| `jetson-orin` | `jetson-orin:<GPU>` | `iot-lab-open-linux-jetson-orin` (Ubuntu 22.04, Jetson Linux R36) | UEFI PXE, GRUB of the image (`uefi-pxe`) | yes |
+| `rpi4`        | `rpi4:<radio or none>` | `iot-lab-open-linux-iotlab` (armhf)        | U-Boot of the SD card (`uboot-sd`)     | yes    |
+| `rpi5`        | `rpi5:<radio or none>` | `iot-lab-open-linux-iotlab` (arm64)        | EEPROM netboot (`eeprom-netboot`)      | yes    |
+
+The Jetson type is the one tested; the Raspberry Pi types reuse
+the boot chains of the Raspberry Pi gateways, not tested yet as open nodes.
+
+Inventory (`node-custom-<id>`, `10.0.<subnet + 6>.<id>`; `custom-<id>` must
+not be a gateway with an open Linux node):
+
+```yaml
+        <site>_nodes_node_custom:
+          hosts:
+            node-custom-7.<site>.<dns.domain>:
+              node_properties:
+                archi: jetson-nano:maxwell   # or jetson-orin:ampere, rpi4:none, rpi5:none
+                gw_type: none          # no gateway: PoE powered (power command)
+                cn_type: 'no'
+                power_control: '1'     # start, stop, reset: power command
+                custom_id: '7'
+                node_id: '7'
+                hwaddr: <MAC of the board>
+                midspan_ip: <switch>
+                midspan_port: '<port>'
+                midspan_stack: '<stack>'
+                ...
+```
+
+and a tag, required (no Yocto image to fall back to):
+
+```yaml
+open_linux_rootfs_tags:
+  jetson-nano: "<tag>"
+  rpi4: "<tag>"          # iot-lab-open-linux-iotlab, as the a8 type
+```
+
+A `gw_type: none` node with the archi of one of these types in another
+group (e.g. `custom`, the gateways) is an error of the deployment. The
+OAR property `gw_type` is written by `setup_oar_resources` (`add_nodes`).
+
+### Boot of the Jetson
+
+- DHCP: no `filename`. The U-Boot of the board, without SD card, falls
+  through to its network boot targets: the PXE one finds no configuration,
+  the dhcp one loads `boot.scr.uimg` from the TFTP root
+  (`/iotlab/data/tftpd`, linked by `setup_nodes`), the first stage script
+  of the image, the same for every node and version. It runs the second
+  stage of the node, `<ip>/boot.scr` (boot files of its image), which loads
+  `<ip>/initrd` and `<ip>/Image`, checks them against their CRC32 (computed
+  when the image is built) and loads them again on a failure or a mismatch:
+  the TFTP transfers of the U-Boot of the board lose packets, and a
+  damaged kernel hangs the board. After 5 attempts the board resets
+  instead of stopping at the U-Boot prompt. NFS root
+  `/iotlab/images/<ip>/image` from the DHCP root-path, with `nolock` (the
+  NVIDIA initrd mounts the root with mount.nfs, without rpc.statd). The
+  device tree is the one of the boot firmware.
+- The board must have nothing bootable of its own: U-Boot tries the SD
+  card and the internal eMMC before PXE. A production module (P3448-0002,
+  `900-13448-0020`) has a 16 GB eMMC with a preinstalled Jetson Linux that
+  boots instead of the image (its own host key, root asks for a password).
+  Remove the SD card, and on an eMMC module rename
+  `/boot/extlinux/extlinux.conf` of the eMMC system (or set
+  `boot_targets` in U-Boot, serial console): U-Boot then falls through to
+  PXE. `tcpdump -ni brnodes 'ether host <mac> or host <ip>'` on the site
+  host shows how far the boot goes (DHCP, TFTP `RRQ`, NFS).
+
+### Boot of the Jetson Orin
+
+- DHCP filename `<ip>/grubaa64.efi`: the PXE client of the UEFI firmware
+  of the board (QSPI flash) loads the GRUB of the image from the TFTP
+  directory of the node. Its embedded first stage runs `<ip>/grub.cfg`,
+  which loads `<ip>/Image` and `<ip>/initrd` over TFTP and boots the
+  kernel through its EFI stub, with the device tree of the firmware: the
+  board must be flashed with the Jetson Linux release of the image (R36.4,
+  JetPack 6.2).
+- Kernel command line: `root=/dev/nfs nfsroot=<root-path>,tcp,nolock
+  ip=:::::eth0:on`. The DHCP `root-path` option is read by GRUB
+  (`net_<interface>_rootpath`). The Ethernet drivers are modules: the
+  NVIDIA initrd loads them, runs dhclient on `eth0` and mounts the NFS
+  root; the kernel itself doesn't configure the network, so
+  `iotlab-boot-setup` gets the DNS servers from a DHCP request that
+  configures nothing.
+- The firmware boots USB, NVMe and SD devices before the network, and
+  tries HTTP boot and PXE over IPv6 before PXE over IPv4 (about 1.5 min
+  lost per boot). Once per board, with no storage device on it: on the
+  debug UART console (115200 8N1), ESC at power on, *Boot Maintenance
+  Manager* > *Boot Options* > *Change Boot Order*, `UEFI PXEv4` first,
+  save. `efibootmgr` from Linux doesn't last: the firmware re-creates and
+  re-sorts its network entries at each boot. A firmware (QSPI) update
+  probably resets the order: check it after an update.
+- Not tested on a board yet.
+  Tested under QEMU (virt machine, edk2 firmware with PXE): UEFI PXE, both
+  GRUB stages with a root-path on another server than TFTP, kernel EFI
+  stub, NVIDIA initrd NFS mount, systemd, `iotlab-boot-setup`, ssh. Not
+  covered there: the device tree of the board firmware, the Ethernet
+  drivers as modules (the QEMU network driver is built in), the Tegra
+  services.
+
+### Restrictions of the experiments (UEFI nodes)
+
+Users are root on their nodes. On the UEFI nodes (Jetson Orin), changing the
+boot order or disabling network boot from Linux would leave the node unable
+to boot from the testbed until someone reaches it. The kernel command line
+and the initrd come from the TFTP server, not from the user image: the
+experiments boot with `efi=noruntime` (no firmware runtime services: no
+firmware variable changes, no firmware updates from Linux) and without
+kexec (disabled by the initrd before the root filesystem starts).
+
+The idle root filesystem is not restricted, for the administrators
+(`efibootmgr`): the experiment scripts write
+`/iotlab/data/tftpd/iotlab-state/<ip>.cfg` (mounted in the nfs container on
+`/iotlab/tftpd-state`) when they set up the idle root filesystem, and
+remove it at the start of an experiment. No file: restricted.
+
+Limits: NVIDIA's kernel has no lockdown, does not enforce module
+signatures and has `/dev/mem`: a determined root user can still reach the
+hardware.
+
+### Boot of the Raspberry Pi 4 and 5
+
+- Raspberry Pi 4 (`uboot-sd`): the SD card of the Raspberry Pi gateways
+  (`roles/nodes/rpi_gateway`: U-Boot and its first stage script). DHCP
+  filename `<ip>/zImage`, the first stage script loads `<ip>/boot.scr`, the
+  second stage script of the image (`rpi4` boot files: kernel, device
+  trees, `uEnv.txt` overlays). The kernel command line has `ro`: the init
+  of the image remounts the root of the experiment read-write (writable
+  export), no RAM overlay.
+- Raspberry Pi 5 (`eeprom-netboot`): the EEPROM bootloader, `BOOT_ORDER`
+  with network boot and `TFTP_PREFIX` per MAC address, as the gateways. The
+  open node subnet gets the "Raspberry Pi Boot" DHCP vendor option when a
+  node of this type is in the site; `configure_rpi_netboot` links the
+  per-MAC TFTP directory to the `rpi5` boot files of the image
+  (`oci/open/...`) and writes its `cmdline.txt`.
+- `configure_sm_power_boot_delays` (site manager, per archi): 30 s of
+  silence for these boards, not measured yet.
+
+### All the nodes without gateway
+
+- The node always boots its image, also outside the experiments: the ports
+  stay powered as for every node, and the OAR ping checker sees an idle
+  node alive (a dead board becomes Suspected).
+
+### Idle root filesystem
+
+`setup_nodes` writes the `idle` marker in `/iotlab/images/<ip>/`. Outside
+the experiments the node runs on an idle root filesystem: an overlay on the
+deployed version with the admin and servers keys only
+(`experiments-rootfs/idle/<ip>`), exported to the node.
+
+- `start.py` leaves it (unexport, unmount, removal) and sets up the root
+  filesystem of the experiment, as for the A8 nodes.
+- `stop.py` removes the root filesystem of the experiment and sets up a new
+  idle one: nothing of the user remains.
+- ssh host keys: the same in all the root filesystems of a node (idle and
+  experiments), generated once by the scripts in
+  `/iotlab/images/<ip>/ssh-host-keys/` (not exported) and copied in each,
+  so that `known_hosts` stays valid across the reboots. A user, root on the
+  node during an experiment, can read them: they identify the node, not a
+  secret of the site (the Yocto images shared theirs between all nodes).
+- `idle.py` sets up the idle nodes not set up yet: run by `setup_nodes`
+  after a deployment, and by the nfs container at its start (`--all`, the
+  mounts and exports of the previous container are lost). A node already
+  idle keeps its version until the end of its next experiment.
+- After a restart of the nfs container, the idle root filesystem of a node
+  is mounted and exported again unchanged: the same lower and upper layers
+  and the same NFS filesystem id (`fsid` and `lower` saved in
+  `experiments-rootfs/idle/<ip>/`). The file handles of the running node
+  stay valid: it waits during the restart, then goes on, without a power
+  cycle. With a new id, its handles would be stale and the board would
+  hang until power cycled. The idle root filesystem is built again (new
+  id) only if that state is missing, its version was removed, or the
+  remount fails; then power cycle the node
+  (`iotlab-node-power cycle <node>`).
+
+### Power cycle
+
+The site manager power cycles the node after the setup of the experiment
+(start) and after the teardown (stop), so that it boots its new root
+filesystem, and waits for it to answer (ssh): the experiment is Running
+once the node is usable, Terminated once it is idle again (3 to 4 minutes
+each, the reboot of the node). `install_poe_control` installs `/usr/local/bin/iotlab-node-power`
+on the site host (`tools/poe_control/iotlab_node_power.py`), run by
+`iotlab-site-command`, the forced command of the site manager key in the
+authorized_keys of root (`install_site_command`,
+`tools/site_command`, power and user image commands only):
+
+    ssh -p 2222 root@<site host> cycle <node>      # on, off, cycle
+
+It only accepts the nodes of `/etc/iotlab/node-power.json` (`gw_type: none`
+nodes with a `midspan_ip`, and their aliases), and runs `poe_control.py`
+with the switch type of the site and the switch password of
+`/etc/iotlab/node-power.secret`: the site manager has no switch
+credentials and can't reconfigure the switch. The firewall of the site host
+accepts the site manager on its ssh port (2222).
+
+The start, stop and reset commands of the users on these nodes (iotlab-node
+--start, --stop, --reset) power them on, off and cycle them with the same
+command, instead of the gateway REST API (site manager). A node powered off
+during an experiment is powered back by its power cycle at the end.
+
+A node stays off at least 15 seconds (`MIN_OFF_SECONDS`): a cycle waits that
+long, and an `on` soon after an `off` (stop then start of a node by its
+user) waits for the rest (time of the last power off in
+`/run/iotlab-node-power/<node>`). After a shorter cut, a Jetson may stay
+powered but not start (no link, no DHCP).
+
+While the node is off, the power command also resets its NFS connections
+in the nfs container (`ss -K`, one reset to a node without power): left
+alone, nfsd closes them later with a FIN retransmitted for a minute, which
+reaches the node while U-Boot loads its kernel. `ss -K` needs a site host
+kernel with `CONFIG_INET_DIAG_DESTROY`; a failure is logged
+(`journalctl -t iotlab-node-power`) and the power command goes on.
+
+Suspected: packets received by the node while its U-Boot hands over to
+Linux may hang its boot (the network card would still write into the U-Boot
+buffers, memory of the kernel by then). The site manager sends nothing to a
+rebooting node for `POWER_BOOT_DELAY` seconds (150, the kernel alone takes
+about 90s to load over TFTP); avoid pinging or connecting to a Jetson during
+its first two minutes of boot. To be confirmed by comparing boots with and
+without traffic.
+
+At the end of an experiment the node reboots after OAR ends the job: the
+site manager waits for the node to answer (within the epilogue timeout)
+before returning, so that the ping checker never sees it rebooting.
+
+### Docker disk
+
+Docker can't keep its storage on the NFS root (overlay2): the image mounts
+an NBD disk on `/var/lib/docker` (`iotlab-docker-disk.service`, export
+`docker` of `nfsserver`). Docker is in the open Linux images
+(`open-linux-base`), but only runs on the nodes of the `docker_disk` types:
+`setup_nodes` writes `conf/docker_disk` in their configuration directory
+(`/var/local/config/docker_disk` on the node), the condition of the Docker
+units. Not on the A8 nodes (their kernel has no cgroups, veth, bridge or
+NBD). The nbd-server of the nfs container
+(`configure_nfs`, `nbd-server.config`) serves `/iotlab/nbd/<client
+address>.img`; `start.py` creates an empty sparse disk for the nodes with
+the `docker-disk` marker (`open_linux_docker_disk_size`, 16G), `stop.py`
+removes it. A node without a disk (idle) can't connect: Docker doesn't
+start outside the experiments. The nfs image needs nbd-server (iot-lab-nfs
+built from `docker/nfs`).
+
+### Logs of the experiment
+
+In the directory of the experiment in the home of the user
+(`~/.iot-lab/<exp id>`, created by the site manager at the start;
+`~/.iot-lab` is a link to the real directory `~/.senslab`, made by
+`home_users_sync`, the only link `stop.py` follows in a home), beside the
+measures (`consumption/`, `radio/`, `sniffer/`, `event/`), named after the
+node as booked (`a8-12`, `jetson-nano-1`):
+
+- `log/<node>.log`: power and boot events of the node written by the site
+  manager (start, stop, power on/off/cycle of the user, node up or not up
+  after a power cycle), UTC timestamps.
+- `journal/<node>/`: the journal of the node (persistent on the open Linux
+  images, `/var/log/journal`, 64 MB at most), copied by `stop.py` before
+  the cleanup of the root filesystem, 128 MB at most:
+  `journalctl -D journal/<node>/<machine id>`. It covers the boots of the
+  experiment root filesystem; the active journal is copied while the node
+  runs, its last entries may be incomplete. `<node>` is `conf/name` of the
+  node (`setup_nodes`: the open Linux `node-a8-12` is booked as `a8-12`),
+  its host name before the next `setup_nodes`.
+
+Not done: a trace of the boot of the node (DHCP, TFTP, NFS packets of the
+site host) per experiment, and a capture ring for the administrators;
+open questions: text or pcap format, scope (what the user may see of the
+traffic of the site services), volume.
+
+## Site manager
+
+Nodes without gateway (OAR `gw_type` `none`): `PoeLinuxNodeDriver` (no
+gateway REST API), the Linux distribution scripts for every open Linux
+driver (not only A8), and the power cycle of the node after the setup
+(start) and after the teardown (stop), see Linux nodes without gateway.
+Boot delay and timeout per archi: `POWER_BOOT_DELAYS`,
+`POWER_BOOT_TIMEOUTS` (`configure_sm_power_boot_delays`,
+`configure_sm_power_boot_timeouts`).
+
+A8 nodes: no change for the official image: the site manager passes the Yocto image
+path of the A8 driver (`_LINUX_DIST_PATH`), `start.py` ignores it for the
+nodes booting an image. The Yocto image path must stay valid as long as a
+node of the site boots it.
+
+User images: see User images. The site manager doesn't pass one yet.
+
+## User images
+
+A user boots their own open Linux image, built `FROM` the IoT-LAB open
+Linux image of the node type and pushed to a registry, e.g.
+`docker.io/<namespace>/<image>:<tag>`.
+
+In place, on the site:
+
+- `iotlab-user-image pull <user> <exp_id> <flavour> <reference>` (site
+  host, root, `tools/user_image`, role `install_user_image`):
+  1. reads the size of the image for the platform of the flavour in the
+     registry (`docker manifest inspect --verbose`, compressed layers),
+     before pulling it;
+  2. pulls it, checks it, unpacks it in
+     `/iotlab/data/user-images/<user>/<exp_id>/<flavour>/<version>/` (12
+     first characters of the image ID), keeps the Docker image in the
+     cache of the host (a refused one is removed);
+  3. prints the path in the nfs container (`/iotlab/user-images/...`).
+
+  Docker cache: the next image built on the same IoT-LAB image only
+  downloads its own layers (measured on a site host: 8.6 s for a 458 MB Orin
+  image whose base layers were in the cache, 14.5 s for a 234 MB Nano image
+  without). The pulled user images are listed with their last use in
+  `/iotlab/data/user-images/.docker-cache.json`; `iotlab-user-image gc`
+  (after each pull, and a daily cron) removes the ones unused for
+  `install_user_image_cache_max_age_days` (7), then the least recently used
+  beyond `install_user_image_cache_max_images` (20). The other images of
+  the host (deployed root filesystems, services) are never removed. Log:
+  `pulled in <N>s` separates the download from the unpack.
+
+  Exit status: 0 the path printed, 1 refused or failed, 2 usage, 3 too
+  large: the nodes boot the default image of the site (the image path of
+  the experiment without user image). Log: `journalctl -t
+  iotlab-user-image`.
+- Checks: registry in `install_user_image_registries` (`docker.io` by
+  default), download size (`install_user_image_max_download_size`, 4 GiB,
+  exit 3), platform, unpacked size (`install_user_image_max_size`, 8 GiB,
+  exit 3), label `org.iot-lab.linux-base.version` present (built on an
+  IoT-LAB image).
+- The images are untrusted: unpacked from `docker export` by GNU tar (no
+  writes through the links of the archive), no site layer, the files Docker
+  adds to the export removed without following links (`/etc` as a link is
+  refused). Not exported: mounted in the nfs container only, a node gets
+  the overlay of its experiment.
+- `start.py <user image path> <user> <exp_id>_<n> <ips>`: the user image is
+  the lower layer of the overlay of the nodes, instead of their deployed
+  version. Refused (error): image of another user or another experiment,
+  incomplete image, node without a deployed version (all the open Linux
+  nodes, open A8 included, boot root filesystem images: no Yocto image).
+  Nodes of another flavour or base version than the image boot their
+  deployed version (warning in `journalctl -t nfsd`). A node booting the image boots the
+  kernel and initrd of its deployed version (TFTP): the modules of the
+  image must match, and the restrictions of the experiments (UEFI nodes)
+  hold.
+- Retention: one copy per experiment. `stop.py` with the same image path
+  removes it once the nodes are cleaned up, with the empty directories of
+  the experiment.
+
+Test by hand on a site host:
+
+```bash
+iotlab-user-image pull <user> <exp_id> jetson-orin docker.io/<namespace>/<image>:<tag>
+docker exec nfs python3 /iotlab/images/start_stop_experiment/start.py /iotlab/user-images/<user>/<exp_id>/jetson-orin/<version> <user> <exp_id>_0 <node ip>
+docker exec nfs python3 /iotlab/images/start_stop_experiment/stop.py /iotlab/user-images/<user>/<exp_id>/jetson-orin/<version> <user> <exp_id>_0 <node ip>
+```
+
+End to end (branches feat/user-images of cli-tools, iot-lab-testbed-manager
+and iot-lab-site-manager):
+
+1. `iotlab-experiment submit -l <site>,<archi>,<ids>,image=<reference>`
+   (checked by the CLI and the testbed manager, one image per node);
+2. the testbed manager sends `imageassociations` to the site manager with
+   the nodes of the site;
+3. the site manager pulls each image once per flavour on the site host
+   (`ssh -p 2222 root@<site host> user-image pull <user> <exp_id> <flavour>
+   <reference>`, `iotlab-site-command`), the flavour of an archi from
+   `USER_IMAGE_FLAVOURS` (`configure_sm_user_image_flavours`: every type of
+   `open_linux_rootfs_targets`, A8, Raspberry Pi, Jetson);
+4. the nodes booting the image get its path for `start.py` and `stop.py`
+   (saved with the experiment); the others boot their default image: archi
+   without flavour, image too large (exit 3), refused or failed pull. The
+   user finds why in `~/.iot-lab/<exp_id>/log/user-image.log`.
+
+Not done yet (plans in `/work/iot-lab/plans`):
+
+- Web portal: the image field of the experiment form.
+- Private images and a registry of IoT-LAB as a cache of the user images
+  (pull time within the 480 s of the OAR prologue, Docker Hub limits).
+- Images of experiments that never stopped cleanly stay in
+  `/iotlab/data/user-images`.
+- Address spoofing between the nodes (branch `feat/nodes-antispoof`, see
+  Security).
+
+## Security
+
+- **Symbolic links**: the root filesystems are images (built by users
+  later), the ssh directory of a user is writable by the user. `start.py`
+  runs as root on the site host: it reads the user keys and writes the keys
+  in the root filesystem without following symbolic links (each path
+  component opened with `O_NOFOLLOW`); a link fails the key setup of the
+  node, it never reads or writes out of these trees. The Python 2 scripts
+  followed them (a `.ssh/id_rsa` link of a user was copied to its node).
+- **No site configuration in the open Linux images**: the gateway site
+  layer (`site_layer.yml`) writes with paths that follow links, it is only
+  applied to the gateway images.
+- **Exports**: per node only (`<ip>:` exports), the experiment root
+  filesystems are never exported to a subnet: users are root on their
+  nodes.
+- **Kernel**: only the kernel of the deployed image boots, never
+  `uImage-mtd-rw` on an open node.
+- **A8 NAND**: the A8 kernel has `CONFIG_DEVMEM=y` without
+  `CONFIG_STRICT_DEVMEM`: root on an open A8 node can reach the NAND
+  controller through `/dev/mem` despite the read-only partitions (already
+  the case with the Yocto images). Disable `/dev/mem` in the A8 kernel
+  (iot-lab-yocto) once checked nothing uses it.
+- **User images**: unpacked without following links, with a size limit,
+  never through `deploy_rootfs_images` (its `export_fixup.yml` and site
+  layer paths follow directory links, e.g. an image with `/etc` as a
+  link), see User images.
+
+## Limitations and open points
+
+- **Raspberry Pi 3 open nodes**: not supported yet.
+  Their addressing (the site manager resolves `node-custom-<id>`, no
+  `node_custom` group in the inventory) and boot chain must be clarified
+  first, then a type in `open_linux_rootfs_targets` with the first stage
+  boot script on the SD card of the Raspberry Pi gateways (`uboot-sd`,
+  `rpi_gateway`).
+- **Kernel and tag**: a node rebooted during an experiment after a
+  deployment of a new version of its tag boots the new kernel on the root
+  filesystem of the previous version. The A8 kernel has no modules, so this
+  only matters for the kernel features; deploy outside experiments if in
+  doubt.
+- **nfs image**: Python 3 needed (Prerequisites), built from
+  `docker/nfs`.
+- **Image size**: the official image is 2.3 GB (development tools, Java);
+  with the `copy` mode, a smaller default image would reduce the setup time
+  and space per node.
+- **Gateway images on `iot-lab-linux-base`**: the gateway images
+  (iot-lab-gateway) still build their own system and tools; rebasing them on
+  `iot-lab-linux-base` would share the kernels and tools versions with the
+  open Linux nodes.

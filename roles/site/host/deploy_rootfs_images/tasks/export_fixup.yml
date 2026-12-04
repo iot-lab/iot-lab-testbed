@@ -1,0 +1,27 @@
+---
+# Files of an unpacked image (rootfs_images_root) written by Docker for the
+# container, not by the image: removed or replaced. The paths are fixed by
+# Docker, but the image may have replaced them with symbolic links: removing
+# a link (file state absent) never follows it, /etc/hosts is replaced by a
+# new file.
+
+- name: Remove the files left by the container export
+  ansible.builtin.file:
+    path: "{{ rootfs_images_root }}/{{ item }}"
+    state: absent
+  loop:
+    - .dockerenv
+    # The kernel sets the host name from DHCP, iotlab-boot-setup from the
+    # node configuration
+    - etc/hostname
+    - etc/hosts
+
+- name: Deploy /etc/hosts (iotlab-boot-setup adds nfsserver and networkgateway)
+  ansible.builtin.copy:
+    content: |
+      127.0.0.1	localhost
+      ::1		localhost ip6-localhost ip6-loopback
+    dest: "{{ rootfs_images_root }}/etc/hosts"
+    owner: root
+    group: root
+    mode: "0644"

@@ -1,0 +1,51 @@
+---
+- name: Validate gw_detail is a known rpi variant
+  ansible.builtin.fail:
+    msg: "{{ inventory_hostname }} has gw_detail='{{ gw_detail }}', expected one of {{ rpi_models.keys() | list }}"
+  when: gw_detail not in rpi_models
+
+- name: Read hardware model from devicetree
+  ansible.builtin.shell:
+    cmd: cat /sys/firmware/devicetree/base/model | tr -d '\0'
+  register: hw_model
+  changed_when: false
+
+- name: Assert hardware model matches inventory
+  ansible.builtin.assert:
+    that:
+      - hw_model.stdout == rpi_models[gw_detail]
+    fail_msg: >-
+      {{ inventory_hostname }}: retrieved model '{{ hw_model.stdout }}'
+      does not match inventory gw_detail '{{ gw_detail }}'
+      (expected '{{ rpi_models[gw_detail] }}')
+    success_msg: "{{ inventory_hostname }}: hardware model matches inventory ({{ hw_model.stdout }})"
+
+- name: Mount SD-card
+  ansible.posix.mount:
+    src: /dev/mmcblk0p1
+    fstype: auto
+    path: /media/card
+    state: mounted
+    opts: defaults,sync,noauto
+  become: true
+
+- name: Read boot.scr content
+  ansible.builtin.shell:
+    cmd: strings /media/card/boot.scr
+  register: boot_scr
+  changed_when: false
+
+- name: Assert boot.scr content is up to date
+  ansible.builtin.assert:
+    that: "{{ rpi_boot_assertions_rootfs if rpi_gateway_generic_script | bool else rpi_boot_assertions[gw_detail] }}"
+    fail_msg: "{{ inventory_hostname }}: boot.scr content is not up to date for {{ gw_detail }}"
+    success_msg: "{{ inventory_hostname }}: boot.scr is up to date for {{ gw_detail }}"
+
+- name: Unmount SD-card
+  ansible.posix.mount:
+    src: /dev/mmcblk0p1
+    fstype: auto
+    path: /media/card
+    state: unmounted
+    opts: defaults,sync,noauto
+  become: true

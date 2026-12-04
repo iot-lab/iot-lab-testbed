@@ -1,0 +1,57 @@
+---
+# Juniper PoE/VLAN/LLDP control via pexpect wrapper delegated to site KVM host.
+# For NETCONF-based control, set host.switch_type: juniper_netconf instead
+# and ensure 'set system services netconf ssh' is configured on the switches.
+
+- name: "{{ poe_action }} PoE on Juniper switches"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['python3', poe_control_script,
+         '--type', 'juniper',
+         '--switch', item.switch,
+         '--action', poe_action,
+         '--ports', item.ports | map('string') | join(' ')]
+        + (['--vlan-new', vlan_new | string, '--vlan-old', vlan_old | string]
+           if poe_action == 'change_vlan' else [])
+      }}
+  environment:
+    POE_PASSWORD: "{{ switch.juniper_pwd | default('') }}"
+  loop: "{{ switch_port_groups }}"
+  loop_control:
+    label: "{{ poe_action }} on {{ item.switch }}"
+  delegate_to: "{{ groups[inventory_hostname.split('.')[1] + '_host'][0] }}"
+  run_once: true
+  when: poe_action in ['start', 'stop', 'change_vlan']
+  no_log: "{{ poe_no_log | default(true) }}"
+
+- name: Show LLDP neighbors on Juniper switches
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ poe_control_script }}"
+      - "--type"
+      - "juniper"
+      - "--switch"
+      - "{{ item }}"
+      - "--action"
+      - "lldp"
+  environment:
+    POE_PASSWORD: "{{ switch.juniper_pwd | default('') }}"
+  loop: "{{ switch_port_groups | map(attribute='switch') | unique | list }}"
+  loop_control:
+    label: "LLDP neighbors on {{ item }}"
+  delegate_to: "{{ groups[inventory_hostname.split('.')[1] + '_host'][0] }}"
+  run_once: true
+  register: lldp_output
+  when: poe_action == 'lldp'
+  no_log: "{{ poe_no_log | default(true) }}"
+
+- name: Display LLDP neighbors
+  ansible.builtin.debug:
+    msg: "{{ item.stdout_lines | default([]) }}"
+  loop: "{{ lldp_output.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  run_once: true
+  when: poe_action == 'lldp'

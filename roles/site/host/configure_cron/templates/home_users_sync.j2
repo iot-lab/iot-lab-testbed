@@ -1,0 +1,182 @@
+#! /usr/bin/env python
+# -*- coding:utf-8 -*
+""" Homedir synchronisation with Ldap server
+
+Creation :
+    Search LDAP for all entries (uid=*) in branch ou=People,dc=senslab,dc=info
+    If directory not exists in path (i.e. /senslab/users/) and valid account
+    (i.e. shadowExpire != 0) we create a homedir directory /senslab/users/login
+    with /etc/skel files and ssh key pairs
+
+Deletion :
+    We list all directories on filesystem (i.e. /senslab/users/)
+    If we don't have a corresponding LDAP entry (i.e. uid=login)
+    we delete the home directory
+
+"""
+
+import errno
+from os import chown, mkdir, chmod, listdir, path, unlink, remove, umask
+from os import (O_DIRECTORY, O_NOFOLLOW, O_RDONLY, close, fchmod, fchown,
+                rename, symlink)
+from os import open as os_open
+from shutil import rmtree, copytree
+from subprocess import check_call
+import ldap
+
+
+def set_homedir_perms(homedir_path, uid_num, gid_num):
+    """ Set homedir permissions
+        /senslab/users/login 770 login:senslabeh
+        /senslab/users/login/* 644 login:senslab
+    """
+    gid_num_eh = 1000
+    chown(homedir_path, uid_num, gid_num_eh)
+    chmod(homedir_path, 0o770)
+    for item in listdir(homedir_path):
+        itempath = homedir_path+item
+        chown(itempath, uid_num, gid_num)
+        chmod(itempath, 0o644)
+
+
+def create_ssh_keys(homedir_path, uid, site, uid_num, gid_num):
+    """ Create ssh keys for user without passphrase.
+    These keys will be used for Linux node SSH access.
+    """
+    ssh_path = homedir_path+".ssh/"
+    mkdir(ssh_path, 0o755)
+    for enc in ['rsa', 'dsa', 'ecdsa', 'ed25519']:
+        command = ("ssh-keygen -q -t %s -N '' -C %s@%s -f %sid_%s" %
+                   (enc, uid, site, ssh_path, enc))
+
+        check_call(command, shell=True)
+    chown(ssh_path, uid_num, gid_num)
+    for item in listdir(ssh_path):
+        itempath = ssh_path+item
+        chown(itempath, uid_num, gid_num)
+
+
+def create_home_directory(homedir_path, uid_num, gid_num):
+    """ Create user home directory
+    """
+    copytree('/etc/skel', homedir_path)
+    set_homedir_perms(homedir_path, uid_num, gid_num)
+
+
+def _create_dir(dir_path, mode, uid_num, gid_num, symlink_path):
+    """ Directory dir_path and the link symlink_path to it, in the home of
+        a user, who can replace them by links of their own at any time: as
+        root, no link followed. The home itself, the parent, is not theirs
+        to replace.
+    """
+    # It should be a directory
+    if path.islink(dir_path):
+        unlink(dir_path)
+    elif path.exists(dir_path) and not path.isdir(dir_path):
+        remove(dir_path)
+    # python < 3.2 without mkdir -p
+    try:
+        mkdir(dir_path, mode)
+    except OSError as err:
+        if err.errno != errno.EEXIST:
+            raise
+    # Permissions on the opened directory: a link swapped in since the
+    # mkdir is refused (ENOTDIR with O_DIRECTORY), not followed
+    dir_fd = os_open(dir_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    try:
+        fchmod(dir_fd, mode)
+        fchown(dir_fd, uid_num, gid_num)
+    finally:
+        close(dir_fd)
+    # The link replaced at once by a new one: a directory of the user in its
+    # place is left as it is, no link made inside it
+    tmp_link = symlink_path + '.iotlab-tmp'
+    if path.lexists(tmp_link):
+        unlink(tmp_link)
+    symlink(path.basename(dir_path), tmp_link)
+    try:
+        rename(tmp_link, symlink_path)
+    except OSError:
+        unlink(tmp_link)
+
+
+LINUX_NODE_DIR = "shared"
+LINUX_NODE_SYMLINK = "A8"
+
+def create_linux_node_directory(homedir_path, uid_num, gid_num):
+    """ Create shared directory (A8 symlink backward compatibility)
+    Each Linux node mount this directory by NFS.
+    """
+    linux_node_path = '{}{}'.format(homedir_path, LINUX_NODE_DIR)
+    symlink_path = '{}{}'.format(homedir_path, LINUX_NODE_SYMLINK)
+    _create_dir(linux_node_path, 0o750, uid_num,
+                gid_num, symlink_path)
+
+
+MONITORING_DIR = ".senslab"
+MONITORING_SYMLINK = ".iot-lab"
+
+def create_monitoring_directory(homedir_path, gid_num):
+    """ Create monitoring directory .senslab (symlink .iot-lab)
+        /senslab/users/login/.senslab 770 senslabeh:senslab
+    """
+    monitoring_path = '{}{}'.format(homedir_path, MONITORING_DIR)
+    symlink_path = '{}{}'.format(homedir_path, MONITORING_SYMLINK)
+    # uid site manager = 1000
+    _create_dir(monitoring_path, 0o770, 1000,
+                gid_num, symlink_path)
+
+
+LDAP_URL = "ldap://{{ srvldap_ipaddr }}"
+LDAP_DN = "{{ dn_ldap }}"
+LDAP_FILTER = "uid=*"
+LDAP_ATTRS = ['uid', 'shadowExpire', 'uidNumber', 'gidNumber']
+RESERVED_DIR = ['lost+found', 'aquota.user', 'aquota.group',
+                'users.tar.gz', 'homedir_migration.py']
+HOMEUSERS_PATH = "/iotlab/users/"
+
+def main():
+    """ Main function """
+    uid_list = []
+
+    try:
+        con_ldap = ldap.initialize(LDAP_URL)
+        # anonymous bind
+        con_ldap.bind_s('', '')
+        res_ldap = con_ldap.search_s(LDAP_DN,
+                                     ldap.SCOPE_SUBTREE,
+                                     LDAP_FILTER,
+                                     LDAP_ATTRS)
+        for res in res_ldap:
+            uid = res[1]['uid'][0]
+            uid_list.append(uid)
+            shadow_expire = res[1]['shadowExpire'][0]
+            uid_num = res[1]['uidNumber'][0]
+            gid_num = res[1]['gidNumber'][0]
+            homedir_path = '{}{}/'.format(HOMEUSERS_PATH, uid)
+            umask(0)
+            if shadow_expire != '0':
+                if not path.exists('{}{}'.format(HOMEUSERS_PATH, uid)):
+                    # Homedir not exist with LDAP valid entry
+                    create_home_directory(homedir_path, int(uid_num),
+                                          int(gid_num))
+                    create_ssh_keys(homedir_path, uid, '{{ site }}',
+                                    int(uid_num),
+                                    int(gid_num))
+                # Always check if directories exist and permissions
+                create_linux_node_directory(homedir_path, int(uid_num),
+                                            int(gid_num))
+                create_monitoring_directory(homedir_path, int(gid_num))
+
+        for directory in listdir(HOMEUSERS_PATH):
+            if ((directory not in RESERVED_DIR) and
+                    (directory not in uid_list)):
+                # Homedir exist without valid LDAP entry
+                rmtree('{}{}'.format(HOMEUSERS_PATH, directory))
+
+    except ldap.LDAPError as err:
+        print(err)
+
+
+if __name__ == "__main__":
+    main()

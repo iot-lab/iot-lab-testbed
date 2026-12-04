@@ -1,0 +1,46 @@
+---
+# Streaming of the measures: VictoriaMetrics cluster and streaming proxy
+# (iot-lab-streaming-proxy) on the main server. Disabled unless set.
+streaming_enabled: false
+
+streaming_vm_version: v1.106.1-cluster
+# Data kept in the database: the experiment files are the complete record
+streaming_retention: 30d
+streaming_proxy_image: fitiotlab/iot-lab-streaming-proxy
+# Share of the host memory each VictoriaMetrics process may use for its
+# caches (-memory.allowedPercent, 60 by default): lower on a small host,
+# the three processes share it with the other services
+streaming_vm_memory_percent: 60
+# Limits of the queries of the users, shared by all of them (the open
+# source vmselect has no limit per tenant): duration of a query, queries
+# run at the same time (the others wait)
+streaming_vm_max_query_duration: 30s
+streaming_vm_max_concurrent_requests: 8
+streaming_proxy_version: latest
+
+streaming_conf_path: "{{ conf_root_path }}/streaming"
+streaming_data_path: "{{ data_root_path }}/streaming"
+# network of the main docker compose project (www, testbed-manager)
+streaming_network: "{{ iotlab_partition_name }}_iotlab"
+
+# Token shared by the proxy and the testbed manager: admin API of the
+# proxy (deletion of the data of deleted users), and the proxy
+# authentication on the testbed manager (experiment token and owner,
+# destinations of the users)
+# streaming_admin_token:
+
+# Networks of the gateways, the only clients of the write API
+# (/streaming/insert): addresses or CIDR, Apache 'Require ip' syntax
+streaming_gateway_networks: []
+
+# Destinations of the users (their own endpoints): the proxy never
+# connects to a non public address, nor to these networks (CIDR): the
+# public addresses of the testbed hosts (main, sites, services)
+streaming_egress_denied_networks: []
+# In the testbed manager (configure_testbed_manager), also set with
+# streaming_enabled:
+# - streaming_secret_key: Fernet key encrypting the secrets of the
+#   destinations (vault), python3 -c "from cryptography.fernet import
+#   Fernet; print(Fernet.generate_key().decode())"; without it, only
+#   destinations without authentication
+# - streaming_max_nodes: nodes streaming in one experiment, at most (50)

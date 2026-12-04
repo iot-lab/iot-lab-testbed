@@ -1,0 +1,17 @@
+# Managed by Ansible - do not edit manually
+# Nodes network and services of the local testbed (doc/LOCAL_TESTBED.md)
+[Unit]
+Description=IoT-LAB local testbed network
+After=docker.service NetworkManager.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ local_net_script }}
+ExecStartPost={{ local_docker_path.stdout }} compose -f {{ hostvars['local-main'].docker_compose_path }} up -d
+ExecStartPost={{ local_docker_path.stdout }} compose -f {{ docker_compose_path }} up -d
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,410 @@
+---
+- name: Resolve project root directory
+  ansible.builtin.set_fact:
+    yocto_project_root: "{{ project_root }}"
+  delegate_to: localhost
+
+# Each target can be deployed from a different distro on this site (e.g.
+# dunfell for a8/rpi2/rpi3/rpi4, walnascar for rpi5), via
+# yocto_target_distros (set per site). A misconfigured entry (unknown
+# distro, or a distro that doesn't build that target) is a real error and
+# fails loudly; a target simply absent from the mapping is not deployed
+# on this site and is skipped.
+- name: Validate yocto_target_distros
+  ansible.builtin.assert:
+    that:
+      - item.value in yocto_distros
+      - item.key in yocto_distro_targets[item.value]
+    fail_msg: >-
+      yocto_target_distros.{{ item.key }}: '{{ item.value }}' is invalid --
+      distro must be one of {{ yocto_distros }} and support target
+      {{ item.key }} ({{ yocto_distro_targets[item.value] | default([]) }})
+  loop: "{{ yocto_target_distros | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Warn about targets with no distro configured for this site
+  ansible.builtin.debug:
+    msg: "Skipping {{ item }}: no distro configured in yocto_target_distros for this site."
+  loop: "{{ yocto_targets.keys() | difference(yocto_target_distros.keys()) }}"
+
+- name: Build list of site targets to deploy
+  ansible.builtin.set_fact:
+    yocto_site_targets: >-
+      {%- set result = [] -%}
+      {%- for tgt, distro in yocto_target_distros.items() -%}
+        {%- set _ = result.append(yocto_targets[tgt] | combine({'target': tgt, 'distro': distro})) -%}
+      {%- endfor -%}
+      {{ result }}
+
+# yocto_local_dir only has what download_yocto actually found on the main
+# server's remote storage, so check locally rather than assume every
+# configured target/distro combo is present (e.g. upload_yocto run without
+# download_yocto having fetched everything first).
+- name: Check for local rootfs image per configured site target
+  ansible.builtin.find:
+    paths: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.distro }}/{{ item.img_dir }}/{{ yocto_build_version }}"
+    patterns: "*.tar.gz"
+    file_type: any
+  register: yocto_site_target_images
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }} ({{ item.distro }})"
+  delegate_to: localhost
+  become: false
+
+- name: Warn about site targets skipped because no local image is available
+  ansible.builtin.debug:
+    msg: "Skipping {{ item.item.target }} ({{ item.item.distro }}): no local rootfs image found, run download_yocto first."
+  loop: "{{ yocto_site_target_images.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.matched == 0
+
+- name: Restrict site targets to those with a local image available
+  ansible.builtin.set_fact:
+    yocto_site_targets: "{{ yocto_site_target_images.results | selectattr('matched') | map(attribute='item') | list }}"
+
+- name: Create gateway image destination directory
+  ansible.builtin.file:
+    path: "{{ yocto_data_images_dir }}/{{ item.gw_images_all }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }}"
+
+- name: Upload gateway images to server
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='{{ item.gw_img_pattern }}'
+      --exclude='*'
+      --prune-empty-dirs
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.distro }}/{{ item.img_dir }}/{{ yocto_build_version }}/
+      {{ inventory_hostname }}:{{ yocto_data_images_dir }}/{{ item.gw_images_all }}/
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Find uploaded gateway image archive
+  ansible.builtin.find:
+    paths: "{{ yocto_data_images_dir }}/{{ item.gw_images_all }}"
+    # This dir only ever holds what gw_img_pattern rsync'd in above, so a
+    # plain *.tar.gz is safe. Kept broad because the rootfs filename
+    # itself differs by distro: dunfell puts the timestamp before
+    # ".rootfs.tar.gz", walnascar puts it inside as ".rootfs-<ts>.tar.gz".
+    patterns: "*.tar.gz"
+    file_type: file
+    recurse: false
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }}"
+  register: yocto_gw_archives
+
+# One directory per build, named after its archive with the timestamp of the
+# build: <image>.rootfs-<ts>.tar.gz (walnascar) and <image>-<ts>.rootfs.tar.gz
+# (dunfell) both give <image>-<ts>. A new build is unpacked in a new
+# directory and gateway_image_<type> moves to it; the extraction is skipped
+# only for a build already unpacked (creates: etc).
+- name: Create gateway image extract directory
+  ansible.builtin.file:
+    path: "{{ gw_extract_dest }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+  vars:
+    gw_extract_dest: >-
+      {{ yocto_data_images_dir }}/{{ item.item.gw_images_all }}/{{
+        (item.files | sort(attribute='mtime') | last).path | basename | regex_replace('\.rootfs(-[0-9]+)?\.tar\.gz$', '\1')
+      }}
+
+- name: Extract gateway image archive
+  ansible.builtin.unarchive:
+    src: "{{ (item.files | sort(attribute='mtime') | last).path }}"
+    dest: "{{ gw_extract_dest }}"
+    remote_src: true
+    creates: "{{ gw_extract_dest }}/etc"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+  vars:
+    gw_extract_dest: >-
+      {{ yocto_data_images_dir }}/{{ item.item.gw_images_all }}/{{
+        (item.files | sort(attribute='mtime') | last).path | basename | regex_replace('\.rootfs(-[0-9]+)?\.tar\.gz$', '\1')
+      }}
+
+- name: Create gateway_image symlink
+  ansible.builtin.file:
+    src: >-
+      {{ item.item.gw_images_all }}/{{
+        (item.files | sort(attribute='mtime') | last).path | basename | regex_replace('\.rootfs(-[0-9]+)?\.tar\.gz$', '\1')
+      }}
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}"
+    state: link
+    force: true
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Deploy udev serial rules into gateway image
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/iotlab_serial_udev.rules.j2"
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/etc/udev/rules.d/iotlab-serial.rules"
+    mode: "0644"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+# Not in the published images (not redistributable): the task of
+# deploy_rootfs_images, from gateway_rootfs_jlink_archives. Included by path:
+# include_role would also run the dependencies of that role.
+- name: Add the J-Link software of the site into gateway image
+  ansible.builtin.include_tasks: "{{ testbed_root }}/roles/site/host/deploy_rootfs_images/tasks/jlink.yml"
+  vars:
+    rootfs_images_root: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}"
+    rootfs_images_item:
+      flavour: "{{ item.item.jlink_archive }}"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Create root SSH directory in gateway image
+  ansible.builtin.file:
+    path: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/home/root/.ssh"
+    state: directory
+    mode: "0700"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Deploy root SSH private key into gateway image
+  ansible.builtin.copy:
+    content: "{{ ssh_nodes_private_key }}"
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/home/root/.ssh/id_rsa"
+    mode: "0600"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Deploy root SSH public key into gateway image
+  ansible.builtin.copy:
+    src: "{{ upload_yocto_site_keys_dir }}/ssh_nodes_id_rsa.pub"
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/home/root/.ssh/id_rsa.pub"
+    mode: "0644"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Create www-data SSH directory in gateway image
+  ansible.builtin.file:
+    path: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/var/www/.ssh"
+    state: directory
+    mode: "0700"
+    owner: www-data
+    group: www-data
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Deploy www-data SSH private key into gateway image
+  ansible.builtin.copy:
+    content: "{{ ssh_nodes_private_key }}"
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/var/www/.ssh/id_rsa"
+    mode: "0600"
+    owner: www-data
+    group: www-data
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Deploy www-data SSH public key into gateway image
+  ansible.builtin.copy:
+    src: "{{ upload_yocto_site_keys_dir }}/ssh_nodes_id_rsa.pub"
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/var/www/.ssh/id_rsa.pub"
+    mode: "0644"
+    owner: www-data
+    group: www-data
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Deploy authorized_keys into gateway image root SSH directory
+  ansible.builtin.copy:
+    content: |
+      {{ lookup('file', shared_files + '/admin_authorized_keys') }}
+      {{ lookup('file', upload_yocto_site_keys_dir + '/servers_authorized_keys') }}
+    dest: "{{ yocto_data_images_dir }}/{{ item.item.gw_img }}/home/root/.ssh/authorized_keys"
+    mode: "0600"
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+
+- name: Copy sshd host keys archive to remote
+  ansible.builtin.copy:
+    src: "{{ upload_yocto_site_keys_dir }}/sshd_gateway_keys.tar.gz.vault"
+    dest: /tmp/sshd_gateway_keys.tar.gz
+    mode: "0600"
+
+# In check mode the archive is not copied: nothing to extract (the next task,
+# a shell, is skipped in check mode too)
+- name: Extract sshd host keys archive
+  ansible.builtin.unarchive:
+    src: /tmp/sshd_gateway_keys.tar.gz
+    dest: /tmp/
+    remote_src: true
+  when: not ansible_check_mode
+
+- name: Deploy sshd host keys into gateway image
+  ansible.builtin.shell:
+    cmd: |
+      cp /tmp/sshd_gateway_keys/ssh_host_* {{ yocto_data_images_dir }}/{{ item.item.gw_img }}/etc/ssh/
+      chown root:root {{ yocto_data_images_dir }}/{{ item.item.gw_img }}/etc/ssh/ssh_host_*
+      chmod 600 {{ yocto_data_images_dir }}/{{ item.item.gw_img }}/etc/ssh/ssh_host_*
+  loop: "{{ yocto_gw_archives.results }}"
+  loop_control:
+    label: "{{ item.item.target }}"
+  when: item.files | length > 0
+  changed_when: true
+
+- name: Create open image destination directory
+  ansible.builtin.file:
+    path: "{{ yocto_data_images_dir }}/{{ item.open_images_dir }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }}"
+
+- name: Upload open images to server
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='{{ item.open_img_pattern }}'
+      --exclude='*'
+      --prune-empty-dirs
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.distro }}/{{ item.img_dir }}/{{ yocto_build_version }}/
+      {{ inventory_hostname }}:{{ yocto_data_images_dir }}/{{ item.open_images_dir }}/
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Build kernel upload candidate list
+  ansible.builtin.set_fact:
+    yocto_kernel_uploads: >-
+      {%- set result = [] -%}
+      {%- for st in yocto_site_targets -%}
+        {%- for kname in st.kernel_dirs.values() -%}
+          {%- set _ = result.append({'target': st.target, 'distro': st.distro, 'kernel_path': st.kernel_path, 'dir': kname}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Check for local kernel per candidate kernel dir
+  ansible.builtin.find:
+    paths: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.distro }}/{{ item.dir }}/{{ yocto_build_version }}"
+    patterns:
+      - "uImage*"
+      - "zImage*"
+      - "Image*"
+    file_type: any
+  register: yocto_kernel_files
+  loop: "{{ yocto_kernel_uploads }}"
+  loop_control:
+    label: "{{ item.target }}/{{ item.dir }}"
+  delegate_to: localhost
+  become: false
+
+- name: Warn about kernels skipped because no local kernel is available
+  ansible.builtin.debug:
+    msg: "Skipping kernel {{ item.item.target }}/{{ item.item.dir }} ({{ item.item.distro }}): no local kernel found, run download_yocto first."
+  loop: "{{ yocto_kernel_files.results }}"
+  loop_control:
+    label: "{{ item.item.target }}/{{ item.item.dir }}"
+  when: item.matched == 0
+
+- name: Restrict kernel upload list to kernels with local output available
+  ansible.builtin.set_fact:
+    yocto_kernel_uploads: "{{ yocto_kernel_files.results | selectattr('matched') | map(attribute='item') | list }}"
+
+- name: Create kernel destination directory
+  ansible.builtin.file:
+    path: "{{ yocto_data_tftp_dir }}{{ ('/' ~ item.kernel_path) if item.kernel_path else '' }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ yocto_kernel_uploads }}"
+  loop_control:
+    label: "{{ item.target }}/{{ item.dir }}"
+
+- name: Upload kernels to server
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}"
+      --include='*/'
+      --include='uImage*'
+      --include='zImage*'
+      --include='Image*'
+      --include='*.dtb'
+      --include='*.dtbo'
+      --exclude='*'
+      --prune-empty-dirs
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.distro }}/{{ item.dir }}/{{ yocto_build_version }}/
+      {{ inventory_hostname }}:{{ yocto_data_tftp_dir }}{{ ('/' ~ item.kernel_path) if item.kernel_path else '' }}/
+  loop: "{{ yocto_kernel_uploads }}"
+  loop_control:
+    label: "{{ item.target }}/{{ item.dir }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+# Raspberry Pi 2/3/4 gateways: the generic first stage of their SD card
+# (boot.scr.rootfs, the same as the root filesystem images) loads
+# <node address>/boot.scr; setup_nodes links <node address> to the TFTP
+# directory of the type, next to the kernel and device trees above: the Yocto
+# second stage script and the overlays it applies (doc/GATEWAY_ROOTFS.md)
+- name: Deploy the Yocto second stage boot script of the Raspberry Pi 2/3/4 gateways
+  ansible.builtin.copy:
+    src: "{{ testbed_shared_files }}/bootscr/boot.scr.yocto"
+    dest: "{{ yocto_data_tftp_dir }}/{{ item.kernel_path }}/boot.scr"
+    mode: "0644"
+  loop: >-
+    {{ yocto_site_targets | selectattr('boot_overlays', 'defined')
+       | selectattr('target', 'in', yocto_kernel_uploads | map(attribute='target') | list) | list }}
+  loop_control:
+    label: "{{ item.target }}"
+
+- name: Deploy the uEnv.txt of the Raspberry Pi 2/3/4 gateways
+  ansible.builtin.copy:
+    content: "overlays={{ item.boot_overlays | join(' ') }}\n"
+    dest: "{{ yocto_data_tftp_dir }}/{{ item.kernel_path }}/uEnv.txt"
+    mode: "0644"
+  loop: >-
+    {{ yocto_site_targets | selectattr('boot_overlays', 'defined')
+       | selectattr('target', 'in', yocto_kernel_uploads | map(attribute='target') | list) | list }}
+  loop_control:
+    label: "{{ item.target }}"

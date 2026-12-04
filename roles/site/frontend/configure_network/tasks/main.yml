@@ -1,0 +1,98 @@
+---
+- name: Detect ethernet interfaces
+  ansible.builtin.shell:
+    cmd: ip link show | grep mode | sed 's/://g' | awk '{print $2}' | grep -E '^(en|et)' | head -2
+  register: ethernet_ifaces
+  changed_when: false
+
+- name: Set interface facts
+  ansible.builtin.set_fact:
+    network_iface: "{{ ethernet_ifaces.stdout_lines[0] }}"
+    network_iface_br: "{{ ethernet_ifaces.stdout_lines[1] }}"
+
+- name: Debug network interfaces
+  ansible.builtin.debug:
+    msg:
+      - "network_iface    = {{ network_iface }}"
+      - "network_iface_br = {{ network_iface_br }}"
+
+- name: Copy sysctl configuration
+  ansible.builtin.copy:
+    src: sysctl.conf
+    dest: /etc/sysctl.d/99-sysctl.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Apply sysctl settings
+  ansible.builtin.command:
+    cmd: sysctl --system
+  changed_when: true
+
+- name: Check if bridge interface is already configured
+  ansible.builtin.command:
+    cmd: grep -q "auto {{ network_iface_br }}" /etc/network/interfaces
+  register: bridge_configured
+  failed_when: false
+  changed_when: false
+
+- name: Generate bridge interfaces configuration
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: /tmp/interfaces
+    mode: '0644'
+  when: bridge_configured.rc != 0
+
+- name: Append bridge configuration to /etc/network/interfaces
+  ansible.builtin.shell:
+    cmd: cat /tmp/interfaces >> /etc/network/interfaces
+  when: bridge_configured.rc != 0
+
+- name: Bring up bridge interface
+  ansible.builtin.command:
+    cmd: ifup {{ network_iface_br }}
+  when: bridge_configured.rc != 0
+
+- name: Check if IPv6 interface is already configured
+  ansible.builtin.command:
+    cmd: grep -q "iface {{ network_iface }} inet6 static" /etc/network/interfaces
+  register: ipv6_configured
+  failed_when: false
+  changed_when: false
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool
+
+- name: Generate IPv6 interfaces configuration
+  ansible.builtin.template:
+    src: interfaces6.j2
+    dest: /tmp/interfaces
+    mode: '0644'
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool and ipv6_configured.rc != 0
+
+- name: Append IPv6 configuration to /etc/network/interfaces
+  ansible.builtin.shell:
+    cmd: cat /tmp/interfaces >> /etc/network/interfaces
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool and ipv6_configured.rc != 0
+
+- name: Bring up primary interface
+  ansible.builtin.command:
+    cmd: ifup {{ network_iface }}
+
+# Apply it live without an ifdown/ifup
+# cycle, which would risk dropping the SSH connection running this play.
+# replace, not a grep of ip then add: ip prints the addresses compressed
+# (2001:db8:0:4bf::17) and the inventory spells them with the leading
+# zeros (2001:0db8:0000:04bf::17), the grep never matched and the second
+# run failed with "address already assigned".
+- name: Apply IPv6 address immediately
+  ansible.builtin.shell:
+    cmd: >-
+      ip -6 addr replace {{ ipv6.srvssh6 }}/64 dev {{ network_iface }}
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool
+  changed_when: true
+
+- name: Apply IPv6 default route immediately
+  ansible.builtin.shell:
+    cmd: >-
+      ip -6 route replace default via {{ ipv6.brservers_ipaddr6 }} dev {{ network_iface }}
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool
+  changed_when: true

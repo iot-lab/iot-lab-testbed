@@ -1,0 +1,7 @@
+{
+  "name": "dwm1001_DecaDuinoChat",
+  "filename": "dwm1001_DecaDuinoChat.elf",
+  "description": "Basic interactive chat firmware. Enter your message and press enter to send it, or /help for help.",
+  "archi": "dwm1001",
+  "os": ""
+}

@@ -1,0 +1,76 @@
+# Nodes of site1, in groups <site>_nodes_<archi> (the archis of nodes_archi
+# in common_vars: m3, a8, node_a8, custom, node_custom, node_rpi3). The
+# inventory name is <archi>-<node_id>.<site>.<dns.domain>, the node address
+# derives from node_id (nodes_archi). See playbooks/nodes/add_nodes.yml.
+#   hwaddr: MAC address of the gateway (DHCP)
+#   midspan_ip, midspan_port: PoE switch and port powering the node
+#     (host.switch_type in group_vars/site1.yml)
+#   gw_type: gateway of a custom node (rpi2, rpi3, rpi4, rpi5)
+#   x, y, z: position of the node
+site1:
+  children:
+    site1_nodes:
+      children:
+        site1_nodes_m3:
+          hosts:
+            m3-1.site1.example.org:
+              node_properties:
+                archi: m3:at86rf231
+                hwaddr: 02:00:00:00:03:01
+                midspan_ip: 192.168.1.100
+                midspan_port: '1'
+                node_id: '1'
+                uid: ''
+                gpios:
+                  - {name: gpio0, source: control_node, line: 1}
+                  - {name: gpio1, source: control_node, line: 2}
+                x: '1.0'
+                y: '1.0'
+                z: '1.0'
+            m3-2.site1.example.org:
+              node_properties:
+                archi: m3:at86rf231
+                hwaddr: 02:00:00:00:03:02
+                midspan_ip: 192.168.1.100
+                midspan_port: '2'
+                node_id: '2'
+                uid: ''
+                gpios:
+                  - {name: gpio0, source: control_node, line: 1}
+                  - {name: gpio1, source: control_node, line: 2}
+                x: '1.0'
+                y: '2.0'
+                z: '1.0'
+            m3-3.site1.example.org:
+              node_properties:
+                archi: m3:at86rf231
+                hwaddr: 02:00:00:00:03:03
+                midspan_ip: 192.168.1.100
+                midspan_port: '3'
+                node_id: '3'
+                uid: ''
+                gpios:
+                  - {name: gpio0, source: control_node, line: 1}
+                  - {name: gpio1, source: control_node, line: 2}
+                x: '1.0'
+                y: '3.0'
+                z: '1.0'
+        # Raspberry Pi 4 gateway of an open node (custom node), also named
+        # rpi-pico-1 (nodes-alias.yml)
+        site1_nodes_custom:
+          hosts:
+            custom-1.site1.example.org:
+              node_properties:
+                archi: rpi-pico:multi
+                custom_id: '1'
+                cn_type: 'no'
+                gw_detail: rpi4
+                gw_type: rpi4
+                hwaddr: 02:00:00:00:04:01
+                midspan_ip: 192.168.1.100
+                midspan_port: '4'
+                node_id: '1'
+                uid: ''
+                x: '2.0'
+                y: '1.0'
+                z: '1.0'

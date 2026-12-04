@@ -1,0 +1,16 @@
+---
+# Change VLAN on node ports (Juniper only).
+# Scope with --limit <site>_nodes and pass vlan_new/vlan_old as extra vars.
+#
+# Example:
+#   ansible-playbook playbooks/nodes/switch/change_vlan.yml \
+#     --limit site1_nodes \
+#     -e vlan_new=101 -e vlan_old=100
+- hosts: nodes
+  user: root
+  gather_facts: false
+  any_errors_fatal: false
+  vars:
+    poe_action: change_vlan
+  roles:
+    - role: nodes/switch

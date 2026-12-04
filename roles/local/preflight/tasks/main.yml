@@ -1,0 +1,49 @@
+---
+# Checks before the local testbed touches this machine, the generated
+# secrets, and the nodes of conf/local/local.yml added to the inventory.
+# Run on local-main and local-site (the configuration is loaded on both).
+
+- name: Check that the local configuration is used
+  ansible.builtin.assert:
+    that:
+      - iotlab_mode == 'local'
+      - platform == 'local'
+    fail_msg: "Run with ANSIBLE_CONFIG=conf/local/ansible.cfg"
+  run_once: true
+
+# The lookups (secrets, ssh key, login, uid) run as the user of
+# ansible-playbook: with sudo, the default user and the secrets would be
+# root's
+- name: Check that the playbook runs as the user, root only with -K
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.pipe', 'id -u') | int != 0
+    fail_msg: >-
+      Run ansible-playbook as your user with -K (sudo password), not with
+      sudo: the default user of the testbed and the secrets are the ones of
+      the user running it
+  run_once: true
+
+- name: Look for the vault of the testbed in the local environment
+  ansible.builtin.stat:
+    path: "{{ project_root }}/env/local/group_vars/all/secrets.yml"
+  register: local_vault_link
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Never load the vault of the testbed
+  ansible.builtin.assert:
+    that: not local_vault_link.stat.exists
+    fail_msg: >-
+      env/local/group_vars/all/secrets.yml must not exist: the local testbed
+      generates its own secrets
+  run_once: true
+
+- name: Configuration and nodes
+  ansible.builtin.import_tasks: config.yml
+
+- name: This machine
+  ansible.builtin.import_tasks: machine.yml
+
+- name: Secrets
+  ansible.builtin.import_tasks: secrets.yml

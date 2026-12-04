@@ -1,0 +1,133 @@
+---
+# Open Linux nodes booting a root filesystem image built as an OCI image
+# (iot-lab-open-linux), unpacked on the site host. Each node of an
+# experiment gets its own writable root filesystem on top of the deployed
+# version. See doc/OPEN_LINUX_ROOTFS.md.
+
+open_linux_rootfs_image: fitiotlab/iot-lab-open-linux-iotlab
+
+# Image tag deployed per open Linux node type. A type missing from this
+# mapping keeps booting the Yocto image of the experiment. Sites override or
+# extend it in their group_vars (hash_behaviour = merge), e.g. in
+# env/prod/group_vars/<site>.yml:
+#
+#   open_linux_rootfs_tags:
+#     a8: "1.0.0"
+#
+# A node can also select its own tag with
+# node_properties.open_linux_rootfs_tag (canary node, rollback of a single
+# node). Default: the Jetson nodes boot the 1.0.5 images.
+open_linux_rootfs_tags:
+  jetson-nano: "1.0.5"
+  jetson-orin: "1.0.5"
+
+# Open Linux node types that can boot a root filesystem image.
+#   group:      inventory group suffix of the nodes (<site>_nodes_<group>)
+#   archi:      optional, only the nodes of the group with this archi
+#               (node_properties.archi, before ':'; the whole archi when
+#               it has a ':')
+#   gw_type:    optional, only the nodes of the group with this gw_type
+#               (none: the nodes without gateway, powered by a PoE port of
+#               the switch, see doc/OPEN_LINUX_ROOTFS.md)
+#   image:      OCI image of the type
+#   platform:   OCI image platform
+#   flavour:    base image family, directory of its versions on the site
+#               host (/iotlab/data/oci/open/<flavour>)
+#   bootloader: uboot-nand: U-Boot of the board NAND, DHCP filename
+#               <ip>/<kernel>
+#               uboot-sd: U-Boot of the SD card (the SD card of the
+#               Raspberry Pi gateways, roles/nodes/rpi_gateway), DHCP
+#               filename <ip>/<kernel>, first stage script loading
+#               <ip>/boot.scr
+#               uboot-script: dhcp boot target of U-Boot (no SD card), no
+#               DHCP filename: boot.scr.uimg at the TFTP root, first stage
+#               script of the image, then <ip>/boot.scr
+#               eeprom-netboot: EEPROM bootloader (Raspberry Pi 5), per-MAC
+#               TFTP directory (roles/site/host/configure_rpi_netboot)
+#               uefi-pxe: PXE client of the UEFI firmware, DHCP filename
+#               <ip>/grubaa64.efi, GRUB of the image, then <ip>/grub.cfg
+#   kernel:     kernel file of the boot files of the image
+#   board_dtbs: eeprom-netboot only, device trees requested by the firmware
+#   idle:       the nodes boot the image outside the experiments too (no
+#               Yocto image to fall back to, nothing behind a gateway to
+#               power them off): a tag is required for each node
+#   docker_disk: the nodes get an empty Docker disk per experiment (NBD,
+#               open_linux_docker_disk_size), and Docker runs on them
+#               (conf/docker_disk of the node)
+#
+# The type name is the directory of the boot files of the board in the
+# image (/boot/iotlab/<type>).
+open_linux_rootfs_targets:
+  a8:
+    group: node_a8
+    image: "{{ open_linux_rootfs_image }}"
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-nand
+    kernel: uImage
+    idle: false
+    docker_disk: false
+  # NVIDIA Jetson Nano (P3450), not behind a gateway (gw_type: none),
+  # powered by a PoE port of the switch (doc/OPEN_LINUX_ROOTFS.md)
+  jetson-nano:
+    group: node_custom
+    archi: jetson-nano
+    gw_type: none
+    image: fitiotlab/iot-lab-open-linux-jetson-nano
+    platform: linux/arm64
+    flavour: jetson-nano
+    bootloader: uboot-script
+    kernel: Image
+    idle: true
+    docker_disk: true
+  # NVIDIA Jetson Orin (Tegra T234), not behind a gateway (gw_type: none),
+  # UEFI network boot (doc/OPEN_LINUX_ROOTFS.md)
+  jetson-orin:
+    group: node_custom
+    archi: jetson-orin
+    gw_type: none
+    image: fitiotlab/iot-lab-open-linux-jetson-orin
+    platform: linux/arm64
+    flavour: jetson-orin
+    bootloader: uefi-pxe
+    kernel: Image
+    idle: true
+    docker_disk: true
+  # Raspberry Pi 4 and 5 open Linux nodes, not behind a gateway (gw_type:
+  # none), powered by a PoE port of the switch (doc/OPEN_LINUX_ROOTFS.md)
+  rpi4:
+    group: node_custom
+    archi: rpi4
+    gw_type: none
+    image: "{{ open_linux_rootfs_image }}"
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-sd
+    kernel: zImage
+    idle: true
+    docker_disk: true
+  rpi5:
+    group: node_custom
+    archi: rpi5
+    gw_type: none
+    image: "{{ open_linux_rootfs_image }}"
+    platform: linux/arm64
+    flavour: debian-arm64
+    bootloader: eeprom-netboot
+    kernel: Image
+    board_dtbs:
+      - bcm2712-rpi-5-b.dtb
+      - bcm2712d0-rpi-5-b.dtb
+    idle: true
+    docker_disk: true
+
+# Writable root filesystem of a node during an experiment
+# (tools/start_stop_experiment):
+#   overlay: overlayfs per node, the deployed version as read-only lower
+#            layer, the changes of the node in its upper layer
+#   copy:    full copy of the deployed version per node
+open_linux_rootfs_mode: overlay
+
+# Size of the Docker disk of the nodes of the docker_disk types, a sparse
+# file per node on the site host during an experiment (truncate size)
+open_linux_docker_disk_size: 16G

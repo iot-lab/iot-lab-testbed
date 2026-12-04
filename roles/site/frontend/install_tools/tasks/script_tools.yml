@@ -1,0 +1,21 @@
+---
+- name: Remove script_tools directory
+  ansible.builtin.file:
+    path: "{{ script_tools_path }}"
+    state: absent
+
+- name: Create script_tools directory
+  ansible.builtin.file:
+    path: "{{ script_tools_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Copy script_tools files
+  ansible.builtin.copy:
+    src: "{{ install_tools_testbed_root }}/tools/script_tools/"
+    dest: "{{ script_tools_path }}/"
+    owner: root
+    group: root
+    mode: '0755'

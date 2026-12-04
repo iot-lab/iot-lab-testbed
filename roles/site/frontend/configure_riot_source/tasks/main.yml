@@ -1,0 +1,48 @@
+---
+- name: Ensure RIOT source file exists
+  ansible.builtin.file:
+    path: "{{ riot_source_path }}"
+    state: touch
+    owner: root
+    group: root
+    mode: '0644'
+  changed_when: false
+
+- name: Add RIOT environment variables header
+  ansible.builtin.lineinfile:
+    path: "{{ riot_source_path }}"
+    line: "# RIOT specific environment variables"
+    state: present
+
+- name: Add GITAMFLAGS export for RIOT
+  ansible.builtin.lineinfile:
+    path: "{{ riot_source_path }}"
+    line: "{{ item }}"
+    state: present
+  loop:
+    - ""
+    - "# remove '--no-gpg-sign' not handled by git version"
+    - 'export GITAMFLAGS="--ignore-whitespace"'
+
+- name: Check if ARM gcc upstream toolchain is installed
+  ansible.builtin.stat:
+    path: "{{ arm_gcc_upstream_install_dir }}"
+  register: arm_gcc_upstream_dir
+
+- name: Add ARM gcc upstream toolchain header for RIOT
+  ansible.builtin.lineinfile:
+    path: "{{ riot_source_path }}"
+    line: "{{ item }}"
+    state: present
+  loop:
+    - ""
+    - "# ARM gcc upstream toolchain install path"
+  when: arm_gcc_upstream_dir.stat.exists
+
+- name: Add ARM gcc upstream toolchain PATH for RIOT
+  ansible.builtin.lineinfile:
+    path: "{{ riot_source_path }}"
+    regexp: '^export PATH={{ arm_gcc_upstream_path_regexp }}$'
+    line: "export PATH={{ arm_gcc_upstream_install_dir }}:$PATH"
+    state: present
+  when: arm_gcc_upstream_dir.stat.exists

@@ -1,0 +1,139 @@
+- hosts: sites
+  pre_tasks:
+    - name: Ensure .ssh directory exists
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+    - name: Generate root SSH key
+      community.crypto.openssh_keypair:
+        path: /root/.ssh/id_rsa
+        type: rsa
+        size: 2048
+        owner: root
+        group: root
+        mode: "0600"
+    - name: Read this host's root SSH public key
+      ansible.builtin.slurp:
+        src: /root/.ssh/id_rsa.pub
+      register: root_ssh_pubkey
+    - name: Register this site's root key in servers_authorized_keys
+      ansible.builtin.blockinfile:
+        path: "{{ site_keys_dir }}/servers_authorized_keys"
+        marker: "# {mark} {{ site_name | upper }}"
+        block: "{{ (root_ssh_pubkey.content | b64decode).strip() }}"
+        insertafter: EOF
+      delegate_to: localhost
+      become: false
+  roles:
+    - role: common/install_packages
+      vars:
+        apt_packages_list:
+          - bridge-utils
+          - dnsutils
+          - gnupg
+          - gnupg2
+          - insserv
+          - iptables
+          - kpartx
+          - libvirt-clients
+          - libvirt-daemon
+          - libvirt-daemon-system
+          - lsb-release
+          - net-tools
+          - nfs-common
+          - python3-pexpect
+          - qemu-kvm
+          - rsync
+          - vim
+          - virt-manager
+          - virtinst
+          - whois
+          - tshark
+        interactive_mode: false
+    - role: common/configure_hostname
+      tags:
+        - configure_hostname
+    - role: common/configure_disk
+      tags:
+        - configure_disk
+    - role: common/install_docker
+      tags:
+        - install_docker
+    - role: site/host/configure_network
+      tags:
+        - configure_network
+    - role: site/host/configure_iptables
+      tags:
+        - configure_iptables
+    - role: site/host/install_kvm_guest_base
+      tags:
+        - install_kvm_guest_base
+    - role: common/configure_locales
+      tags:
+        - configure_locales
+    - role: common/configure_dns
+      tags:
+        - configure_dns
+    - role: common/configure_ntp
+      tags:
+        - configure_ntp
+    - role: site/host/configure_vpn
+      tags:
+        - configure_vpn
+    - role: common/configure_log
+      tags:
+        - configure_log
+    - role: site/host/configure_dhcp
+      tags:
+        - configure_dhcp
+    - role: site/host/configure_nfs
+      tags:
+        - configure_nfs
+    - role: site/host/download_yocto
+      tags:
+        - download_yocto
+    - role: site/host/upload_yocto
+      tags:
+        - upload_yocto
+    - role: site/host/deploy_rootfs_images
+      tags:
+        - deploy_rootfs_images
+    - role: site/host/configure_rpi_netboot
+      tags:
+        - configure_rpi_netboot
+    - role: site/host/setup_nodes
+      tags:
+        - setup_nodes
+    - role: site/host/install_poe_control
+      tags:
+        - install_poe_control
+    - role: site/host/install_user_image
+      tags:
+        - install_user_image
+    - role: site/host/install_site_command
+      tags:
+        - install_site_command
+    - role: site/host/configure_cron
+      tags:
+        - configure_cron
+    - role: site/host/release_experiment
+      tags:
+        - release_experiment
+    - role: site/host/configure_docker
+      tags:
+        - configure_docker
+    - role: site/host/install_frontend
+      tags:
+        - install_frontend
+    - role: site/host/configure_site_manager
+      tags:
+        - configure_site_manager
+    - role: common/restart_docker
+      vars:
+        docker_compose_preserve_services:
+          - nfs
+      tags:
+        - restart_docker

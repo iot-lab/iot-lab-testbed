@@ -1,0 +1,176 @@
+
+services:
+  site-manager:
+    image: fitiotlab/iot-lab-site-manager:{{ docker_sm_version }}
+    container_name: site-manager
+    # The gateways write the experiment files over NFS with
+    # all_squash,anonuid=1000,anongid=1000 (configure_nfs), so the
+    # experiment directories must be created by uid 1000. The senslab gid is
+    # added so that the directories can be given to that group.
+    user: "{{ configure_sm_uid }}:{{ configure_sm_uid }}"
+    group_add:
+      - "{{ ldap.users_uid_gid }}"
+    env_file:
+      - {{ conf_root_path }}/site-manager/conf/site-manager.env
+    volumes:
+      - {{ conf_root_path }}/site-manager/ssh:/home/{{ configure_sm_user_ssh }}/.ssh:ro
+      - {{ data_root_path }}/site-manager:/var/lib/iotlab
+      - {{ data_root_path }}/users:/senslab/users
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srveh }}
+      iotlab_nodes:
+        ipv4_address: {{ docker_brnodes_srveh_ipaddr }}
+    dns: {{ hostvars[main_server]['services']['srvdns'] }}
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+    logging:
+      driver: syslog
+      options:
+        tag: site-manager
+    restart: always
+
+  dhcp:
+    image: fitiotlab/iot-lab-dhcp:{{ docker_dhcp_version }}
+    container_name: dhcp
+    volumes:
+      - {{ conf_root_path }}/dhcp/dhcpd.conf:/etc/dhcp/dhcpd.conf
+    networks:
+      iotlab_nodes:
+        ipv4_address: {{ docker_brnodes_srvdhcp_ipaddr }}
+    logging:
+      driver: syslog
+      options:
+        tag: dhcpd
+    restart: always
+
+  tftp:
+    image: fitiotlab/iot-lab-tftp:{{ docker_tftp_version }}
+    container_name: tftp
+    volumes:
+      - {{ data_root_path }}/tftpd:/var/tftpd
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvtftp }}
+      iotlab_nodes:
+        ipv4_address: {{ brnodes_srvtftp_ipaddr }}
+    logging:
+      driver: syslog
+      options:
+        tag: tftpd
+    restart: always
+
+  tftp-open-linux:
+    image: fitiotlab/iot-lab-tftp:{{ docker_tftp_version }}
+    container_name: tftp-open-linux
+    volumes:
+      - {{ data_root_path }}/tftpd:/var/tftpd
+    networks:
+      iotlab_nodes:
+        ipv4_address: {{ brnodes_a8_srvtftp_ipaddr }}
+    logging:
+      driver: syslog
+      options:
+        tag: tftp-open-linux
+    restart: always
+
+  nfs:
+    image: fitiotlab/iot-lab-nfs:{{ docker_nfs_version }}
+    container_name: nfs
+    privileged: true
+    volumes:
+      - {{ conf_root_path }}/nfs/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/nfs/libnss-ldap.conf:/etc/libnss-ldap.conf
+      - {{ conf_root_path }}/nfs/nslcd.conf:/etc/nslcd.conf:ro
+      - {{ conf_root_path }}/nfs/ssh:/root/.ssh
+      - {{ conf_root_path }}/nfs/nfs-kernel-server:/etc/default/nfs-kernel-server
+      - {{ conf_root_path }}/nfs/nfs-common:/etc/default/nfs-common
+      - {{ conf_root_path }}/nfs/exports:/etc/exports:ro
+      - {{ conf_root_path }}/nfs/exports.d:/etc/exports.d
+      - {{ conf_root_path }}/nfs/hosts.deny:/etc/hosts.deny
+      - {{ conf_root_path }}/nfs/hosts.allow:/etc/hosts.allow
+      - {{ conf_root_path }}/nfs/nbd-server.config:/etc/nbd-server/config:ro
+      - {{ data_root_path }}/images:/iotlab/images
+      # boot state of the UEFI open Linux nodes on the TFTP server
+      # (start_stop_experiment: restrictions of the experiments)
+      - {{ data_root_path }}/tftpd/iotlab-state:/iotlab/tftpd-state
+      - {{ data_root_path }}/nbd:/iotlab/nbd
+      - {{ data_root_path }}/oci:/iotlab/oci:ro
+      # open Linux images of the users (iotlab-user-image), not exported,
+      # removed by stop.py at the end of their experiment
+      - {{ data_root_path }}/user-images:/iotlab/user-images
+      - {{ data_root_path }}/users:/iotlab/users
+      - {{ data_root_path }}/users:/senslab/users
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvnfs }}
+      iotlab_nodes:
+        ipv4_address: {{ brnodes_srvnfs_ipaddr }}
+    logging:
+      driver: syslog
+      options:
+        tag: nfsd
+    restart: always
+
+  cron:
+    image: fitiotlab/iot-lab-cron:{{ docker_cron_version }}
+    container_name: cron
+    volumes:
+      - {{ conf_root_path }}/nfs/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/nfs/libnss-ldap.conf:/etc/libnss-ldap.conf
+      - {{ conf_root_path }}/cron/crontab:/etc/cron.d/crontab
+      - {{ conf_root_path }}/cron/home_users_sync:/usr/local/bin/home_users_sync
+      - {{ conf_root_path }}/cron/home_users_cleanup:/usr/local/bin/home_users_cleanup
+      - {{ data_root_path }}/users:/iotlab/users
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvcron }}
+    logging:
+      driver: syslog
+      options:
+        tag: crond
+    restart: always
+
+  websocket:
+    image: fitiotlab/iot-lab-websocket:{{ docker_websocket_version }}
+    container_name: websocket
+    env_file:
+      - {{ conf_root_path }}/websocket/iotlab-api-credentials.env
+{% if websocket_shell_private_key is defined %}
+    environment:
+      - SHELL_KEY=/keys/shell_key
+      - SHELL_KNOWN_HOSTS=/keys/shell/known_hosts
+    volumes:
+      - {{ conf_root_path }}/websocket/shell_key:/keys/shell_key:ro
+      - {{ data_root_path }}/images/shell:/keys/shell:ro
+{% endif %}
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvws }}
+      iotlab_nodes:
+        ipv4_address: {{ docker_brnodes_srvws_ipaddr }}
+    dns: {{ hostvars[main_server]['services']['srvdns'] }}
+    # The serial links are opened on the bare node name taken from the
+    # websocket URL (m3-1); resolve it in the testbed zone served by bind.
+    dns_search: {{ site_name }}.{{ dns.domain }}
+    logging:
+      driver: syslog
+      options:
+        tag: websocket
+    restart: always
+
+# default route in Docker container with multiple network used the
+# lexicographic order of the network's name (i.e. iotlab_default)
+networks:
+  iotlab_default:
+    external: true
+  iotlab_nodes:
+    external: true

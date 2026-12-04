@@ -1,0 +1,32 @@
+---
+- name: Build node inventory summary for debug
+  ansible.builtin.set_fact:
+    dhcp_nodes_summary: >-
+      {%- set summary = {} -%}
+      {%- for archi_name, archi_cfg in nodes_archi.items() -%}
+        {%- set group_name = site_name ~ "_nodes_" ~ archi_name -%}
+        {%- if group_name in groups and groups[group_name] | length > 0 -%}
+          {%- set node_list = [] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- set node_id = props.node_id | int -%}
+            {%- set ip_addr = archi_cfg.subnet
+                ~ "." ~ (brnodes_subnet | int + archi_cfg.subnet_start + node_id // 256)
+                ~ "." ~ (node_id % 256) -%}
+            {%- set _ = node_list.append({
+              'hostname': node.split('.')[0],
+              'hwaddr':   props.hwaddr,
+              'node_id':  node_id,
+              'ip':       ip_addr,
+              'archi':    props.archi,
+              'linux':    props.linux_open_node_type | default(omit)
+            }) -%}
+          {%- endfor -%}
+          {%- set _ = summary.update({archi_name: node_list}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ summary }}
+
+- name: Print node inventory
+  ansible.builtin.debug:
+    msg: "{{ dhcp_nodes_summary | to_nice_yaml(indent=2) }}"

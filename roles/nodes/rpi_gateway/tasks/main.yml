@@ -1,0 +1,12 @@
+---
+- ansible.builtin.include_tasks:
+    file: check.yml
+    apply:
+      tags: check
+  tags: check
+
+- ansible.builtin.include_tasks:
+    file: update_uboot.yml
+    apply:
+      tags: update
+  tags: update

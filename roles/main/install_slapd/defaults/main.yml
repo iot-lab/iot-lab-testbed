@@ -1,0 +1,12 @@
+---
+# Salt of the {SSHA} hashes of ldap.admin_passwd, ldap.web_passwd and
+# ldap.webportal_passwd, stable between runs
+install_slapd_salt: "{{ (inventory_hostname | hash('sha1'))[:8] }}"
+
+# {SSHA} hashes written in slapd.conf (rootpw) and racine.ldif (web and
+# webportal accounts): computed from the ldap passwords by default. An
+# inventory that already has deployed hashes sets these variables to them,
+# so that the files stay unchanged.
+install_slapd_rootpw_hash: "{{ ldap.admin_passwd | ssha(install_slapd_salt) }}"
+install_slapd_web_hash: "{{ ldap.web_passwd | ssha(install_slapd_salt) }}"
+install_slapd_webportal_hash: "{{ ldap.webportal_passwd | ssha(install_slapd_salt) }}"

@@ -1,0 +1,30 @@
+---
+# host.brnodes_subnet overrides the derived value (e.g. 64, legacy addressing)
+brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+brnodes_srv_subnet: "{{ brnodes_subnet | int + 7 }}"
+brnodes_network: "172.16.{{ brnodes_subnet }}.0"
+brnodes_ipaddr: "172.16.{{ brnodes_srv_subnet }}.254"
+brnodes_srvtftp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.195"
+brnodes_srvnfs_ipaddr: "172.16.{{ brnodes_srv_subnet }}.196"
+brnodes_a8_network: "10.0.{{ brnodes_subnet }}.0"
+brnodes_a8_ipaddr: "10.0.{{ brnodes_srv_subnet }}.254"
+brnodes_a8_srvtftp_ipaddr: "10.0.{{ brnodes_srv_subnet }}.195"
+
+docker_sm_version: latest
+docker_dhcp_version: latest
+docker_tftp_version: latest
+docker_nfs_version: latest
+docker_cron_version: latest
+docker_websocket_version: "0.6.0"
+docker_camera_proxy_version: "0.2.0"
+docker_prometheus_version: latest
+docker_cadvisor_version: latest
+docker_nginx_version: latest
+
+docker_brnodes_srveh_ipaddr: "172.16.{{ brnodes_srv_subnet }}.193"
+docker_brnodes_srvdhcp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.194"
+docker_brnodes_srvws_ipaddr: "172.16.{{ brnodes_srv_subnet }}.198"
+
+docker_api_port: 8082
+docker_www_host: "{{ hostvars[main_server].www_server }}"
+

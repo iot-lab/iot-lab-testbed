@@ -1,0 +1,45 @@
+---
+# Directory of the unpacked user images and configuration of
+# iotlab-user-image in install_user_image_conf_dir.
+
+# Not exported: mounted in the nfs container (/iotlab/user-images), a node
+# only gets the overlay of its experiment
+- name: Create the user images directory
+  ansible.builtin.file:
+    path: "{{ install_user_image_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: "{{ install_user_image_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# One platform per flavour of the open Linux types (open_linux_rootfs_targets)
+- name: Deploy the user image configuration
+  ansible.builtin.copy:
+    content: "{{ install_user_image_config | to_nice_json }}\n"
+    dest: "{{ install_user_image_conf_dir }}/user-image.json"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    install_user_image_flavours: >-
+      {%- set result = {} -%}
+      {%- for target, target_cfg in open_linux_rootfs_targets.items() -%}
+        {%- set _ = result.update({target_cfg.flavour: target_cfg.platform}) -%}
+      {%- endfor -%}
+      {{ result }}
+    install_user_image_config:
+      registries: "{{ install_user_image_registries }}"
+      max_download_size: "{{ install_user_image_max_download_size | int }}"
+      max_size: "{{ install_user_image_max_size | int }}"
+      cache_max_images: "{{ install_user_image_cache_max_images | int }}"
+      cache_max_age_days: "{{ install_user_image_cache_max_age_days | int }}"
+      experiments_rootfs_dir: "{{ install_user_image_experiments_rootfs_dir }}"
+      flavours: "{{ install_user_image_flavours }}"

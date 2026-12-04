@@ -1,0 +1,9 @@
+---
+# The keys of root are installed at the start of the container
+- name: Restart the site-command container
+  ansible.builtin.command:
+    cmd: docker restart site-command
+  register: local_site_command_restart
+  changed_when: local_site_command_restart.rc == 0
+  # not created yet: the first start installs the keys
+  failed_when: false

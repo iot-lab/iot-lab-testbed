@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_nrf52840dk_default",
+  "filename": "nrf52840dk-default.elf",
+  "description": "RIOT default example",
+  "archi": "nrf52840dk",
+  "os": "RIOT"
+}

@@ -1,0 +1,171 @@
+---
+# Configuration of the local testbed (conf/local/local.yml): loaded, checked,
+# its nodes added to the inventory. Also used by playbooks/local/render.yml.
+
+- name: Look for the configuration of the local testbed
+  ansible.builtin.stat:
+    path: "{{ local_config_file }}"
+  register: local_config_stat
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Fail without configuration
+  ansible.builtin.fail:
+    msg: >-
+      {{ local_config_file }} is missing: copy conf/local/local.yml.example to
+      it and edit it (doc/LOCAL_TESTBED.md)
+  when: not local_config_stat.stat.exists
+  run_once: true
+
+- name: Load the configuration of the local testbed
+  ansible.builtin.include_vars:
+    file: "{{ local_config_file }}"
+
+- name: Check the configuration
+  ansible.builtin.assert:
+    that:
+      - nodes_interface is defined and nodes_interface is string and nodes_interface | length > 0
+      - local_power_mode in ['manual', 'poe']
+      - local_nodes_subnet | int % 8 == 0 and local_nodes_subnet | int <= 248
+      - (local_servers_subnet | string) is match('^[0-9]+$') and local_servers_subnet | int <= 255
+      - nodes is defined and nodes | length > 0
+    fail_msg: >-
+      conf/local/local.yml: nodes_interface and nodes are required, power.mode
+      is manual or poe, nodes_subnet must be a multiple of 8 up to 248,
+      servers_subnet a number up to 255
+  run_once: true
+
+# The site-command container reaches the switch on the nodes network: its
+# management address in the ranges of the nodes, not one of the services
+- name: Check the directory of the testbed
+  ansible.builtin.assert:
+    that:
+      - iotlab_root is match('^/[A-Za-z0-9._/-]+$')
+      - iotlab_root not in local_forbidden_roots
+    fail_msg: >-
+      conf/local/local.yml: iotlab_dir ({{ iotlab_root }}) must be an absolute
+      path (or ~/...), letters, digits, '.', '_', '-' and '/' only, not a
+      system directory
+  run_once: true
+
+- name: Check the PoE switch
+  ansible.builtin.assert:
+    that:
+      - local_switch.type | default('') in local_switch_types
+      - local_switch.ip | default('') is match('^[0-9]+([.][0-9]+){3}$')
+      - (local_switch_ip[:2] == ['172', '16'] or local_switch_ip[:2] == ['10', '0'])
+      - local_switch_ip[2] | int >= local_nodes_subnet | int
+      - local_switch_ip[2] | int < local_nodes_subnet | int + 8
+      - not (local_switch_ip[2] | int == local_nodes_srv_subnet | int
+             and local_switch_ip[3] | int in local_reserved_host_ids)
+    fail_msg: >-
+      conf/local/local.yml: the poe power mode needs power.switch with type
+      ({{ local_switch_types | join(', ') }}) and ip, the management address
+      of the switch in 172.16.{{ local_nodes_subnet }}.0/21 (e.g.
+      172.16.{{ local_nodes_srv_subnet }}.250), not
+      172.16.{{ local_nodes_srv_subnet }}.{{ local_reserved_host_ids | join('/') }}
+  vars:
+    local_switch_ip: "{{ (local_switch.ip | default('0.0.0.0')).split('.') }}"
+  when: local_power_mode == 'poe'
+  run_once: true
+
+- name: Check the nodes
+  ansible.builtin.assert:
+    that:
+      - item.group | default('') in nodes_archi
+      - (item.node_id | default('') | string) is match('^[0-9]+$')
+      - item.node_id | int >= 1 and item.node_id | int <= 254
+      - (item.hwaddr | default('')) is match('^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+      - item.archi | default('') | length > 0
+      - (item.alias | default('') | string) is match('^([a-z0-9][a-z0-9-]*)?$')
+      # nodes without gateway: open Linux nodes powered by a PoE port of the
+      # switch, of a type of open_linux_rootfs_targets
+      - >-
+        item.gw_type | default('') != 'none'
+        or (local_power_mode == 'poe'
+            and item.group == 'node_custom'
+            and item.archi.split(':')[0] in local_poe_archis
+            and (item.port | default('') | string) is match('^[0-9]+$'))
+      - (item.port | default('1') | string) is match('^[0-9]+$')
+      - (item.stack | default('1') | string) is match('^[0-9]+$')
+    fail_msg: >-
+      conf/local/local.yml, node {{ item }}: group ({{ nodes_archi.keys() | list }}),
+      node_id (1-254), hwaddr and archi are required, alias is a host name;
+      gw_type none (open Linux node without gateway) needs the poe power
+      mode, the group node_custom, an archi of {{ local_poe_archis }} and
+      the port of the switch (port, stack: numbers)
+    quiet: true
+  loop: "{{ nodes }}"
+  loop_control:
+    label: "{{ item.group | default('?') }}-{{ item.node_id | default('?') }}"
+  run_once: true
+
+- name: Check that the nodes are unique
+  ansible.builtin.assert:
+    that:
+      - local_node_names | unique | length == local_node_names | length
+      - nodes | map(attribute='hwaddr') | map('lower') | unique | length == nodes | length
+      - local_node_ports | unique | length == local_node_ports | length
+    fail_msg: >-
+      conf/local/local.yml: two nodes have the same name, alias, MAC address
+      or switch port
+  vars:
+    local_node_names: >-
+      {{ (nodes | map(attribute='group') | map('replace', '_', '-')
+          | zip(nodes | map(attribute='node_id') | map('string')) | map('join', '-') | list)
+         + (nodes | selectattr('alias', 'defined') | map(attribute='alias') | list) }}
+    local_node_ports: >-
+      {{ nodes | selectattr('port', 'defined') | map(attribute='port') | map('string')
+         | zip(nodes | selectattr('port', 'defined') | map(attribute='stack', default='1') | map('string'))
+         | map('join', '/') | list }}
+  run_once: true
+
+- name: Check the ssh key of the default user
+  ansible.builtin.assert:
+    that: local_user_ssh_public_key_file | length > 0
+    fail_msg: >-
+      No ssh public key in ~/.ssh (id_ed25519.pub, id_ecdsa.pub, id_rsa.pub):
+      create one with ssh-keygen -t ed25519, or set local_user.ssh_public_key
+      in conf/local/local.yml
+  run_once: true
+
+# <group>-<node_id> with - for _ (node-custom-1), as on the sites. In poe
+# mode, the switch port of each node (midspan_* properties, power table of
+# the nodes without gateway).
+- name: Add the nodes to the inventory
+  ansible.builtin.add_host:
+    name: "{{ item.group | replace('_', '-') }}-{{ item.node_id }}.{{ hostvars['local-site'].site_name }}.{{ dns.domain }}"
+    groups:
+      - nodes
+      - "{{ hostvars['local-site'].site_name }}_nodes"
+      - "{{ hostvars['local-site'].site_name }}_nodes_{{ item.group }}"
+    node_properties: >-
+      {{ local_node_properties_defaults
+         | combine(item | dict2items | rejectattr('key', 'in', local_node_config_keys) | items2dict)
+         | combine({'node_id': item.node_id | string, 'hwaddr': item.hwaddr | lower})
+         | combine(local_node_power) }}
+  vars:
+    local_node_power: >-
+      {{ {'midspan_ip': local_switch.ip, 'midspan_port': item.port | string,
+          'midspan_stack': item.stack | default(1) | string}
+         if local_power_mode == 'poe' and item.port is defined else {} }}
+  loop: "{{ nodes }}"
+  loop_control:
+    label: "{{ item.group }}-{{ item.node_id }}"
+  changed_when: false
+  run_once: true
+
+# Other name of a node (jetson-nano-1 for node-custom-7): DNS CNAME, OAR
+# network address, power table alias, as the nodes-alias.yml of the sites
+- name: Add the aliases of the nodes to the inventory
+  ansible.builtin.add_host:
+    name: "{{ item.alias }}.{{ hostvars['local-site'].site_name }}.{{ dns.domain }}"
+    groups:
+      - "{{ hostvars['local-site'].site_name }}_nodes_alias"
+    ansible_host: "{{ item.group | replace('_', '-') }}-{{ item.node_id }}.{{ hostvars['local-site'].site_name }}.{{ dns.domain }}"
+  loop: "{{ nodes | selectattr('alias', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.alias }}"
+  changed_when: false
+  run_once: true

@@ -1,0 +1,31 @@
+---
+# Cisco PoE control via pexpect wrapper delegated to site KVM host.
+# The site KVM host already trusts the controller's SSH key and can
+# reach the switches on the management network.
+
+- name: Check action is supported on Cisco switches
+  ansible.builtin.assert:
+    that: poe_action in ['start', 'stop']
+    fail_msg: "Action '{{ poe_action }}' is not supported on cisco switches"
+  run_once: true
+
+- name: "{{ poe_action }} PoE on Cisco switches"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['python3', poe_control_script,
+         '--type', 'cisco',
+         '--switch', item.switch,
+         '--action', poe_action,
+         '--ports', item.ports | map('string') | join(' '),
+         '--stack', item.stack | string,
+         '--user', switch.cisco_user | default('root')]
+      }}
+  environment:
+    POE_PASSWORD: "{{ switch.cisco_pwd | default('') }}"
+  loop: "{{ switch_port_groups }}"
+  loop_control:
+    label: "{{ poe_action }} PoE on {{ item.switch }} stack {{ item.stack }}"
+  delegate_to: "{{ groups[inventory_hostname.split('.')[1] + '_host'][0] }}"
+  run_once: true
+  no_log: "{{ poe_no_log | default(true) }}"

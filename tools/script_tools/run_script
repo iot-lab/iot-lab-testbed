@@ -1,0 +1,152 @@
+#!/bin/bash
+###
+# Run userscript on the frontend SSH.
+#
+# Start/Stop userscript in screen session
+# daemon (detached mode without fork) with
+# start-stop-daemon tool.
+#
+# Source configuration file and export in the screen
+# session the EXP_ID environment variable
+#
+# EXP_ID=<exp_id>
+# USER=<login>
+# GROUP=senslab
+# SCRIPT_NAME=<script_name>
+# SCRIPT_PATH=<script_path>
+# SCRIPT_CONFIG_NAME=<script_config_name or empty>
+# SCRIPT_CONFIG_PATH=<script_config_path or empty>
+# SCRIPT_LOGFILE=<script_log_file>
+#
+# Usage :
+#
+#    Start
+#        ./run_script start <exp_id> <configuration_file_path>
+#    Stop
+#        ./run_script stop <exp_id>
+#    Status
+#        ./run_script status <exp_id>
+###
+
+readonly COMMAND=$1
+readonly EXPID=$2
+readonly RUN_CONFIG=$3
+
+usage() {
+    local cmd="$0"
+    local tab="${0//?/ }"  # Same length as command but only spaces
+
+    echo "Usage: ${cmd} [start]       <exp_id> <configuration_file_path>"
+    echo "       ${tab} [stop|status] <exp_id>"
+    echo "       ${tab} [-h]"
+}
+
+
+readonly PID_FILE="/var/run/screen-${EXPID}.pid"
+readonly SCREEN="/usr/bin/screen"
+readonly WRAPPER_SCRIPT=$(dirname "$0")/run_script_wrapper.py
+
+
+script_start() {
+    # run with '()' to be run in a 'subshell'
+    # This prevents 'source' to declare global variables
+    # http://stackoverflow.com/a/8638726/395687
+    # Not using '$()' as I don't get the return value
+    (do_script_start "$@")
+}
+
+_wrapper_args() {
+    local args=""
+    if [ -n "${SCRIPT_NAME}" ]; then
+        args+=" --name ${SCRIPT_NAME}"
+    fi
+    if [ -n "${SCRIPT_LOGFILE}" ]; then
+        args+=" --logfile ${SCRIPT_LOGFILE}"
+    fi
+    if [ -n "${SCRIPT_CONFIG_NAME}" ]; then
+        args+=" --config-name ${SCRIPT_CONFIG_NAME}"
+    fi
+    if [ -n "${SCRIPT_CONFIG_PATH}" ]; then
+        args+=" --config-path ${SCRIPT_CONFIG_PATH}"
+    fi
+    args+=" ${EXP_ID} ${SCRIPT_PATH}"
+
+    echo "${args}"
+}
+
+do_script_start() {
+    # Start a 'screen' session run with 'start-stop-daemon'
+    # it sources configuration file and so should be run in a subshell
+
+    local run_config=$1
+
+    # Load configuration from config file
+    source "${run_config}"
+
+    local args=$(_wrapper_args)
+    local userhome=$(user_home_directory "${USER}")
+    local screen_session="${EXP_ID}-${USER}"
+    local screen_args="-D -m -S ${screen_session} ${WRAPPER_SCRIPT} ${args}"
+
+    # --exec bash --login to source /etc/profile and /opt/bash_senslab
+    start-stop-daemon --start --quiet --background \
+        --pidfile "${PID_FILE}" --make-pidfile \
+        --chuid "${USER}:${GROUP}" --chdir "${userhome}" \
+        --exec /bin/bash -- --login -c "${SCREEN} ${screen_args}"
+}
+
+user_home_directory() {
+    getent passwd "$1" | cut -f 6 -d:
+}
+
+
+script_stop() {
+    start-stop-daemon --stop --quiet --oknodo \
+        --pidfile "${PID_FILE}" --remove-pidfile
+}
+
+
+script_status() {
+    if start-stop-daemon --status --pidfile "${PID_FILE}"; then
+        echo "Running"
+    else
+        echo "Idle"
+    fi
+}
+
+
+case "${COMMAND}" in
+    start)
+        echo "Starting screen session."
+
+        script_start "${RUN_CONFIG}"
+
+        ret=$?
+        if [[ ${ret} -eq 0 ]]; then
+            echo "Screen started successfully."
+        else
+            echo "Error: screen failed to start."
+            exit ${ret}
+        fi
+        ;;
+
+    stop)
+        echo "Stopping screen session."
+        script_stop
+        echo "Screen stopped successfully."
+        ;;
+
+    status)
+        script_status
+        ;;
+    -h)
+        usage
+        ;;
+
+    *)
+        usage
+        exit 1
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,943 @@
+"""Tests of start_stop.py, without root: commands and LDAP are mocked.
+
+    python3 -m pytest --doctest-modules tools/start_stop_experiment
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+import start_stop
+
+VERSION = "0123456789ab"
+IP_ROOTFS = "10.0.12.1"
+IP_YOCTO = "10.0.12.2"
+# idle node with a Docker disk (Jetson)
+IP_IDLE = "10.0.14.7"
+
+
+@pytest.fixture(name="site")
+def fixture_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Directories of the nfs container in tmp_path, a deployed version, a
+    node booting it and a node booting the Yocto image"""
+    images = tmp_path / "images"
+    rootfs = tmp_path / "oci" / "open"
+    users = tmp_path / "users"
+    monkeypatch.setattr(start_stop, "IMAGES_DIR", str(images))
+    monkeypatch.setattr(start_stop, "EXP_DIR", str(images / "experiments"))
+    monkeypatch.setattr(start_stop, "EXP_ROOTFS_DIR", str(images / "experiments-rootfs"))
+    monkeypatch.setattr(start_stop, "ROOTFS_DIR", str(rootfs))
+    monkeypatch.setattr(start_stop, "USERS_DIR", str(users))
+    monkeypatch.setattr(start_stop, "NBD_DIR", str(tmp_path / "nbd"))
+    (tmp_path / "nbd").mkdir()
+    monkeypatch.setattr(start_stop, "TFTP_STATE_DIR", str(tmp_path / "tftpd-state"))
+    (tmp_path / "tftpd-state").mkdir()
+    # files are owned by root in the nfs container
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: None)
+
+    version = rootfs / "debian-armhf" / VERSION
+    (version / "root").mkdir(parents=True)
+    (version / ".complete").write_text("image\n")
+    (rootfs / "debian-armhf" / "1.0").symlink_to(VERSION)
+    for ip_addr in (IP_ROOTFS, IP_YOCTO):
+        for name in ("image", "conf", "shared"):
+            (images / ip_addr / name).mkdir(parents=True)
+    (images / IP_ROOTFS / "rootfs").symlink_to(rootfs / "debian-armhf" / "1.0")
+    for name in ("image", "conf", "shared"):
+        (images / IP_IDLE / name).mkdir(parents=True)
+    (images / IP_IDLE / "rootfs").symlink_to(rootfs / "debian-armhf" / "1.0")
+    (images / IP_IDLE / "idle").write_text("")
+    (images / IP_IDLE / "docker-disk").write_text("")
+    # host keys of the nodes already generated
+    for ip_addr in (IP_ROOTFS, IP_IDLE):
+        keys_dir = images / ip_addr / "ssh-host-keys"
+        keys_dir.mkdir(mode=0o700)
+        for key_type in start_stop.HOST_KEY_TYPES:
+            for suffix in ("", ".pub"):
+                (keys_dir / f"ssh_host_{key_type}_key{suffix}").write_text(f"{ip_addr} {key_type}\n")
+
+    ssh = users / "alice" / ".ssh"
+    ssh.mkdir(parents=True)
+    (users / "alice" / "shared").mkdir()
+    (ssh / "id_rsa").write_text("private\n")
+    (ssh / "id_rsa.pub").write_text("ssh-rsa FRONTEND\n")
+
+    site_keys = tmp_path / "authorized_keys"
+    site_keys.write_text("ssh-ed25519 ADMIN\n")
+    monkeypatch.setattr(start_stop, "SITE_AUTHORIZED_KEYS", str(site_keys))
+    monkeypatch.setattr(start_stop, "SHELL_AUTHORIZED_KEY",
+                        str(tmp_path / "shell_authorized_key"))
+    monkeypatch.setattr(start_stop, "SHELL_DIR", str(tmp_path / "shell"))
+    monkeypatch.setattr(start_stop, "ldap_user_public_keys",
+                        lambda url, user: ["ssh-ed25519 PORTAL"])
+    monkeypatch.setattr(start_stop, "get_user", lambda user: (1000, 1000))
+    monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: False)
+    # cleanups unexport the three directories of a node unless a test says
+    monkeypatch.setattr(start_stop, "exported_paths",
+                        lambda ip_addr: set(start_stop.node_exports(ip_addr)))
+    return tmp_path
+
+
+@pytest.fixture(name="commands")
+def fixture_commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Commands run, all successful. tar creates the Yocto home directory."""
+    commands: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        if argv[0] == "tar":
+            os.makedirs(os.path.join(argv[-1], "home", "root"))
+        if argv[0] == "ssh-keygen":
+            for key_type in start_stop.HOST_KEY_TYPES:
+                for suffix in ("", ".pub"):
+                    name = f"ssh_host_{key_type}_key{suffix}"
+                    with open(os.path.join(argv[-1], "etc", "ssh", name), "w") as key:
+                        key.write(f"{name} {len(commands)}\n")
+        return 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    return commands
+
+
+def config(mode: str = "overlay") -> start_stop.Config:
+    """Configuration of the tests"""
+    return start_stop.Config(ldap_url="ldap://ldap", rootfs_mode=mode)
+
+
+def test_node_rootfs_version(site: Path) -> None:
+    """The tag of the node resolves to its version"""
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    assert start_stop.node_rootfs_version(IP_ROOTFS) == str(version)
+    assert start_stop.node_rootfs_version(IP_YOCTO) is None
+
+
+def test_node_rootfs_version_invalid(site: Path) -> None:
+    """A link out of the deployed versions, or to an incomplete one"""
+    link = site / "images" / IP_YOCTO / "rootfs"
+    link.symlink_to(site / "users")
+    with pytest.raises(ValueError, match="not a deployed"):
+        start_stop.node_rootfs_version(IP_YOCTO)
+    (site / "oci" / "open" / "debian-armhf" / VERSION / ".complete").unlink()
+    with pytest.raises(ValueError, match="incomplete"):
+        start_stop.node_rootfs_version(IP_ROOTFS)
+
+
+def test_install_ssh_keys(site: Path) -> None:
+    """Key pairs written, authorized keys appended to the ones of the image"""
+    root = site / "root"
+    (root / "root" / ".ssh").mkdir(parents=True)
+    (root / "root" / ".ssh" / "authorized_keys").write_text("image key\n")
+    start_stop.install_ssh_keys(str(root), "root/.ssh", {"id_rsa": b"private\n"}, b"keys\n")
+    assert (root / "root" / ".ssh" / "id_rsa").read_text() == "private\n"
+    assert (root / "root" / ".ssh" / "id_rsa").stat().st_mode & 0o777 == 0o600
+    assert (root / "root" / ".ssh" / "authorized_keys").read_text() == "image key\nkeys\n"
+
+
+def test_install_ssh_keys_creates_directories(site: Path) -> None:
+    """Missing ssh directory created"""
+    root = site / "root"
+    root.mkdir()
+    start_stop.install_ssh_keys(str(root), "home/root/.ssh", {}, b"keys\n")
+    assert (root / "home" / "root" / ".ssh").stat().st_mode & 0o777 == 0o700
+    assert (root / "home" / "root" / ".ssh" / "authorized_keys").read_text() == "keys\n"
+
+
+@pytest.mark.parametrize("link", ["root", "root/.ssh", "root/.ssh/authorized_keys"])
+def test_install_ssh_keys_symlinks(site: Path, link: str) -> None:
+    """A symbolic link of the image never makes the keys written out of it"""
+    root = site / "root"
+    outside = site / "outside"
+    outside.mkdir()
+    (outside / "authorized_keys").write_text("outside\n")
+    # the directories up to the link
+    (root / link).parent.mkdir(parents=True)
+    (root / link).symlink_to(outside if link != "root/.ssh/authorized_keys"
+                             else outside / "authorized_keys")
+    with pytest.raises(OSError):
+        start_stop.install_ssh_keys(str(root), "root/.ssh", {}, b"keys\n")
+    assert (outside / "authorized_keys").read_text() == "outside\n"
+    assert sorted(os.listdir(outside)) == ["authorized_keys"]
+
+
+@pytest.mark.parametrize("link", [".ssh", ".ssh/id_rsa"])
+def test_read_user_keys_symlinks(site: Path, link: str) -> None:
+    """A symbolic link of the user directory is never read"""
+    secret = site / "secret"
+    secret.mkdir()
+    (secret / "id_rsa").write_text("secret\n")
+    path = site / "users" / "alice" / link
+    if path.is_dir():
+        for child in path.iterdir():
+            child.unlink()
+        path.rmdir()
+    else:
+        path.unlink()
+    path.symlink_to(secret if link == ".ssh" else secret / "id_rsa")
+    with pytest.raises(OSError):
+        start_stop.read_user_keys("alice")
+
+
+def test_start_overlay(site: Path, commands: list[list[str]]) -> None:
+    """Overlay on the deployed version for the root filesystem node, the
+    Yocto image for the other one"""
+    ret = start_stop.start("/images/yocto.tar.gz", "alice", "42_0",
+                           [IP_ROOTFS, IP_YOCTO], config())
+    assert ret == 0
+    images = site / "images"
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    node_exp = images / "experiments-rootfs" / "42_0" / IP_ROOTFS
+    yocto = images / "experiments" / "42_0"
+    fsid = start_stop.export_fsid("42_0", IP_ROOTFS)
+    assert commands == [
+        ["tar", "xf", "/images/yocto.tar.gz", "-C", str(yocto)],
+        ["mount", "-t", "overlay", "overlay", "-o",
+         f"lowerdir={version},upperdir={node_exp}/upper,workdir={node_exp}/work,"
+         "index=on,nfs_export=on,metacopy=off", str(images / IP_ROOTFS / "image")],
+        ["mount", "--bind", str(site / "users" / "alice" / "shared"),
+         str(images / IP_ROOTFS / "shared")],
+        ["exportfs", "-o", f"rw,no_root_squash,sync,no_subtree_check,fsid={fsid}",
+         f"{IP_ROOTFS}:{images / IP_ROOTFS / 'image'}"],
+        ["exportfs", "-o", "ro,no_root_squash,sync,no_subtree_check",
+         f"{IP_ROOTFS}:{images / IP_ROOTFS / 'conf'}"],
+        ["exportfs", "-o", "rw,all_squash,anonuid=1000,anongid=1000,sync,no_subtree_check",
+         f"{IP_ROOTFS}:{images / IP_ROOTFS / 'shared'}"],
+        ["mount", "--bind", str(yocto), str(images / IP_YOCTO / "image")],
+        ["mount", "--bind", str(site / "users" / "alice" / "shared"),
+         str(images / IP_YOCTO / "shared")],
+        ["exportfs", "-o", "rw,no_root_squash,sync,no_subtree_check",
+         f"{IP_YOCTO}:{images / IP_YOCTO / 'image'}"],
+        ["exportfs", "-o", "ro,no_root_squash,sync,no_subtree_check",
+         f"{IP_YOCTO}:{images / IP_YOCTO / 'conf'}"],
+        ["exportfs", "-o", "rw,all_squash,anonuid=1000,anongid=1000,sync,no_subtree_check",
+         f"{IP_YOCTO}:{images / IP_YOCTO / 'shared'}"],
+    ]
+    # the mount is mocked: keys written in the mount point
+    keys = (images / IP_ROOTFS / "image" / "root" / ".ssh" / "authorized_keys").read_text()
+    assert "ssh-ed25519 ADMIN" in keys
+    assert "ssh-rsa FRONTEND" in keys
+    assert "ssh-ed25519 PORTAL" in keys
+    assert (yocto / "home" / "root" / ".ssh" / "authorized_keys").read_text() == keys
+    assert (images / IP_ROOTFS / "image" / "root" / ".ssh" / "id_rsa").read_text() == "private\n"
+
+
+def test_start_copy(site: Path, commands: list[list[str]]) -> None:
+    """Full copy of the deployed version, no Yocto image"""
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config("copy")) == 0
+    images = site / "images"
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    copy = images / "experiments-rootfs" / "42_0" / IP_ROOTFS / "root"
+    assert commands[:2] == [
+        ["cp", "-a", "--reflink=auto", str(version), str(copy)],
+        ["mount", "--bind", str(copy), str(images / IP_ROOTFS / "image")],
+    ]
+    assert commands[3] == ["exportfs", "-o", "rw,no_root_squash,sync,no_subtree_check",
+                           f"{IP_ROOTFS}:{images / IP_ROOTFS / 'image'}"]
+
+
+def test_start_ldap_error(site: Path, commands: list[list[str]],
+                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The nodes are setup without the portal keys, the start fails"""
+    def ldap_error(url: str, user: str) -> list[str]:
+        raise LookupError(user)
+
+    monkeypatch.setattr(start_stop, "ldap_user_public_keys", ldap_error)
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 1
+    assert len(commands) == 5
+
+
+def test_start_mount_error(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node whose root filesystem can't be mounted is not exported"""
+    commands: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        return 32 if argv[0] == "mount" else 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 1
+    assert [argv[0] for argv in commands] == ["mount"]
+
+
+def test_stop(site: Path, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unexport, unmount, remove the root filesystems of the experiment"""
+    images = site / "images"
+    (images / "experiments" / "42_0").mkdir(parents=True)
+    (images / "experiments-rootfs" / "42_0" / IP_ROOTFS / "upper").mkdir(parents=True)
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 1)
+    assert start_stop.stop("42_0", [IP_ROOTFS]) == 0
+    assert commands == [
+        ["exportfs", "-u", f"{IP_ROOTFS}:{images / IP_ROOTFS / 'image'}"],
+        ["exportfs", "-u", f"{IP_ROOTFS}:{images / IP_ROOTFS / 'conf'}"],
+        ["exportfs", "-u", f"{IP_ROOTFS}:{images / IP_ROOTFS / 'shared'}"],
+        ["umount", "-l", str(images / IP_ROOTFS / "shared")],
+        ["umount", "-l", str(images / IP_ROOTFS / "image")],
+    ]
+    assert not (images / "experiments" / "42_0").exists()
+    assert not (images / "experiments-rootfs" / "42_0").exists()
+
+
+def test_start_idle_node(site: Path, commands: list[list[str]],
+                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """The idle root filesystem is left, the node gets its experiment root
+    filesystem and an empty Docker disk"""
+    images = site / "images"
+    idle_dir = images / "experiments-rootfs" / "idle" / IP_IDLE
+    (idle_dir / "upper").mkdir(parents=True)
+    (site / "nbd" / f"{IP_IDLE}.img").write_text("previous experiment")
+    monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: ip_addr == IP_IDLE)
+    assert start_stop.start("unused", "alice", "42_0", [IP_IDLE], config()) == 0
+    assert not idle_dir.exists()
+    assert not (site / "nbd" / f"{IP_IDLE}.img").exists()
+    assert commands[:3] == [
+        ["exportfs", "-u", f"{IP_IDLE}:{images / IP_IDLE / 'image'}"],
+        ["exportfs", "-u", f"{IP_IDLE}:{images / IP_IDLE / 'conf'}"],
+        ["exportfs", "-u", f"{IP_IDLE}:{images / IP_IDLE / 'shared'}"],
+    ]
+    assert ["truncate", "-s", "16G", str(site / "nbd" / f"{IP_IDLE}.img")] in commands
+    node_exp = images / "experiments-rootfs" / "42_0" / IP_IDLE
+    assert any(argv[:4] == ["mount", "-t", "overlay", "overlay"]
+               and f"upperdir={node_exp}/upper" in argv[5] for argv in commands)
+
+
+def test_start_no_docker_disk(site: Path, commands: list[list[str]]) -> None:
+    """Only the nodes with the marker get a Docker disk"""
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 0
+    assert not any(argv[0] == "truncate" for argv in commands)
+
+
+def test_stop_idle_node(site: Path, commands: list[list[str]],
+                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Back to the idle root filesystem, with the admin keys only, Docker
+    disk removed"""
+    images = site / "images"
+    (images / "experiments-rootfs" / "42_0" / IP_IDLE / "upper").mkdir(parents=True)
+    (site / "nbd" / f"{IP_IDLE}.img").write_text("disk")
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    fsid = "00000000-0000-4000-8000-000000000001"
+    monkeypatch.setattr(start_stop, "idle_fsid", lambda: fsid)
+    assert start_stop.stop("42_0", [IP_IDLE], config()) == 0
+    assert not (site / "nbd" / f"{IP_IDLE}.img").exists()
+    assert not (images / "experiments-rootfs" / "42_0").exists()
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    idle_dir = images / "experiments-rootfs" / "idle" / IP_IDLE
+    assert commands[-3:] == [
+        ["mount", "-t", "overlay", "overlay", "-o",
+         f"lowerdir={version},upperdir={idle_dir}/upper,workdir={idle_dir}/work,"
+         "index=on,nfs_export=on,metacopy=off", str(images / IP_IDLE / "image")],
+        ["exportfs", "-o", f"rw,no_root_squash,sync,no_subtree_check,fsid={fsid}",
+         f"{IP_IDLE}:{images / IP_IDLE / 'image'}"],
+        ["exportfs", "-o", "ro,no_root_squash,sync,no_subtree_check",
+         f"{IP_IDLE}:{images / IP_IDLE / 'conf'}"],
+    ]
+    keys = (images / IP_IDLE / "image" / "root" / ".ssh" / "authorized_keys").read_text()
+    assert "ssh-ed25519 ADMIN" in keys
+    assert "PORTAL" not in keys and "FRONTEND" not in keys
+
+
+def test_stop_not_idle(site: Path, commands: list[list[str]]) -> None:
+    """The other nodes get no idle root filesystem"""
+    assert start_stop.stop("42_0", [IP_ROOTFS]) == 0
+    assert not any(argv[0] == "mount" for argv in commands)
+
+
+def test_idle(site: Path, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Idle setup of the idle nodes not set up yet, error for the others"""
+    assert start_stop.idle_nodes() == [IP_IDLE]
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert [argv[0] for argv in commands] == ["mount", "exportfs", "exportfs"]
+    assert start_stop.idle([IP_ROOTFS], config()) == 1
+
+
+def test_idle_already_set_up(site: Path, commands: list[list[str]],
+                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node in an experiment (or already idle) is left unchanged"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 1)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert not commands
+
+
+def test_config_docker_disk_size() -> None:
+    """The size is passed to truncate: checked"""
+    with pytest.raises(ValueError, match="docker disk size"):
+        start_stop.Config(ldap_url="ldap://ldap", rootfs_mode="overlay",
+                          docker_disk_size="16G; rm -rf /")
+
+
+def test_host_keys_stable(site: Path, commands: list[list[str]],
+                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host keys of a node are generated once, then installed in each of
+    its root filesystems: idle and experiments"""
+    images = site / "images"
+    keys_dir = images / IP_IDLE / "ssh-host-keys"
+    shutil.rmtree(keys_dir)
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    key = (keys_dir / "ssh_host_ed25519_key").read_text()
+    assert keys_dir.stat().st_mode & 0o777 == 0o700
+    installed = images / IP_IDLE / "image" / "etc" / "ssh" / "ssh_host_ed25519_key"
+    assert installed.read_text() == key
+    assert installed.stat().st_mode & 0o777 == 0o600
+    installed.unlink()
+    assert start_stop.start("unused", "alice", "42_0", [IP_IDLE], config()) == 0
+    assert installed.read_text() == key
+    assert [argv[0] for argv in commands].count("ssh-keygen") == 1
+    assert not (keys_dir / "new").exists()
+
+
+def test_host_keys_symlink(site: Path, commands: list[list[str]]) -> None:
+    """A link of the image never makes the host keys written out of it"""
+    root = site / "root"
+    outside = site / "outside"
+    outside.mkdir()
+    (root / "etc").mkdir(parents=True)
+    (root / "etc" / "ssh").symlink_to(outside)
+    with pytest.raises(OSError):
+        start_stop.install_host_keys(str(root), start_stop.node_host_keys(IP_ROOTFS))
+    assert not os.listdir(outside)
+
+
+def test_mount_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bind mounts and stacked mounts are counted, escaped paths decoded"""
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(
+        "36 25 0:32 / /iotlab/images/10.0.118.7/image rw - overlay overlay rw\n"
+        "40 25 253:0 /iotlab/data/users/u/shared /iotlab/images/10.0.118.7/shared rw - ext4 /dev/sda rw\n"
+        "41 40 253:0 /iotlab/data/users/u/shared /iotlab/images/10.0.118.7/shared rw - ext4 /dev/sda rw\n"
+        "42 25 253:0 / /mnt/with\\040space rw - ext4 /dev/sda rw\n")
+    monkeypatch.setattr(start_stop, "MOUNTINFO_PATH", str(mountinfo))
+    assert start_stop.mount_count("/iotlab/images/10.0.118.7/shared") == 2
+    assert start_stop.mount_count("/iotlab/images/10.0.118.7/image/") == 1
+    assert start_stop.mount_count("/mnt/with space") == 1
+    assert not start_stop.is_mounted("/iotlab/images/10.0.118.7/conf")
+
+
+def test_stop_stacked_shared_mounts(site: Path, commands: list[list[str]],
+                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stacked shared mounts of previous experiments are all unmounted"""
+    images = site / "images"
+    counts = {str(images / IP_ROOTFS / "shared"): 3, str(images / IP_ROOTFS / "image"): 1}
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: counts.get(path, 0))
+    assert start_stop.stop("42_0", [IP_ROOTFS]) == 0
+    umounts = [argv[-1] for argv in commands if argv[0] == "umount"]
+    assert umounts == [str(images / IP_ROOTFS / "shared")] * 3 + [str(images / IP_ROOTFS / "image")]
+
+
+def test_start_leaves_idle_without_shared(site: Path, commands: list[list[str]],
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """An idle node has no shared directory exported: not unexported, the
+    start succeeds"""
+    images = site / "images"
+    monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: True)
+    monkeypatch.setattr(start_stop, "exported_paths", lambda ip_addr: {
+        str(images / IP_IDLE / "image"), str(images / IP_IDLE / "conf")})
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        # exportfs fails on a directory that is not exported
+        return 1 if argv[:2] == ["exportfs", "-u"] and argv[2].endswith("/shared") else 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.start("unused", "alice", "42_0", [IP_IDLE], config()) == 0
+    unexports = [argv[2] for argv in commands if argv[:2] == ["exportfs", "-u"]]
+    assert unexports == [f"{IP_IDLE}:{images / IP_IDLE / 'image'}",
+                         f"{IP_IDLE}:{images / IP_IDLE / 'conf'}"]
+
+
+def journal(site: Path, ip_addr: str = IP_ROOTFS) -> Path:
+    """Journal of a node in its root filesystem, log directory of the
+    experiment of the user (created by the site manager)"""
+    images = site / "images"
+    (images / ip_addr / "conf" / "hostname").write_text("jetson-nano-1\n")
+    machine = images / ip_addr / "image" / "var" / "log" / "journal" / "abcd"
+    machine.mkdir(parents=True)
+    (machine / "system@0001-0002.journal").write_bytes(b"archived")
+    (machine / "system.journal").write_bytes(b"active")
+    (machine / "user-1000.journal").write_bytes(b"user")
+    (machine / "notes.txt").write_bytes(b"not a journal")
+    log_dir = site / "users" / "alice" / ".senslab" / "42" / "log"
+    log_dir.mkdir(parents=True)
+    # ~/.iot-lab, the link of home_users_sync
+    (site / "users" / "alice" / ".iot-lab").symlink_to(".senslab")
+    return log_dir
+
+
+def test_stop_copies_journal(site: Path, commands: list[list[str]]) -> None:
+    """The journal files are copied before the cleanup"""
+    log_dir = journal(site)
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    copy = log_dir.parent / "journal" / "jetson-nano-1" / "abcd"
+    assert sorted(path.name for path in copy.iterdir()) == [
+        "system.journal", "system@0001-0002.journal", "user-1000.journal"]
+    assert (copy / "system.journal").read_bytes() == b"active"
+
+
+def test_stop_journal_size_cap(site: Path, commands: list[list[str]],
+                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """The archived journals first, the copy is cut at the cap"""
+    log_dir = journal(site)
+    monkeypatch.setattr(start_stop, "JOURNAL_MAX_BYTES", 10)
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    copy = log_dir.parent / "journal" / "jetson-nano-1" / "abcd"
+    assert (copy / "system@0001-0002.journal").read_bytes() == b"archived"
+    assert (copy / "system.journal").read_bytes() == b"ac"
+    assert not (copy / "user-1000.journal").exists()
+
+
+@pytest.mark.parametrize("link", ["journal", "machine", "file", "log_dir"])
+def test_stop_journal_symlinks(site: Path, commands: list[list[str]], tmp_path: Path,
+                               link: str) -> None:
+    """No symbolic link followed, in the root filesystem of the node or in
+    the home of the user: the stop goes on"""
+    log_dir = journal(site)
+    secret = tmp_path / "secret"
+    (secret / "abcd").mkdir(parents=True)
+    (secret / "abcd" / "x.journal").write_text("secret")
+    journal_dir = site / "images" / IP_ROOTFS / "image" / "var" / "log" / "journal"
+    if link == "journal":
+        shutil.rmtree(journal_dir)
+        journal_dir.symlink_to(secret)
+    elif link == "machine":
+        shutil.rmtree(journal_dir / "abcd")
+        (journal_dir / "abcd").symlink_to(secret / "abcd")
+    elif link == "file":
+        (journal_dir / "abcd" / "system.journal").unlink()
+        (journal_dir / "abcd" / "system.journal").symlink_to(secret / "abcd" / "x.journal")
+    else:
+        shutil.rmtree(log_dir)
+        log_dir.symlink_to(secret)
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    assert ["exportfs", "-u", f"{IP_ROOTFS}:{site / 'images' / IP_ROOTFS / 'image'}"] in commands
+    copied = [path.read_text() for path in (site / "users").rglob("*.journal")
+              if path.is_file() and not path.is_symlink()]
+    assert "secret" not in copied
+    assert sorted(path.name for path in secret.rglob("*")) == ["abcd", "x.journal"]
+
+
+def test_stop_journal_yocto_node(site: Path, commands: list[list[str]]) -> None:
+    """No journal copy for the nodes booting the Yocto image"""
+    log_dir = journal(site, IP_YOCTO)
+    assert start_stop.stop("42_0", [IP_YOCTO], user="alice") == 0
+    assert list(log_dir.iterdir()) == []
+
+
+def test_stop_without_journal(site: Path, commands: list[list[str]]) -> None:
+    """A node without journal (volatile) is stopped as usual"""
+    log_dir = journal(site)
+    shutil.rmtree(site / "images" / IP_ROOTFS / "image" / "var")
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    assert list(log_dir.iterdir()) == []
+
+
+def exported_fsid(commands: list[list[str]]) -> str:
+    """NFS filesystem id of the root filesystem export of the commands"""
+    (options,) = [argv[2] for argv in commands
+                  if argv[:2] == ["exportfs", "-o"] and argv[-1].endswith("/image")]
+    return options.split("fsid=")[1]
+
+
+def test_idle_saves_state(site: Path, commands: list[list[str]],
+                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The NFS filesystem id and the lower layer of an idle root filesystem
+    are saved next to it"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    idle_dir = site / "images" / "experiments-rootfs" / "idle" / IP_IDLE
+    assert (idle_dir / "fsid").read_text().strip() == exported_fsid(commands)
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    assert (idle_dir / "lower").read_text().strip() == str(version)
+
+
+def test_idle_resumed_after_nfs_restart(site: Path, commands: list[list[str]],
+                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a restart of the nfs container (nothing mounted or exported),
+    the idle root filesystem is mounted and exported again unchanged: same
+    upper layer, same NFS filesystem id, no new keys"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    fsid = exported_fsid(commands)
+    idle_dir = site / "images" / "experiments-rootfs" / "idle" / IP_IDLE
+    (idle_dir / "upper" / "written-by-the-node").write_text("kept")
+    commands.clear()
+
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert (idle_dir / "upper" / "written-by-the-node").read_text() == "kept"
+    assert exported_fsid(commands) == fsid
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    assert commands[0] == [
+        "mount", "-t", "overlay", "overlay", "-o",
+        f"lowerdir={version},upperdir={idle_dir}/upper,workdir={idle_dir}/work,"
+        "index=on,nfs_export=on,metacopy=off", str(site / "images" / IP_IDLE / "image")]
+    assert [argv[0] for argv in commands] == ["mount", "exportfs", "exportfs"]
+
+
+def test_idle_resume_keeps_lower_layer(site: Path, commands: list[list[str]],
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """A version deployed meanwhile is not used for the running node: its
+    overlay keeps the version it was built on"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    rootfs = site / "oci" / "open" / "debian-armhf"
+    new_version = rootfs / "ba9876543210"
+    new_version.mkdir()
+    (new_version / ".complete").write_text("image\n")
+    (rootfs / "1.0").unlink()
+    (rootfs / "1.0").symlink_to("ba9876543210")
+    commands.clear()
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert f"lowerdir={rootfs / VERSION}," in commands[0][5]
+
+
+@pytest.mark.parametrize("damage", ["fsid", "lower", "version", "upper", "mount"])
+def test_idle_rebuilt_without_state(site: Path, commands: list[list[str]],
+                                    monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
+    """No valid state to resume (lost file, removed version, failed mount):
+    a new idle root filesystem with a new NFS filesystem id"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    fsid = exported_fsid(commands)
+    idle_dir = site / "images" / "experiments-rootfs" / "idle" / IP_IDLE
+    (idle_dir / "upper" / "written-by-the-node").write_text("lost")
+    if damage == "fsid":
+        (idle_dir / "fsid").write_text("not-a-uuid\n")
+    elif damage == "lower":
+        (idle_dir / "lower").unlink()
+    elif damage == "version":
+        (site / "oci" / "open" / "debian-armhf" / VERSION / ".complete").unlink()
+        (site / "oci" / "open" / "debian-armhf" / "fedcba987654").mkdir()
+        (site / "oci" / "open" / "debian-armhf" / "fedcba987654" / ".complete").write_text("")
+        (site / "oci" / "open" / "debian-armhf" / "1.0").unlink()
+        (site / "oci" / "open" / "debian-armhf" / "1.0").symlink_to("fedcba987654")
+    elif damage == "upper":
+        shutil.rmtree(idle_dir / "upper")
+    commands.clear()
+    if damage == "mount":
+        mounts: list[list[str]] = []
+
+        def run(argv: list[str]) -> int:
+            commands.append(argv)
+            if argv[0] == "mount":
+                mounts.append(argv)
+                return 1 if len(mounts) == 1 else 0
+            return 0
+
+        monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert exported_fsid(commands) != fsid
+    assert not (idle_dir / "upper" / "written-by-the-node").exists()
+
+
+def test_stop_new_idle_fsid(site: Path, commands: list[list[str]],
+                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """At the end of an experiment the idle root filesystem is a new one,
+    with a new NFS filesystem id, not resumed"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    fsid = exported_fsid(commands)
+    commands.clear()
+    assert start_stop.stop("42_0", [IP_IDLE], config()) == 0
+    assert exported_fsid(commands) != fsid
+
+
+def boot_state(site: Path, ip_addr: str = IP_IDLE) -> Path:
+    """Boot state file of a node on the TFTP server"""
+    return site / "tftpd-state" / f"{ip_addr}.cfg"
+
+
+def test_idle_boot_unrestricted(site: Path, commands: list[list[str]],
+                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """An idle root filesystem (new or mounted again) boots without the
+    restrictions of the experiments"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert boot_state(site).read_text() == 'set iotlab_restrict=""\n'
+    boot_state(site).unlink()
+    assert start_stop.idle([IP_IDLE], config()) == 0       # resumed
+    assert boot_state(site).exists()
+
+
+def test_start_boot_restricted(site: Path, commands: list[list[str]],
+                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """The boot of an experiment is restricted, the stop lifts it again"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert start_stop.start("unused", "alice", "42_0", [IP_IDLE], config()) == 0
+    assert not boot_state(site).exists()
+    assert start_stop.stop("42_0", [IP_IDLE], config()) == 0
+    assert boot_state(site).exists()
+
+
+def test_boot_state_directory_missing(site: Path, commands: list[list[str]],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the state directory (nfs container not updated) the idle
+    setup and the start still succeed, the nodes boot restricted"""
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
+    shutil.rmtree(site / "tftpd-state")
+    assert start_stop.idle([IP_IDLE], config()) == 0
+    assert start_stop.start("unused", "alice", "42_0", [IP_IDLE], config()) == 0
+
+
+USER_VERSION = "fedcba987654"
+
+
+@pytest.fixture(name="user_image")
+def fixture_user_image(site: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An image of alice for debian-armhf, on the base version of the
+    deployed version"""
+    user_images = site / "user-images"
+    monkeypatch.setattr(start_stop, "USER_IMAGES_DIR", str(user_images))
+    (site / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.2.0\n")
+    image = user_images / "alice" / "42" / "debian-armhf" / USER_VERSION
+    (image / "root").mkdir(parents=True)
+    (image / ".complete").write_text("docker.io/alice/image:1 sha256:fedcba\n")
+    (image / ".base-version").write_text("1.2.0\n")
+    return image
+
+
+def test_start_user_image(site: Path, user_image: Path, commands: list[list[str]]) -> None:
+    """The user image is the lower layer of the node, no Yocto image"""
+    ret = start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS], config())
+    assert ret == 0
+    node_exp = site / "images" / "experiments-rootfs" / "42_0" / IP_ROOTFS
+    assert commands[0] == [
+        "mount", "-t", "overlay", "overlay", "-o",
+        f"lowerdir={user_image},upperdir={node_exp}/upper,workdir={node_exp}/work,"
+        "index=on,nfs_export=on,metacopy=off", str(site / "images" / IP_ROOTFS / "image")]
+    assert not any(argv[0] == "tar" for argv in commands)
+
+
+def test_start_user_image_default_image(site: Path, user_image: Path,
+                                        commands: list[list[str]]) -> None:
+    """A node of another base version boots its deployed version; a node
+    without a deployed version is not set up (no Yocto image)"""
+    (site / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.3.0\n")
+    ret = start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS, IP_YOCTO], config())
+    assert ret == 1
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    assert not any(argv[0] == "tar" for argv in commands)
+    assert f"lowerdir={version}," in commands[0][5]
+    assert not any(IP_YOCTO in " ".join(argv) for argv in commands)
+
+
+def test_start_user_image_default_image_user_log(site: Path, user_image: Path,
+                                                 commands: list[list[str]]) -> None:
+    """Why the default image is booted, in the user image log of the user"""
+    (site / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.3.0\n")
+    conf = site / "images" / IP_ROOTFS / "conf"
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "name").write_text("a8-12\n")
+    home = site / "users" / "alice"
+    log_dir = home / ".senslab" / "42" / "log"
+    log_dir.mkdir(parents=True)
+    (home / ".iot-lab").symlink_to(".senslab")
+    (log_dir / "user-image.log").write_text("pulled by the site manager\n")
+    assert start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS], config()) == 0
+    lines = (log_dir / "user-image.log").read_text().splitlines()
+    assert lines[0] == "pulled by the site manager"
+    assert lines[1].endswith(" a8-12: default image: image built on base version 1.2.0, "
+                             "the node boots the kernel of base version 1.3.0")
+
+
+def test_start_user_image_log_link_not_followed(site: Path, user_image: Path,
+                                                commands: list[list[str]]) -> None:
+    """The log directory replaced by a link of the user: nothing written
+    through it, the experiment starts"""
+    (site / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.3.0\n")
+    home = site / "users" / "alice"
+    (home / ".senslab" / "42").mkdir(parents=True)
+    elsewhere = site / "elsewhere"
+    elsewhere.mkdir()
+    (home / ".senslab" / "42" / "log").symlink_to(elsewhere)
+    (home / ".iot-lab").symlink_to(".senslab")
+    assert start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS], config()) == 0
+    assert not list(elsewhere.iterdir())
+
+
+def test_user_image_dir(site: Path, user_image: Path) -> None:
+    """Only complete images of the user, not through links"""
+    assert start_stop.user_image_dir(str(user_image), "alice", "42_0") == str(user_image)
+    with pytest.raises(ValueError, match="not an image of other"):
+        start_stop.user_image_dir(str(user_image), "other", "42_0")
+    with pytest.raises(ValueError, match="not an image of alice for 43"):
+        start_stop.user_image_dir(str(user_image), "alice", "43_0")
+    link = site / "user-images" / "other" / "42" / "debian-armhf" / USER_VERSION
+    link.parent.mkdir(parents=True)
+    link.symlink_to(user_image)
+    with pytest.raises(ValueError, match="not an image of other"):
+        start_stop.user_image_dir(str(link), "other", "42_0")
+    (user_image / ".complete").unlink()
+    with pytest.raises(ValueError, match="incomplete"):
+        start_stop.user_image_dir(str(user_image), "alice", "42_0")
+
+
+def test_check_user_image(site: Path, user_image: Path) -> None:
+    """Same flavour and base version as the deployed version of the node"""
+    version = site / "oci" / "open" / "debian-armhf" / VERSION
+    start_stop.check_user_image(str(user_image), str(version))
+    (version / ".base-version").unlink()
+    with pytest.raises(ValueError, match="base version None"):
+        start_stop.check_user_image(str(user_image), str(version))
+    other = site / "user-images" / "alice" / "42" / "jetson-orin" / USER_VERSION
+    other.mkdir(parents=True)
+    with pytest.raises(ValueError, match="image for jetson-orin"):
+        start_stop.check_user_image(str(other), str(version))
+
+
+def test_stop_removes_user_image(site: Path, user_image: Path, commands: list[list[str]]) -> None:
+    """The user image of the experiment is removed with its directories"""
+    (user_image.parent / ".lock").write_text("")
+    assert start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS], config()) == 0
+    ret = start_stop.stop("42_0", [IP_ROOTFS], config(), user="alice",
+                          image_path=str(user_image))
+    assert ret == 0
+    assert not (site / "user-images" / "alice" / "42").exists()
+    assert (site / "user-images" / "alice").is_dir()
+
+
+def test_stop_keeps_other_images(site: Path, user_image: Path, commands: list[list[str]]) -> None:
+    """An image of another experiment is never removed"""
+    ret = start_stop.stop("43_0", [IP_ROOTFS], config(), user="alice",
+                          image_path=str(user_image))
+    assert ret == 1
+    assert user_image.is_dir()
+
+
+def test_stop_journal_iot_lab_link_elsewhere(site: Path, commands: list[list[str]]) -> None:
+    """~/.iot-lab changed by the user to point elsewhere: not followed, no
+    copy, the stop goes on"""
+    log_dir = journal(site)
+    link = site / "users" / "alice" / ".iot-lab"
+    link.unlink()
+    elsewhere = site / "elsewhere" / "42" / "log"
+    elsewhere.mkdir(parents=True)
+    link.symlink_to(site / "elsewhere")
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    assert not (site / "elsewhere" / "42" / "journal").exists()
+    assert not (log_dir.parent / "journal").exists()
+
+
+def test_stop_journal_iot_lab_directory(site: Path, commands: list[list[str]]) -> None:
+    """~/.iot-lab a real directory (no cron link): the journal goes there"""
+    journal(site)
+    home = site / "users" / "alice"
+    (home / ".iot-lab").unlink()
+    (home / ".iot-lab" / "42" / "log").mkdir(parents=True)
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    assert (home / ".iot-lab" / "42" / "journal" / "jetson-nano-1" / "abcd").is_dir()
+
+
+def test_stop_journal_named_in_the_experiment(site: Path, commands: list[list[str]]) -> None:
+    """journal/<name>: conf/name (a8-12 for node-a8-12), shared journal/"""
+    log_dir = journal(site)
+    (site / "images" / IP_ROOTFS / "conf" / "name").write_text("a8-12\n")
+    (log_dir.parent / "journal").mkdir()
+    assert start_stop.stop("42_0", [IP_ROOTFS], user="alice") == 0
+    assert (log_dir.parent / "journal" / "a8-12" / "abcd" / "system.journal").exists()
+    assert not (log_dir.parent / "journal" / "jetson-nano-1").exists()
+
+
+def test_node_name_invalid(site: Path) -> None:
+    """A node name that isn't a host name is refused"""
+    conf = site / "images" / IP_ROOTFS / "conf"
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "name").write_text("../etc\n")
+    with pytest.raises(ValueError):
+        start_stop.node_name(IP_ROOTFS)
+
+
+def known_hosts(site: Path) -> str:
+    return (site / "shell" / "known_hosts").read_text()
+
+
+def set_shell_key(site: Path) -> None:
+    (site / "shell_authorized_key").write_text('from="172.16.15.198" ssh-ed25519 SHELL\n')
+    for number, ip_addr in enumerate((IP_ROOTFS, IP_YOCTO), start=1):
+        conf = site / "images" / ip_addr / "conf"
+        conf.mkdir(exist_ok=True)
+        (conf / "hostname").write_text(f"node-a8-{number}\n")
+        (conf / "name").write_text(f"a8-{number}\n")
+
+
+def test_shell_disabled(site: Path, commands: list[list[str]]) -> None:
+    """Without the key file: no key and no known_hosts"""
+    assert start_stop.start("/image.tar", "alice", "42_0", [IP_ROOTFS], config()) == 0
+
+    keys = (site / "images" / IP_ROOTFS / "image" / "root" / ".ssh" / "authorized_keys")
+    assert "Web shell" not in keys.read_text()
+    assert not (site / "shell").exists()
+
+
+def test_shell_start_stop(site: Path, commands: list[list[str]]) -> None:
+    set_shell_key(site)
+    host_key = start_stop.node_host_keys(IP_ROOTFS)["ssh_host_ed25519_key.pub"].decode()
+    assert start_stop.start("/image.tar", "alice", "42_0", [IP_ROOTFS], config()) == 0
+
+    keys = (site / "images" / IP_ROOTFS / "image" / "root" / ".ssh" / "authorized_keys")
+    assert '# Web shell key:\nfrom="172.16.15.198" ssh-ed25519 SHELL\n' in keys.read_text()
+    assert known_hosts(site) == f"node-a8-1 {host_key.strip()}\n"
+
+    assert start_stop.stop("42_0", [IP_ROOTFS], config()) == 0
+    assert known_hosts(site) == ""
+
+
+def test_shell_yocto(site: Path, commands: list[list[str]]) -> None:
+    """The host keys of a node booting the Yocto image are the keys of the user"""
+    set_shell_key(site)
+    assert start_stop.start("/image.tar", "alice", "42_0", [IP_YOCTO], config()) == 0
+    assert known_hosts(site) == "node-a8-2 ssh-rsa FRONTEND\n"
+
+    keys = site / "images" / "experiments" / "42_0" / "home" / "root" / ".ssh" / "authorized_keys"
+    assert "# Web shell key:" in keys.read_text()
+
+    assert start_stop.stop("42_0", [IP_YOCTO], config()) == 0
+    assert known_hosts(site) == ""
+
+
+def test_yocto_host_keys() -> None:
+    keys = {"id_rsa": b"private", "id_rsa.pub": b"rsa", "id_ed25519.pub": b"ed25519"}
+    assert start_stop.yocto_host_keys(keys) == [b"ed25519", b"rsa"]
+
+
+def test_add_known_host_no_key(site: Path) -> None:
+    set_shell_key(site)
+    with pytest.raises(ValueError):
+        start_stop.add_known_host(IP_ROOTFS, [])
+
+
+def test_update_known_hosts_other_nodes(site: Path) -> None:
+    start_stop.update_known_hosts(["node-a8-1"], ["node-a8-1 ssh-ed25519 ONE"])
+    start_stop.update_known_hosts(["node-a8-2"], ["node-a8-2 ssh-ed25519 TWO"])
+    start_stop.update_known_hosts(["node-a8-1"], ["node-a8-1 ssh-ed25519 NEW"])
+    assert known_hosts(site) == ("node-a8-2 ssh-ed25519 TWO\n"
+                                 "node-a8-1 ssh-ed25519 NEW\n")
+
+    start_stop.update_known_hosts(["node-a8-2"], [])
+    assert known_hosts(site) == "node-a8-1 ssh-ed25519 NEW\n"
+
+
+@pytest.mark.parametrize("hostname, name, expected", [
+    ("node-a8-1", "a8-1", ["node-a8-1"]),
+    ("node-a8-1", "node-a8-1", ["node-a8-1"]),
+    ("jetson-nano-1", "node-custom-7", ["jetson-nano-1", "node-custom-7"]),
+])
+def test_known_host_names(monkeypatch: pytest.MonkeyPatch, hostname: str, name: str,
+                          expected: list[str]) -> None:
+    monkeypatch.setattr(start_stop, "node_hostname", lambda ip_addr: hostname)
+    monkeypatch.setattr(start_stop, "node_name", lambda ip_addr: name)
+    assert start_stop.known_host_names("10.0.8.1") == expected
+
+
+def test_shell_known_hosts_error(site: Path, commands: list[list[str]],
+                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """The experiment starts without its web shell"""
+    set_shell_key(site)
+
+    def failed(ip_addr: str, public_keys: list[bytes]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(start_stop, "add_known_host", failed)
+    assert start_stop.start("/image.tar", "alice", "42_0", [IP_ROOTFS], config()) == 0

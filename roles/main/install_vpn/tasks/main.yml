@@ -1,0 +1,106 @@
+---
+- name: Install openvpn and easy-rsa
+  ansible.builtin.package:
+    name:
+      - openvpn
+      - easy-rsa
+    state: present
+
+- name: Load tun kernel module
+  community.general.modprobe:
+    name: tun
+    state: present
+
+- name: Persist tun module across reboots
+  ansible.builtin.lineinfile:
+    path: /etc/modules
+    line: tun
+    create: true
+
+- name: Remove PKI and CCD directories for reset
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ vpn_pki_dir }}"
+    - "{{ vpn_ccd_dir }}"
+  when: vpn_reset | bool
+
+- name: Check if PKI is initialized
+  ansible.builtin.stat:
+    path: "{{ vpn_pki_dir }}"
+  register: vpn_pki_stat
+
+- name: Initialize PKI
+  ansible.builtin.command:
+    cmd: "{{ vpn_easyrsa_dir }}/easyrsa init-pki"
+    chdir: /etc/openvpn
+  args:
+    creates: "{{ vpn_pki_dir }}"
+  when: not vpn_pki_stat.stat.exists
+
+- name: Build CA
+  ansible.builtin.shell:
+    cmd: "echo server | {{ vpn_easyrsa_dir }}/easyrsa build-ca nopass"
+    chdir: /etc/openvpn
+  args:
+    creates: "{{ vpn_pki_dir }}/ca.crt"
+  when: not vpn_pki_stat.stat.exists
+
+- name: Build server certificate
+  ansible.builtin.command:
+    cmd: "{{ vpn_easyrsa_dir }}/easyrsa --batch build-server-full server nopass"
+    chdir: /etc/openvpn
+  args:
+    creates: "{{ vpn_pki_dir }}/issued/server.crt"
+  when: not vpn_pki_stat.stat.exists
+
+- name: Generate Diffie-Hellman parameters
+  ansible.builtin.command:
+    cmd: "{{ vpn_easyrsa_dir }}/easyrsa gen-dh"
+    chdir: /etc/openvpn
+  args:
+    creates: "{{ vpn_pki_dir }}/dh.pem"
+  when: not vpn_pki_stat.stat.exists
+
+- name: Create log directory
+  ansible.builtin.file:
+    path: /var/log/openvpn
+    state: directory
+    mode: "0755"
+
+- name: Create CCD directory
+  ansible.builtin.file:
+    path: "{{ vpn_ccd_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Add VPN client for each site
+  ansible.builtin.include_role:
+    name: common/add_vpn_client
+  vars:
+    vpn_client_name: "{{ hostvars[item]['site_name'] }}"
+    vpn_client_brservers_subnet: "{{ hostvars[item]['host']['brservers_subnet'] }}"
+    vpn_client_brnodes_subnet: "{{ hostvars[item]['host']['brnodes_subnet'] | default(hostvars[item]['host']['brservers_subnet'] | int * 8) }}"
+  loop: "{{ groups['sites'] }}"
+  when: hostvars[item]['main_server'] == inventory_hostname
+
+- name: Enable openvpn autostart
+  ansible.builtin.lineinfile:
+    path: /etc/default/openvpn
+    regexp: '^#?AUTOSTART='
+    line: 'AUTOSTART="all"'
+  notify: Restart openvpn
+
+- name: Deploy openvpn server configuration
+  ansible.builtin.template:
+    src: server.conf.j2
+    dest: /etc/openvpn/server.conf
+    mode: "0644"
+  notify: Restart openvpn
+
+- name: Enable and start openvpn server instance
+  ansible.builtin.systemd:
+    name: openvpn@server
+    enabled: true
+    state: started

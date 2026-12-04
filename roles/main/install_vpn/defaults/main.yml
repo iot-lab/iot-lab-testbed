@@ -1,0 +1,21 @@
+---
+vpn_reset: false  # set to true to wipe PKI and regenerate from scratch
+
+vpn_easyrsa_dir: /usr/share/easy-rsa
+vpn_pki_dir: /etc/openvpn/pki
+vpn_ccd_dir: /etc/openvpn/ccd
+vpn_server_port: 1194
+vpn_proto: udp
+vpn_dev: tun
+vpn_network: 10.8.0.0
+vpn_netmask: 255.255.255.0
+vpn_server_tun_ip: 10.8.0.1
+vpn_brservers_netmask: 255.255.255.0
+vpn_brnodes_netmask: 255.255.248.0
+vpn_routes:
+  - network: 192.168.0.0
+    netmask: 255.255.0.0
+  - network: 172.16.0.0
+    netmask: 255.255.0.0
+  - network: 10.0.0.0
+    netmask: 255.255.0.0

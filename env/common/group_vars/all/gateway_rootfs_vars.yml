@@ -1,0 +1,84 @@
+---
+# Gateway root filesystems built as OCI images (iot-lab-gateway rootfs/),
+# unpacked on the site host and booted read-only over NFS with a RAM
+# overlay. See doc/GATEWAY_ROOTFS.md.
+
+gateway_rootfs_image: fitiotlab/iot-lab-gateway-rootfs
+
+# Image tag deployed per gateway type. A gateway type missing from this
+# mapping keeps booting its Yocto image. Sites override or extend it in
+# their group_vars (hash_behaviour = merge), e.g. in
+# env/prod/group_vars/<site>.yml:
+#
+#   gateway_rootfs_tags:
+#     rpi5: "2.11.0"
+#
+# A node can also select its own tag with node_properties.gateway_rootfs_tag
+# (canary node, rollback of a single node).
+gateway_rootfs_tags: {}
+
+# Gateway types that can boot a root filesystem image. Gateways with an
+# empty gw_type, or gw_type iotlab, are the var-som-am35 (A8) gateways.
+#   platform: OCI image platform
+#   flavour:  base image family, directory of its versions on the site
+#             host (/iotlab/data/oci/gw/<flavour>), several flavours can
+#             share a platform (e.g. the Jetson boards, later)
+#   bootloader: how the kernel is loaded
+#     uboot-nand:     U-Boot of the board NAND, DHCP filename <ip>/uImage
+#     uboot-sd:       U-Boot of the SD card, first stage script loading
+#                     <ip>/boot.scr (roles/nodes/rpi_gateway)
+#     eeprom-netboot: EEPROM bootloader, per-MAC TFTP directory
+#                     (roles/site/host/configure_rpi_netboot)
+gateway_rootfs_targets:
+  a8:
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-nand
+  rpi2:
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-sd
+  rpi3:
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-sd
+  rpi4:
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-sd
+  rpi5:
+    platform: linux/arm64
+    flavour: debian-arm64
+    bootloader: eeprom-netboot
+    # device trees requested by the firmware, depending on the SoC stepping
+    # (bcm2712d0: D0 stepping, 2 GB and 16 GB boards and later revisions)
+    board_dtbs:
+      - bcm2712-rpi-5-b.dtb
+      - bcm2712d0-rpi-5-b.dtb
+
+# Segger J-Link software per flavour, on the machine running Ansible: the
+# archive downloaded from Segger (JLink_Linux_Vxxx_arm.tgz) or its extracted
+# directory. Installed in /usr/local/share/JLink of the gateway images when
+# they are unpacked on the site host, Yocto (upload_yocto, jlink_archive of
+# each target) and root filesystem images. The openmoteb nodes flash with it; it is
+# not redistributable, so it is not in the published images. A flavour
+# without one gets no J-Link. Set it in the group_vars of a site or with -e,
+# e.g.:
+#
+#   gateway_rootfs_jlink_archives:
+#     debian-armhf: /path/to/JLink_Linux_Vxxx_arm.tgz
+#     debian-arm64: /path/to/JLink_Linux_Vxxx_arm64.tgz
+gateway_rootfs_jlink_archives: {}
+
+# Serial udev rules of the gateway images (Yocto and root filesystem
+# images), for the boards with several open nodes identified by their USB
+# serial number (node_properties.usbserial)
+udev_archi_rules:
+  dwm1001:
+    idvendor: '1366'
+    idproduct: '0105'
+    manufacturer: SEGGER
+  dwm3001:
+    idvendor: '1366'
+    idproduct: '0105'
+    manufacturer: SEGGER

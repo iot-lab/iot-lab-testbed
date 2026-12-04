@@ -1,0 +1,90 @@
+---
+# Segger J-Link software added to an unpacked gateway image
+# (rootfs_images_root), from the file or directory of its flavour on the
+# machine running Ansible (gateway_rootfs_jlink_archives): the archive downloaded
+# from Segger (JLink_Linux_Vxxx_arm.tgz, one top directory) or its extracted
+# directory. Nothing is done for a flavour without one. Not in the image: the
+# software is not redistributable.
+
+- name: Set the J-Link software of the image
+  ansible.builtin.set_fact:
+    rootfs_images_jlink_src: "{{ gateway_rootfs_jlink_archives[rootfs_images_item.flavour] | default('', true) | regex_replace('/+$', '') }}"
+
+- name: Add the J-Link software
+  when: rootfs_images_jlink_src | length > 0
+  block:
+    - name: Check the J-Link software
+      ansible.builtin.assert:
+        that: (rootfs_images_jlink_src is file) or ((rootfs_images_jlink_src ~ '/JLinkExe') is file)
+        fail_msg: >-
+          {{ rootfs_images_jlink_src }} is neither a J-Link archive nor a directory
+          with JLinkExe (gateway_rootfs_jlink_archives, {{ rootfs_images_item.flavour }})
+        quiet: true
+
+    - name: List the J-Link archive
+      ansible.builtin.command:
+        argv: [tar, -tzf, "{{ rootfs_images_jlink_src }}"]
+      register: rootfs_images_jlink_list
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      when: rootfs_images_jlink_src is file
+
+    - name: Check the J-Link archive
+      ansible.builtin.assert:
+        that: rootfs_images_jlink_list.stdout_lines | select('match', '^[^/]+/JLinkExe$') | list | length == 1
+        fail_msg: >-
+          No <top directory>/JLinkExe in {{ rootfs_images_jlink_src }}
+          (gateway_rootfs_jlink_archives, {{ rootfs_images_item.flavour }})
+        quiet: true
+      when: rootfs_images_jlink_src is file
+
+    # A directory is sent as one archive too: copying it transfers its files
+    # one by one (about 350 files, 100 MB)
+    - name: Temporary file of the J-Link archive
+      ansible.builtin.tempfile:
+        suffix: .jlink.tar.gz
+      register: rootfs_images_jlink_tmp
+      delegate_to: localhost
+      become: false
+      when: rootfs_images_jlink_src is directory
+
+    - name: Archive the J-Link directory
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -C
+          - "{{ rootfs_images_jlink_src | dirname }}"
+          - -czf
+          - "{{ rootfs_images_jlink_tmp.path }}"
+          - "{{ rootfs_images_jlink_src | basename }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      when: rootfs_images_jlink_src is directory
+
+    - name: Create the J-Link directory of the image
+      ansible.builtin.file:
+        path: "{{ rootfs_images_root }}/usr/local/share/JLink"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Both archives have one top directory: its content goes in JLink/
+    - name: Extract the J-Link software
+      ansible.builtin.unarchive:
+        src: "{{ rootfs_images_jlink_tmp.path if rootfs_images_jlink_src is directory else rootfs_images_jlink_src }}"
+        dest: "{{ rootfs_images_root }}/usr/local/share/JLink/"
+        extra_opts:
+          - --strip-components=1
+          - --no-same-owner
+
+  always:
+    - name: Remove the temporary J-Link archive
+      ansible.builtin.file:
+        path: "{{ rootfs_images_jlink_tmp.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      when: rootfs_images_jlink_tmp.path is defined

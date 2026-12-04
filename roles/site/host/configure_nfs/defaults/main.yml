@@ -1,0 +1,20 @@
+---
+# host.brnodes_subnet overrides the derived value (e.g. 64, legacy addressing)
+brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+brnodes_srv_subnet: "{{ brnodes_subnet | int + 7 }}"
+brnodes_network: "172.16.{{ brnodes_subnet }}.0"
+brnodes_ipaddr: "172.16.{{ brnodes_srv_subnet }}.254"
+brnodes_srvtftp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.195"
+brnodes_srvnfs_ipaddr: "172.16.{{ brnodes_srv_subnet }}.196"
+brnodes_a8_network: "10.0.{{ brnodes_subnet }}.0"
+brnodes_a8_ipaddr: "10.0.{{ brnodes_srv_subnet }}.254"
+brnodes_a8_srvtftp_ipaddr: "10.0.{{ brnodes_srv_subnet }}.195"
+
+nfs_conf_path: "{{ iotlab_root }}/conf/nfs"
+nfs_data_users_path: "{{ iotlab_root }}/data/users"
+# Gateway root filesystem images (deploy_rootfs_images), exported read-only
+# OCI images of the nodes (deploy_rootfs_images), read-only export
+nfs_data_oci_path: "{{ iotlab_root }}/data/oci"
+# Docker disks of the open Linux nodes (nbd-server of the nfs container),
+# one sparse file per node during an experiment (start_stop_experiment)
+nfs_data_nbd_path: "{{ iotlab_root }}/data/nbd"

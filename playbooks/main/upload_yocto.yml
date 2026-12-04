@@ -1,0 +1,14 @@
+---
+# Upload yocto images and kernel from a local workstation build to the
+# main server remote storage. yocto_distro is required: it can't be
+# guessed from the local iot-lab-yocto checkout, which may be on either
+# branch (master=dunfell, walnascar). Only targets actually built locally
+# are uploaded when yocto_target=all (the default).
+#
+#   ansible-playbook playbooks/main/upload_yocto.yml -e yocto_distro=dunfell
+#   ansible-playbook playbooks/main/upload_yocto.yml -e yocto_distro=walnascar -e yocto_target=rpi3
+#   ansible-playbook playbooks/main/upload_yocto.yml -e yocto_distro=dunfell -e yocto_build_version=stable
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: main/upload_yocto

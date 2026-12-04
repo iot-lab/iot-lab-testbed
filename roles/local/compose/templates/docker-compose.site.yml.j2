@@ -1,0 +1,188 @@
+# Managed by Ansible - do not edit manually
+# Site services of the local testbed (doc/LOCAL_TESTBED.md): the services of
+# roles/site/host/configure_docker without the websocket (no web portal),
+# and the site-command container (the site commands of the site host), on
+# the servers network of the main server (iotlab_default) and on the nodes
+# network (iotlab_nodes).
+name: iotlab-site
+
+services:
+  site-manager:
+    image: fitiotlab/iot-lab-site-manager:{{ docker_sm_version }}
+    container_name: site-manager
+    # The gateways write the experiment files over NFS with
+    # all_squash,anonuid=1000,anongid=1000 (configure_nfs), so the
+    # experiment directories must be created by uid 1000. The senslab gid is
+    # added so that the directories can be given to that group.
+    user: "{{ configure_sm_uid }}:{{ configure_sm_uid }}"
+    group_add:
+      - "{{ ldap.users_uid_gid }}"
+    env_file:
+      - {{ conf_root_path }}/site-manager/conf/site-manager.env
+    volumes:
+      - {{ conf_root_path }}/site-manager/ssh:/home/{{ configure_sm_user_ssh }}/.ssh:ro
+      - {{ data_root_path }}/site-manager:/var/lib/iotlab
+      - {{ data_root_path }}/users:/senslab/users
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srveh }}
+      iotlab_nodes:
+        ipv4_address: {{ docker_brnodes_srveh_ipaddr }}
+    dns: {{ hostvars[main_server]['services']['srvdns'] }}
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+    logging:
+      driver: journald
+      options:
+        tag: site-manager
+    restart: always
+
+  dhcp:
+    image: fitiotlab/iot-lab-dhcp:{{ docker_dhcp_version }}
+    container_name: dhcp
+    volumes:
+      - {{ conf_root_path }}/dhcp/dhcpd.conf:/etc/dhcp/dhcpd.conf
+    networks:
+      iotlab_nodes:
+        ipv4_address: {{ docker_brnodes_srvdhcp_ipaddr }}
+    logging:
+      driver: journald
+      options:
+        tag: dhcpd
+    restart: always
+
+  tftp:
+    image: fitiotlab/iot-lab-tftp:{{ docker_tftp_version }}
+    container_name: tftp
+    volumes:
+      - {{ data_root_path }}/tftpd:/var/tftpd
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvtftp }}
+      iotlab_nodes:
+        ipv4_address: {{ brnodes_srvtftp_ipaddr }}
+    logging:
+      driver: journald
+      options:
+        tag: tftpd
+    restart: always
+
+  tftp-open-linux:
+    image: fitiotlab/iot-lab-tftp:{{ docker_tftp_version }}
+    container_name: tftp-open-linux
+    volumes:
+      - {{ data_root_path }}/tftpd:/var/tftpd
+    networks:
+      iotlab_nodes:
+        ipv4_address: {{ brnodes_a8_srvtftp_ipaddr }}
+    logging:
+      driver: journald
+      options:
+        tag: tftp-open-linux
+    restart: always
+
+  nfs:
+    image: fitiotlab/iot-lab-nfs:{{ docker_nfs_version }}
+    container_name: nfs
+    privileged: true
+    volumes:
+      - {{ conf_root_path }}/nfs/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/nfs/libnss-ldap.conf:/etc/libnss-ldap.conf
+      - {{ conf_root_path }}/nfs/nslcd.conf:/etc/nslcd.conf:ro
+      - {{ conf_root_path }}/nfs/ssh:/root/.ssh
+      - {{ conf_root_path }}/nfs/nfs-kernel-server:/etc/default/nfs-kernel-server
+      - {{ conf_root_path }}/nfs/nfs-common:/etc/default/nfs-common
+      - {{ conf_root_path }}/nfs/exports:/etc/exports:ro
+      - {{ conf_root_path }}/nfs/exports.d:/etc/exports.d
+      - {{ conf_root_path }}/nfs/hosts.deny:/etc/hosts.deny
+      - {{ conf_root_path }}/nfs/hosts.allow:/etc/hosts.allow
+      - {{ conf_root_path }}/nfs/nbd-server.config:/etc/nbd-server/config:ro
+      - {{ data_root_path }}/images:/iotlab/images
+      # boot state of the UEFI open Linux nodes on the TFTP server
+      # (start_stop_experiment: restrictions of the experiments)
+      - {{ data_root_path }}/tftpd/iotlab-state:/iotlab/tftpd-state
+      - {{ data_root_path }}/nbd:/iotlab/nbd
+      - {{ data_root_path }}/oci:/iotlab/oci:ro
+      - {{ data_root_path }}/user-images:/iotlab/user-images
+      - {{ data_root_path }}/users:/iotlab/users
+      - {{ data_root_path }}/users:/senslab/users
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvnfs }}
+      iotlab_nodes:
+        ipv4_address: {{ brnodes_srvnfs_ipaddr }}
+    logging:
+      driver: journald
+      options:
+        tag: nfsd
+    restart: always
+
+  # Site commands of the site manager (HOST_POWER): node power, user images.
+  # Root on this machine through the Docker socket: only reachable with the
+  # site manager key, restricted to iotlab-site-command (roles/local/site_command)
+  site-command:
+    image: {{ local_site_command_image }}
+    container_name: site-command
+    privileged: true
+    # nsenter in the network namespace of the nfs container (NFS connections
+    # of a powered off node)
+    pid: host
+    # sshd for the site manager only, not on the nodes network
+    environment:
+      - SSHD_LISTEN_ADDRESS={{ local_site_command_ipaddr }}
+    volumes:
+      - {{ conf_root_path }}/site-command/bin:/usr/local/bin:ro
+      - {{ conf_root_path }}/site-command/etc:/etc/iotlab:ro
+      - {{ conf_root_path }}/site-command/keys:/etc/site-command:ro
+      - {{ data_root_path }}/site-command:/var/lib/site-command
+      - {{ data_root_path }}/user-images:/iotlab/data/user-images
+      # running experiments, for the cleanup of the user images (gc), at the
+      # path of the site host
+      - {{ data_root_path }}/images/experiments-rootfs:{{ data_root_path }}/images/experiments-rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      # syslog of the commands (journalctl -t iotlab-node-power, -t iotlab-user-image)
+      - /dev/log:/dev/log
+    networks:
+      iotlab_default:
+        ipv4_address: {{ local_site_command_ipaddr }}
+      # the PoE switch
+      iotlab_nodes:
+        ipv4_address: {{ local_site_command_nodes_ipaddr }}
+    logging:
+      driver: journald
+      options:
+        tag: site-command
+    restart: always
+
+  cron:
+    image: fitiotlab/iot-lab-cron:{{ docker_cron_version }}
+    container_name: cron
+    volumes:
+      - {{ conf_root_path }}/nfs/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/nfs/libnss-ldap.conf:/etc/libnss-ldap.conf
+      - {{ conf_root_path }}/cron/crontab:/etc/cron.d/crontab
+      - {{ conf_root_path }}/cron/home_users_sync:/usr/local/bin/home_users_sync
+      - {{ conf_root_path }}/cron/home_users_cleanup:/usr/local/bin/home_users_cleanup
+      - {{ data_root_path }}/users:/iotlab/users
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvcron }}
+    logging:
+      driver: journald
+      options:
+        tag: crond
+    restart: always
+
+networks:
+  iotlab_default:
+    external: true
+  iotlab_nodes:
+    external: true

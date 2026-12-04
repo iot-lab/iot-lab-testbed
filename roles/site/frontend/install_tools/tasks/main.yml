@@ -1,0 +1,130 @@
+---
+# always: the tasks of the tags below need these facts, e.g. with
+# --tags ethos_tools
+- name: Resolve project root directory
+  ansible.builtin.set_fact:
+    install_tools_testbed_root: "{{ testbed_root }}"
+  delegate_to: localhost
+  tags: always
+
+- name: Set pip extra args for PEP 668 (post-buster)
+  ansible.builtin.set_fact:
+    pip_extra_args: "{{ '--break-system-packages' if kvm.guest_distrib != 'buster' else '' }}"
+  tags: always
+
+- name: Install python3-dev
+  ansible.builtin.apt:
+    name: python3-dev
+    state: present
+
+# Buster: replace system pip with a known-good version via get-pip.py
+- name: Check if pip3 is installed (buster)
+  ansible.builtin.command: pip3 --version
+  register: pip3_check
+  ignore_errors: true
+  changed_when: false
+  when: kvm.guest_distrib == 'buster'
+
+- name: Uninstall pyOpenSSL and cryptography (buster)
+  ansible.builtin.command: pip3 uninstall pyOpenSSL cryptography -y
+  when: kvm.guest_distrib == 'buster' and pip3_check.rc == 0
+  changed_when: true
+
+- name: Remove system python3-pip and python3-setuptools (buster)
+  ansible.builtin.apt:
+    name:
+      - python3-pip
+      - python3-setuptools
+    state: absent
+    purge: true
+  when: kvm.guest_distrib == 'buster' and pip3_check.rc == 0
+
+- name: Install pip via get-pip.py (buster/python3.7)
+  ansible.builtin.shell:
+    cmd: >
+      curl --silent --show-error --retry 5
+      https://bootstrap.pypa.io/pip/3.7/get-pip.py | python3
+  args:
+    creates: /usr/local/bin/pip3
+  when: kvm.guest_distrib == 'buster'
+
+# Post-buster: system pip is already current, just ensure it is installed
+- name: Install python3-pip via apt (post-buster)
+  ansible.builtin.apt:
+    name: python3-pip
+    state: present
+  when: kvm.guest_distrib != 'buster'
+
+- name: Upgrade pip to latest version
+  ansible.builtin.pip:
+    name: pip
+    state: latest
+    executable: pip3
+    extra_args: "{{ pip_extra_args }}"
+  when: kvm.guest_distrib == 'buster'
+
+- name: Upgrade setuptools to latest version
+  ansible.builtin.pip:
+    name: setuptools
+    state: latest
+    executable: pip3
+    extra_args: "{{ pip_extra_args }}"
+  when: kvm.guest_distrib == 'buster'
+
+- ansible.builtin.include_tasks:
+    file: cli_tools.yml
+    apply:
+      tags: cli_tools
+  tags: cli_tools
+
+- ansible.builtin.include_tasks:
+    file: ssh_cli_tools.yml
+    apply:
+      tags: ssh_cli_tools
+  tags: ssh_cli_tools
+
+- ansible.builtin.include_tasks:
+    file: aggregation_tools.yml
+    apply:
+      tags: aggregation_tools
+  tags: aggregation_tools
+
+- ansible.builtin.include_tasks:
+    file: oml_plot_tools.yml
+    apply:
+      tags: oml_plot_tools
+  tags: oml_plot_tools
+
+# aiocoap needs python 3.10: not on buster
+- ansible.builtin.include_tasks:
+    file: aiocoap.yml
+    apply:
+      tags: aiocoap
+  tags: aiocoap
+  when: kvm.guest_distrib != 'buster'
+
+- ansible.builtin.include_tasks:
+    file: script_tools.yml
+    apply:
+      tags: script_tools
+  tags: script_tools
+
+- ansible.builtin.include_tasks:
+    file: tunslip_tools.yml
+    apply:
+      tags: tunslip_tools
+  tags: tunslip_tools
+
+- ansible.builtin.include_tasks:
+    file: ethos_tools.yml
+    apply:
+      tags: ethos_tools
+  tags: ethos_tools
+
+# otbr_tools: not built on buster (untested there, the frontends run trixie)
+- ansible.builtin.include_tasks:
+    file: otbr_tools.yml
+    apply:
+      tags: otbr_tools
+  tags: otbr_tools
+  when: kvm.guest_distrib != 'buster'

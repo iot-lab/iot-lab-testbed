@@ -1,0 +1,63 @@
+---
+# Configuration of iotlab-node-power in node_power_conf_dir: the power table
+# of the nodes without gateway (gw_type none) and the switch password.
+- name: Create the node power configuration directory
+  ansible.builtin.file:
+    path: "{{ node_power_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the node power table
+  ansible.builtin.copy:
+    content: "{{ node_power_table | to_nice_json }}\n"
+    dest: "{{ node_power_conf_dir }}/node-power.json"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    # ip: address of the node, its NFS connections are reset while it is off
+    node_power_nodes: >-
+      {%- set result = {} -%}
+      {%- for archi_name, archi_cfg in nodes_archi.items() -%}
+        {%- for node in groups[site_name ~ '_nodes_' ~ archi_name] | default([]) -%}
+          {%- set props = hostvars[node].node_properties | default({}) -%}
+          {%- if props.midspan_ip | default('') and props.midspan_port | default('') -%}
+            {%- set node_id = props.node_id | int -%}
+            {%- set _ = result.update({node.split('.')[0]: {
+              'switch': props.midspan_ip,
+              'port': props.midspan_port | int,
+              'stack': props.midspan_stack | default('1') | int,
+              'gateway': props.gw_type | default('') != 'none',
+              'ip': archi_cfg.subnet ~ '.'
+                ~ (node_power_brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256)}}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+    node_power_aliases: >-
+      {%- set result = {} -%}
+      {%- for alias in groups[site_name ~ '_nodes_alias'] | default([]) -%}
+        {%- set real = (hostvars[alias].ansible_host | default('')).split('.')[0] -%}
+        {%- if real in node_power_nodes -%}
+          {%- set _ = result.update({alias.split('.')[0]: real}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+    node_power_table:
+      switch_type: "{{ host.switch_type | default('') }}"
+      switch_user: "{{ (switch | default({})).cisco_user | default('root') }}"
+      nodes: "{{ node_power_nodes }}"
+      aliases: "{{ node_power_aliases }}"
+
+- name: Deploy the switch password of the node power command
+  ansible.builtin.copy:
+    content: >-
+      {{ (switch | default({}))[(host.switch_type | default('')) | replace('sg350', 'cisco') ~ '_pwd'] | default('') }}
+    dest: "{{ node_power_conf_dir }}/node-power.secret"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true

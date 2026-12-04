@@ -1,0 +1,18 @@
+# Managed by Ansible - do not edit manually
+# Enable UART on the 40-pin header (RP1's uart0, GPIO14/15). The Pi5's
+# device-tree default console is uart10, the board's separate 3-pin debug
+# UART connector
+# uart_2ndstage surfaces the EEPROM's own 2nd-stage bootloader messages here
+# too, before Linux even starts.
+enable_uart=1
+uart_2ndstage=1
+dtparam=uart0_console
+
+# Headless NFS-root gateway, no need for the onboard Bluetooth chip - its
+# hci_uart_bcm attach/firmware-load was blocking udev settle for 70+s at
+# boot.
+dtoverlay=disable-bt
+
+# Override the EEPROM's own default kernel filename (kernel_2712.img) to
+# match "Image"
+kernel=Image

@@ -1,0 +1,80 @@
+Start and Stop scripts
+======================
+
+Setup and teardown of the open Linux nodes of an experiment, run by the site
+manager in the nfs container of the site host (python3, python3-ldap). See
+doc/OPEN_LINUX_ROOTFS.md at the root of iot-lab-testbed.
+
+The actual tasks are implemented in `start_stop.py`. `start.py`, `stop.py`
+and `idle.py` parse the arguments and call it.
+
+Deployed by the `site/host/release_experiment` role in
+/iotlab/images/start_stop_experiment, with:
+
+* `start_stop.ini`: LDAP server, root filesystem mode (overlay or copy),
+  Docker disk size
+* `authorized_keys`: admin and servers ssh keys of root on the nodes
+
+
+Usage
+-----
+
+Scripts return 0 on success and 1 on failure
+
+        ./start.py  <yocto image>  <user>  <exp_id>  <ip_addr> [ip_addr...]
+        ./stop.py   <yocto image>  <user>  <exp_id>  <ip_addr> [ip_addr...]
+
+The Yocto image (tar archive) is only used for the nodes not booting a root
+filesystem image (no /iotlab/images/<ip_addr>/rootfs link).
+
+        ./start.py /iotlab/images/open_a8_images/iotlab-image-open-a8-var-som-am35.tar.gz alice 42_0 10.0.12.1 10.0.12.2
+
+Idle nodes (`idle` marker in /iotlab/images/<ip_addr>, nodes without
+gateway: Jetson, Raspberry Pi): they boot
+their image outside the experiments, on an idle root filesystem with the
+admin keys only. `stop.py` puts it back at the end of an experiment;
+`idle.py` sets it up after a deployment (iot-lab-testbed) and at the start
+of the nfs container (`--all`), for the nodes not set up yet:
+
+        ./idle.py  <ip_addr> [ip_addr...]
+        ./idle.py  --all
+
+After a restart of the nfs container, `idle.py --all` mounts and exports
+the idle root filesystem of each node again as it was (same layers, same
+NFS filesystem id: `fsid` and `lower` in
+/iotlab/images/experiments-rootfs/idle/<ip_addr>/), so that the running
+node keeps its file handles.
+
+Nodes with the `docker-disk` marker get an empty Docker disk per
+experiment, /iotlab/nbd/<ip_addr>.img (nbd-server of the nfs container).
+
+At the stop, the journal of the nodes booting a root filesystem image
+(var/log/journal of their root filesystem) is copied to the directory of the
+experiment of the user, /iotlab/users/<user>/.iot-lab/<exp>/journal/<node>/
+(`journalctl -D <directory>/<machine id>`), 128 MB at most, before the
+cleanup. <node> is the name of the node in the experiment (conf/name, its
+host name without it).
+
+The nodes booting a root filesystem image keep the same ssh host keys in all
+their root filesystems: generated once in
+/iotlab/images/<ip_addr>/ssh-host-keys/ (not exported), copied in each.
+Remove that directory to give a node new host keys.
+
+
+Logs
+----
+
+/var/log/start-stop-experiment.log of the nfs container is a link to the
+standard output of the container (docker/nfs/Dockerfile): reading it in the
+container blocks. The messages are in the syslog of the site host, tag
+`nfsd` (logging driver of the container):
+
+        journalctl -t nfsd | grep start_stop
+
+
+Tests
+-----
+
+Without root, the commands and LDAP are mocked:
+
+        python3 -m pytest --doctest-modules tools/start_stop_experiment

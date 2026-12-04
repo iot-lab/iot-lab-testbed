@@ -1,0 +1,173 @@
+---
+- name: Calculate dynamic network variables 
+  set_fact:
+    brservers_ipaddr: "192.168.{{ host.brservers_subnet }}.254"
+    brservers_network: "192.168.{{ host.brservers_subnet }}.0"
+    brservers_macvlan_ipaddr: "192.168.{{ host.brservers_subnet }}.223"
+    brservers_macvlan_network: "192.168.{{ host.brservers_subnet }}.192"
+
+- name: Calculate macvlan addresses
+  set_fact:
+    brnodes_macvlan_ipaddr: "172.16.{{ brnodes_srv_subnet }}.223"
+    brnodes_macvlan_a8_ipaddr: "10.0.{{ brnodes_srv_subnet }}.223"
+    brnodes_macvlan_network: "172.16.{{ brnodes_srv_subnet }}.192"
+    brnodes_macvlan_a8_network: "10.0.{{ brnodes_srv_subnet }}.192"
+
+- name: Install the VLAN package
+  ansible.builtin.package:
+    name: vlan
+    state: present
+
+- name: Load necessary kernel modules
+  ansible.builtin.command:
+    cmd: modprobe -a br_netfilter 8021q nf_conntrack_tftp
+  when: ansible_facts['kernel'] is version('3.12', '>')
+
+- name: Ensure kernel modules are loaded on boot (br_netfilter)
+  ansible.builtin.lineinfile:
+    path: /etc/modules
+    line: br_netfilter
+    state: present
+
+- name: Ensure kernel modules are loaded on boot (8021q)
+  ansible.builtin.lineinfile:
+    path: /etc/modules
+    line: 8021q
+    state: present
+
+- name: Ensure kernel modules are loaded on boot (nf_conntrack_tftp)
+  ansible.builtin.lineinfile:
+    path: /etc/modules
+    line: nf_conntrack_tftp
+    state: present
+
+- name: Copy the sysctl.conf template to /etc/sysctl.conf
+  ansible.builtin.template:
+    src: sysctl.conf
+    dest: /etc/sysctl.conf
+
+- name: Apply sysctl settings
+  ansible.builtin.command:
+    cmd: sysctl -p /etc/sysctl.conf
+
+- name: Set template name based on interface and IPv6 configuration
+  set_fact:
+    template_name: >-
+      {%- set base = 'interfaces6' if (ipv6 is defined and ipv6_enabled | default(true) | bool) else 'interfaces' -%}
+      {%- if host.iface == (host.iface_br | default('')) -%}{{ base }}_trunk
+      {%- elif host.iface_brnodes is defined -%}{{ base }}_dedicated
+      {%- else -%}{{ base }}
+      {%- endif -%}
+
+# one_context_present may be set by an earlier role, otherwise it is
+# detected here (OpenNebula one-context service present or not).
+- name: Check if one-context is present
+  ansible.builtin.command:
+    cmd: systemctl cat one-context
+  register: one_context_check
+  changed_when: false
+  failed_when: false
+  when: one_context_present is not defined
+
+- name: Set one_context_present fact
+  ansible.builtin.set_fact:
+    one_context_present: "{{ one_context_check.rc == 0 }}"
+  when: one_context_present is not defined
+
+# host.manage_interfaces: false leaves /etc/network/interfaces to the site,
+# for a WAN the templates cannot describe (e.g. a tunnel over another
+# interface).
+# The rest of the role (modules, sysctl, Docker networks) still runs.
+- name: Leave the network interfaces configuration of the site untouched
+  ansible.builtin.debug:
+    msg: >-
+      host.manage_interfaces is false: /etc/network/interfaces is maintained
+      on the host, not written by this role
+  when: not (host.manage_interfaces | default(true) | bool)
+
+- name: Ensure interfaces.d directory exists
+  ansible.builtin.file:
+    path: /etc/network/interfaces.d
+    state: directory
+    mode: "0755"
+  when:
+    - one_context_present
+    - host.manage_interfaces | default(true) | bool
+
+- name: Ensure source directive is present in /etc/network/interfaces
+  ansible.builtin.lineinfile:
+    path: /etc/network/interfaces
+    line: "source /etc/network/interfaces.d/*.cfg"
+    create: false
+  when:
+    - one_context_present
+    - host.manage_interfaces | default(true) | bool
+
+- name: Upload network interfaces configuration template
+  ansible.builtin.template:
+    src: "{{ template_name }}.j2"
+    dest: "{{ '/etc/network/interfaces.d/iotlab.cfg' if one_context_present else '/etc/network/interfaces' }}"
+    mode: "0644"
+  when: host.manage_interfaces | default(true) | bool
+
+- name: Deploy routes6_brnodes.sh for node-a8 IPv6 routes
+  ansible.builtin.template:
+    src: routes6_brnodes.sh.j2
+    dest: /etc/network/routes6_brnodes.sh
+    owner: root
+    group: root
+    mode: '0755'
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool
+
+# In dedicated mode, ifup is a no-op if the bridge is already up, so pre-up flush
+# would not run. Flush explicitly to remove any IPs left by one-context on the slave
+# interfaces, which would otherwise create duplicate routes.
+- name: Flush one-context IPs from dedicated bridge slave interfaces
+  ansible.builtin.command:
+    cmd: "ip addr flush dev {{ item }}"
+  loop:
+    - "{{ host.iface_brservers }}"
+    - "{{ host.iface_brnodes }}"
+  when:
+    - host.iface_brnodes is defined
+    - host.manage_interfaces | default(true) | bool
+  changed_when: true
+
+- name: Bring up the 'brnodes' interface
+  ansible.builtin.command:
+    cmd: ifup brnodes
+  ignore_errors: true
+
+- name: Bring up the 'brservers' interface
+  ansible.builtin.command:
+    cmd: ifup brservers
+  ignore_errors: true
+
+# Docker macvlan networks for servers/nodes are tied to brservers/brnodes,
+# which ifupdown tears down and recreates fresh at every boot; Docker does
+# not reliably reattach to them on its own if it starts first. The
+# recreate script is also installed as a systemd service so this happens
+# automatically on every reboot, not just when this role is run.
+- name: Deploy docker network/compose startup script
+  ansible.builtin.template:
+    src: recreate_docker_networks.sh.j2
+    dest: /usr/local/bin/iotlab_recreate_docker_networks.sh
+    mode: "0755"
+
+- name: Deploy iotlab-docker-networks systemd unit
+  ansible.builtin.template:
+    src: iotlab-docker-networks.service.j2
+    dest: /etc/systemd/system/iotlab-docker-networks.service
+    mode: "0644"
+  register: iotlab_docker_networks_unit
+
+- name: Enable iotlab-docker-networks service
+  ansible.builtin.systemd:
+    name: iotlab-docker-networks.service
+    enabled: true
+    daemon_reload: "{{ iotlab_docker_networks_unit.changed }}"
+
+- name: Recreate Docker macvlan networks now
+  ansible.builtin.command:
+    cmd: /usr/local/bin/iotlab_recreate_docker_networks.sh
+  changed_when: true

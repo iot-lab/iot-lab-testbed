@@ -1,0 +1,37 @@
+---
+cli_tools_version: "3.4.0"
+ssh_cli_tools_version: "1.2.3"
+aggregation_tools_version: "2.3.1"
+oml_plot_tools_version: "0.9.1"
+aiocoap_version: "0.4.17"
+dtlssocket_version: "0.2.3"
+numpy_version: "2.5.1"
+matplotlib_version: "3.11.1"
+
+ethos_tools_version: "2020.01"
+riot_url: "https://github.com/riot-os/RIOT.git"
+tunslip_tools_version: "master"
+contiki_url: "https://github.com/iot-lab/contiki.git"
+
+script_tools_path: "/opt/script_tools"
+bash_completion_dir: "/etc/bash_completion.d"
+github_raw_content: "https://raw.githubusercontent.com/iot-lab"
+
+otbr_tools_version: "v2026.11.0"
+otbr_url: "https://github.com/openthread/ot-br-posix.git"
+otbr_tools_cmake_options:
+  - -DOTBR_BORDER_ROUTING=OFF
+  - -DOTBR_BACKBONE_ROUTER=OFF
+  - -DOTBR_BORDER_AGENT=OFF
+  - -DOTBR_TREL=OFF
+  - -DOTBR_DBUS=OFF
+  - -DOTBR_REST=OFF
+  - -DOTBR_WEB=OFF
+  - -DOTBR_MDNS=
+  - -DOTBR_SRP_ADVERTISING_PROXY=OFF
+  - -DOTBR_DNSSD_DISCOVERY_PROXY=OFF
+  - -DOTBR_NAT64=OFF
+  - -DOTBR_DHCP6_PD=OFF
+  - -DOTBR_EPSKC=OFF
+  - -DOTBR_NOTIFY_UPSTART=OFF
+  - -DOT_FIREWALL=OFF

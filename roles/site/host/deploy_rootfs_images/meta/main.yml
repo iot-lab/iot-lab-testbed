@@ -1,0 +1,3 @@
+---
+dependencies:
+  - role: site/host/rootfs_images_nodes

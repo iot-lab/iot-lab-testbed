@@ -1,0 +1,176 @@
+---
+- name: Create OAR conf directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ conf_root_path }}/oar"
+    - "{{ conf_root_path }}/oar/oar-server"
+    - "{{ conf_root_path }}/oar/oar-api"
+    - "{{ conf_root_path }}/oar/postgres"
+    - "{{ data_root_path }}/oar-postgres/pgdata"
+
+- name: Deploy oar.conf
+  ansible.builtin.copy:
+    src: oar.conf.default
+    dest: "{{ conf_root_path }}/oar/oar.conf"
+
+- name: Configure oar.conf settings
+  ansible.builtin.lineinfile:
+    path: "{{ conf_root_path }}/oar/oar.conf"
+    regexp: '^#?{{ item.key }}=.*'
+    line: '{{ item.key }}="{{ item.value }}"'
+  loop:
+    - {key: DB_HOSTNAME,               value: oar-postgres}
+    - {key: SERVER_HOSTNAME,           value: oar-server}
+    - {key: DEPLOY_HOSTNAME,           value: oar-frontend}
+    - {key: COSYSTEM_HOSTNAME,         value: oar-frontend}
+    - {key: FINAUD_FREQUENCY,          value: "{{ oar_finaud_frequency }}"}
+    - {key: PINGCHECKER_FPING_COMMAND, value: /usr/bin/fping -r 0}
+    - {key: SERVER_PROLOGUE_EPILOGUE_TIMEOUT, value: "{{ oar_server_script_timeout }}"}
+    - {key: SERVER_PROLOGUE_EXEC_FILE, value: /etc/oar/server_prologue}
+    - {key: SERVER_EPILOGUE_EXEC_FILE, value: /etc/oar/server_epilogue}
+    - {key: DB_BASE_PASSWD,            value: "{{ oar.oar_passwd }}"}
+    - {key: DB_BASE_PASSWD_RO,         value: "{{ oar.oar_ro_passwd }}"}
+
+- name: Comment out unneeded OAR settings
+  ansible.builtin.lineinfile:
+    path: "{{ conf_root_path }}/oar/oar.conf"
+    regexp: '^({{ item }}=.*)'
+    line: '#\1'
+    backrefs: true
+  loop:
+    - PINGCHECKER_SENTINELLE_SCRIPT_COMMAND
+    - JOB_RESOURCE_MANAGER_FILE
+    - OARSH_OARSTAT_CMD
+
+- name: Create OAR ssh directory
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/oar/ssh"
+    state: directory
+    mode: "0700"
+
+- name: Deploy OAR SSH client config
+  ansible.builtin.copy:
+    src: ssh/config
+    dest: "{{ conf_root_path }}/oar/ssh/config"
+    mode: "0644"
+
+# The key pair is only used between the oar-server, oar-frontend and oar-api
+# containers of this host (oarsh), which all mount the same ssh directory.
+# On a fresh install a pair is generated on the host; to pin a known pair
+# (existing host, rebuild, disaster recovery) set ssh_oar_private_key in the
+# environment vault. The public key and authorized_keys are always derived
+# from the private key so they cannot get out of sync with it.
+- name: Deploy OAR private key from vault
+  ansible.builtin.copy:
+    content: "{{ ssh_oar_private_key }}"
+    dest: "{{ conf_root_path }}/oar/ssh/id_rsa"
+    mode: "0600"
+  when: ssh_oar_private_key is defined
+
+- name: Generate OAR key pair when none is provided
+  community.crypto.openssh_keypair:
+    path: "{{ conf_root_path }}/oar/ssh/id_rsa"
+    type: rsa
+    comment: oar
+    mode: "0600"
+  when: ssh_oar_private_key is not defined
+
+- name: Derive OAR public key from the private key
+  ansible.builtin.command:
+    cmd: "ssh-keygen -y -f {{ conf_root_path }}/oar/ssh/id_rsa"
+  register: oar_ssh_public_key
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Deploy OAR public key
+  ansible.builtin.copy:
+    content: "{{ oar_ssh_public_key.stdout }} oar\n"
+    dest: "{{ conf_root_path }}/oar/ssh/id_rsa.pub"
+    mode: "0644"
+  when: oar_ssh_public_key.rc == 0
+
+- name: Deploy OAR authorized_keys
+  ansible.builtin.copy:
+    content: 'environment="OAR_KEY=1" {{ oar_ssh_public_key.stdout }} oar\n'
+    dest: "{{ conf_root_path }}/oar/ssh/authorized_keys"
+    mode: "0644"
+  when: oar_ssh_public_key.rc == 0
+
+- name: Set OAR ssh directory ownership
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/oar/ssh"
+    owner: "109"
+    group: "114"
+    recurse: true
+
+- name: Set OAR ssh directory sticky bit
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/oar/ssh"
+    mode: "g+s"
+
+- name: Deploy LDAP config for OAR
+  ansible.builtin.copy:
+    src: ldap.conf
+    dest: "{{ conf_root_path }}/oar/ldap.conf"
+
+- name: Deploy libnss-ldap config for OAR
+  ansible.builtin.copy:
+    src: libnss-ldap.conf
+    dest: "{{ conf_root_path }}/oar/libnss-ldap.conf"
+
+- name: Deploy OAR postgres init scripts
+  ansible.builtin.copy:
+    src: postgres/docker-entrypoint-initdb.d/
+    dest: "{{ conf_root_path }}/oar/postgres/docker-entrypoint-initdb.d/"
+    mode: "0755"
+
+- name: Deploy OAR admission rules
+  ansible.builtin.copy:
+    src: admission_rules/
+    dest: "{{ conf_root_path }}/oar/oar-server/admission_rules/"
+
+- name: Deploy server_prologue
+  ansible.builtin.template:
+    src: server_prologue.j2
+    dest: "{{ conf_root_path }}/oar/oar-server/server_prologue"
+    mode: "0755"
+
+- name: Deploy server_epilogue
+  ansible.builtin.template:
+    src: server_epilogue.j2
+    dest: "{{ conf_root_path }}/oar/oar-server/server_epilogue"
+    mode: "0755"
+
+- name: Deploy OAR REST API config
+  ansible.builtin.template:
+    src: oar-restful-api.conf.j2
+    dest: "{{ conf_root_path }}/oar/oar-api/oar-restful-api.conf"
+
+- name: OAR queues watchdog
+  when: oar_queues_watchdog
+  block:
+    - name: Deploy the OAR queues watchdog
+      ansible.builtin.copy:
+        src: oar-queues-watchdog
+        dest: /usr/local/sbin/oar-queues-watchdog
+        mode: "0755"
+
+    - name: Deploy the OAR queues watchdog units
+      ansible.builtin.copy:
+        src: "systemd/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: "0644"
+      loop:
+        - oar-queues-watchdog.service
+        - oar-queues-watchdog.timer
+
+    - name: Enable the OAR queues watchdog
+      ansible.builtin.systemd:
+        name: oar-queues-watchdog.timer
+        state: started
+        enabled: true
+        daemon_reload: true

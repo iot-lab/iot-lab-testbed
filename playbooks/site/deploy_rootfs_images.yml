@@ -1,0 +1,47 @@
+---
+# Deploy the root filesystem images selected in the inventory and point the
+# gateways (doc/GATEWAY_ROOTFS.md) and open Linux nodes (doc/OPEN_LINUX_ROOTFS.md) of
+# a site to them:
+#
+#   ansible-playbook playbooks/site/deploy_rootfs_images.yml -e target_site=<site>
+#
+# Then reboot the gateways to boot the new version (the open Linux nodes
+# boot it at their next experiment). Remove the versions no tag points to
+# anymore, once the gateways have rebooted:
+#
+#   ansible-playbook playbooks/site/deploy_rootfs_images.yml -e target_site=<site> \
+#       -e rootfs_images_cleanup=true
+
+- name: Gateway root filesystem images on the site host
+  hosts: "{{ target_site | default('undefined') }}_host"
+  gather_facts: false
+  pre_tasks:
+    - name: Assert target_site is defined
+      ansible.builtin.assert:
+        that:
+          - target_site is defined
+          - (target_site ~ '_nodes') in groups
+        fail_msg: >-
+          target_site must be a site name whose nodes are in the inventory,
+          e.g: -e target_site=site1
+      run_once: true
+      delegate_to: localhost
+      tags:
+        - always
+
+  roles:
+    - role: site/host/deploy_rootfs_images
+      tags:
+        - deploy_rootfs_images
+    # DHCP boot file of the A8 gateways and open A8 nodes
+    - role: site/host/configure_dhcp
+      tags:
+        - configure_dhcp
+    # TFTP directory of the Raspberry Pi 5 gateways
+    - role: site/host/configure_rpi_netboot
+      tags:
+        - configure_rpi_netboot
+    # image or rootfs symlink and TFTP directory of each node
+    - role: site/host/setup_nodes
+      tags:
+        - setup_nodes

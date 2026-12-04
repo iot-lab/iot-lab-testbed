@@ -1,0 +1,5 @@
+---
+acme_ssl_dir: "{{ conf_root_path }}/ssl"
+acme_ssl_cn: "{{ www_server }}"
+acme_ssl_days: 365
+acme_well_known_dir: "{{ data_root_path }}/www/html/.well-known"

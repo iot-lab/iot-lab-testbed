@@ -1,0 +1,7 @@
+---
+# easy-rsa v3 (current) PKI layout: certs/keys under issued/ and private/
+vpn_pki_remote_dir_v3: /etc/openvpn/pki/
+# easy-rsa v2 (legacy) layout: certs/keys flat under easy-rsa/keys/
+vpn_pki_remote_dir_v2: /etc/openvpn/easy-rsa/keys/
+vpn_pki_local_dir: "download/openvpn/{{ main_server }}"
+vpn_ssh_config: "{{ iotlab_ssh_config }}"

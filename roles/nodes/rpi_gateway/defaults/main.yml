@@ -1,0 +1,42 @@
+---
+rpi_models:
+  rpi2b: 'Raspberry Pi 2 Model B'
+  rpi3b: 'Raspberry Pi 3 Model B'
+  rpi3bplus: 'Raspberry Pi 3 Model B+'
+  rpi4b: 'Raspberry Pi 4 Model B Rev 1.2'
+
+rpi_boot_assertions:
+  rpi2b:
+    - "'tftp ${fdt_addr_r} rpi2/bcm2709-rpi-2-b.dtb' in boot_scr.stdout_lines"
+    - "'tftp ${kernel_addr_r} rpi2/zImage || reset' in boot_scr.stdout_lines"
+    - "'setenv nfs_bootargs \"rootwait rw root=/dev/nfs nfsroot=${rootpath} earlyprintk\"' in boot_scr.stdout_lines"
+  rpi3b:
+    - "'tftp ${fdt_addr_r} rpi3/bcm2710-rpi-3-b.dtb' in boot_scr.stdout_lines"
+    - "'tftp ${kernel_addr_r} rpi3/zImage || reset' in boot_scr.stdout_lines"
+    - "'setenv nfs_bootargs \"rootwait rw root=/dev/nfs nfsroot=${rootpath} earlyprintk\"' in boot_scr.stdout_lines"
+  rpi3bplus:
+    - "'tftp ${fdt_addr_r} rpi3/bcm2710-rpi-3-b-plus.dtb' in boot_scr.stdout_lines"
+    - "'tftp ${kernel_addr_r} rpi3/zImage || reset' in boot_scr.stdout_lines"
+    - "'setenv nfs_bootargs \"rootwait rw root=/dev/nfs nfsroot=${rootpath} earlyprintk\"' in boot_scr.stdout_lines"
+
+# Gateway booting a root filesystem image (doc/GATEWAY_ROOTFS.md): the SD card
+# gets the generic first stage script (files/bootscr/boot.source.rootfs),
+# which loads <node address>/boot.scr from the site TFTP server
+# (node properties of the real host, for an alias too: ansible_host)
+rpi_gateway_node_properties: "{{ hostvars[ansible_host | default(inventory_hostname)]['node_properties'] }}"
+rpi_gateway_rootfs: >-
+  {{ (rpi_gateway_node_properties.gateway_rootfs_tag
+      | default(gateway_rootfs_tags[rpi_gateway_node_properties.gw_type | default('')] | default('')))
+     | string | length > 0 }}
+
+# Every gateway gets the generic first stage script: the Yocto gateways too,
+# their second stage comes from the TFTP directory of their type
+# (upload_yocto, setup_nodes). true: the Yocto gateways get the script of their
+# model instead (rpi_boot_assertions, files/bootscr/boot.scr.<gw_detail>), the
+# boot of the sites before the second stage of the Yocto images (rollback).
+rpi_gateway_model_script: false
+rpi_gateway_generic_script: "{{ rpi_gateway_rootfs | bool or not rpi_gateway_model_script | bool }}"
+
+rpi_boot_assertions_rootfs:
+  - "'tftp ${scriptaddr} ${ipaddr}/boot.scr || reset' in boot_scr.stdout_lines"
+  - "'source ${scriptaddr}' in boot_scr.stdout_lines"

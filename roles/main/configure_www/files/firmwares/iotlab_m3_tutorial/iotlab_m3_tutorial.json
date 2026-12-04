@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_m3_tutorial",
+  "filename": "tutorial_m3.elf",
+  "description": "Basic tutorial which provides read sensors, send radio packet and so on",
+  "archi": "m3",
+  "os": "openlab"
+}

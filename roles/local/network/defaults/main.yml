@@ -1,0 +1,16 @@
+---
+# Nodes network of the local testbed on this machine: the bridge (and this
+# machine) is the router of the nodes, as brnodes on a site host
+local_nodes_gw_ipaddr: "172.16.{{ local_nodes_srv_subnet }}.254"
+local_nodes_a8_gw_ipaddr: "10.0.{{ local_nodes_srv_subnet }}.254"
+local_nodes_network: "172.16.{{ local_nodes_subnet }}.0/21"
+local_nodes_a8_network: "10.0.{{ local_nodes_subnet }}.0/21"
+# NetworkManager connections of the bridge and of the nodes interface
+local_nm_bridge_connection: iotlab-nodes
+local_nm_port_connection: iotlab-nodes-port
+# Firewall and Docker networks at boot (systemd unit)
+local_net_script: /usr/local/sbin/iotlab-local-net
+local_hosts_marker: "# {mark} IOT-LAB LOCAL TESTBED NODES"
+# playbooks/local/stop.yml: also remove the nodes network (Docker network,
+# rules, bridge), the nodes interface released
+local_stop_network: true

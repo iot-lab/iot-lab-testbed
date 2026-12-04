@@ -1,0 +1,202 @@
+---
+# Gateways and open Linux nodes of the site that boot a root filesystem
+# image (see doc/GATEWAY_ROOTFS.md and doc/OPEN_LINUX_ROOTFS.md), computed once from
+# the inventory and used by deploy_rootfs_images, configure_dhcp,
+# configure_rpi_netboot and setup_nodes (dependency of those roles).
+#
+# A gateway boots an image when a tag is selected for it:
+# node_properties.gateway_rootfs_tag, or gateway_rootfs_tags[<type>] for its
+# gateway type. The type is gw_type, or a8 for an empty gw_type or iotlab.
+#
+# kernel: file loaded by the bootloader from the boot files of the image.
+# A8 gateways boot the kernel with writable NAND partitions (uImage-mtd-rw)
+# with node_properties.a8_kernel: mtd-rw, to update their bootloader.
+- name: Build the list of the gateways booting a root filesystem image
+  ansible.builtin.set_fact:
+    gateway_rootfs_nodes: >-
+      {%- set result = [] -%}
+      {%- set alias_lookup = {} -%}
+      {%- set alias_group = site_name ~ '_nodes_alias' -%}
+      {%- if alias_group in groups -%}
+        {%- for alias_host in groups[alias_group] -%}
+          {%- set real_host = hostvars[alias_host].ansible_host | default('') -%}
+          {%- if real_host -%}
+            {%- set _ = alias_lookup.update({real_host: alias_host.split('.')[0]}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- for archi_name in ['m3', 'a8', 'custom'] -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ archi_name -%}
+        {%- if group_name in groups -%}
+          {%- set archi_cfg = nodes_archi[archi_name] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- set gw_type = props.gw_type | default('') or '' -%}
+            {%- set target = 'a8' if gw_type in ['', 'iotlab'] else gw_type -%}
+            {%- set tag = props.gateway_rootfs_tag | default(gateway_rootfs_tags[target] | default('')) -%}
+            {%- if props.production | default('YES') != 'NO'
+              and target in gateway_rootfs_targets and tag -%}
+              {%- set node_id = props.node_id | int -%}
+              {%- set ip_addr = archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256) -%}
+              {%- set bootloader = gateway_rootfs_targets[target].bootloader -%}
+              {%- if bootloader == 'uboot-nand' -%}
+                {%- set kernel = 'uImage-mtd-rw' if props.a8_kernel | default('') == 'mtd-rw' else 'uImage' -%}
+              {%- else -%}
+                {%- set kernel = {'uboot-sd': 'zImage', 'eeprom-netboot': 'Image'}[bootloader] -%}
+              {%- endif -%}
+              {%- set _ = result.append({
+                'hostname': alias_lookup[node] if node in alias_lookup else node.split('.')[0],
+                'ip_addr': ip_addr,
+                'mac_dir': props.hwaddr | lower | replace(':', '-'),
+                'target': target,
+                'tag': tag | string,
+                'flavour': gateway_rootfs_targets[target].flavour,
+                'platform': gateway_rootfs_targets[target].platform,
+                'bootloader': bootloader,
+                'kernel': kernel,
+              }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Index the root filesystem gateways by address, list the images to deploy
+  ansible.builtin.set_fact:
+    gateway_rootfs_by_ip: "{{ dict(gateway_rootfs_nodes | map(attribute='ip_addr') | zip(gateway_rootfs_nodes)) }}"
+    gateway_rootfs_images: >-
+      {{ gateway_rootfs_nodes
+         | map('dict2items')
+         | map('selectattr', 'key', 'in', ['flavour', 'platform', 'tag'])
+         | map('items2dict')
+         | unique | sort(attribute='flavour,tag') }}
+
+- name: Report the root filesystem gateways
+  ansible.builtin.debug:
+    msg: >-
+      {{ gateway_rootfs_nodes | length }} gateways boot a root filesystem
+      image: {{ gateway_rootfs_images | map(attribute='flavour') | zip(gateway_rootfs_images
+      | map(attribute='tag')) | map('join', ':') | list }}
+
+# Open Linux nodes of the site that boot a root filesystem image (see
+# doc/OPEN_LINUX_ROOTFS.md): node_properties.open_linux_rootfs_tag, or
+# open_linux_rootfs_tags[<type>] for their type. They always boot the kernel
+# of the deployed image (no mtd-rw kernel for the open nodes). The nodes of
+# a type with an archi (and a gw_type) are the nodes of its group with that
+# archi (and that gw_type).
+- name: Build the list of the open Linux nodes booting a root filesystem image
+  ansible.builtin.set_fact:
+    open_linux_rootfs_nodes: >-
+      {%- set result = [] -%}
+      {%- for target, target_cfg in open_linux_rootfs_targets.items() -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ target_cfg.group -%}
+        {%- if group_name in groups -%}
+          {%- set archi_cfg = nodes_archi[target_cfg.group] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- set node_archi = (props.archi | default('')) if ':' in target_cfg.archi | default('')
+                                 else (props.archi | default('')).split(':')[0] -%}
+            {%- set node_gw_type = props.gw_type | default('') or '' -%}
+            {%- set tag = props.open_linux_rootfs_tag | default(open_linux_rootfs_tags[target] | default('')) -%}
+            {%- if props.production | default('YES') != 'NO' and tag
+              and node_archi == target_cfg.archi | default(node_archi)
+              and node_gw_type == target_cfg.gw_type | default(node_gw_type) -%}
+              {%- set node_id = props.node_id | int -%}
+              {%- set ip_addr = archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256) -%}
+              {%- set _ = result.append({
+                'hostname': node.split('.')[0],
+                'ip_addr': ip_addr,
+                'target': target,
+                'tag': tag | string,
+                'mac': props.hwaddr | lower,
+                'image': target_cfg.image,
+                'flavour': target_cfg.flavour,
+                'platform': target_cfg.platform,
+                'bootloader': target_cfg.bootloader,
+                'kernel': target_cfg.kernel,
+                'idle': target_cfg.idle | bool,
+                'docker_disk': target_cfg.docker_disk | bool,
+              }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Index the root filesystem open Linux nodes by address, list the images to deploy
+  ansible.builtin.set_fact:
+    open_linux_rootfs_by_ip: "{{ dict(open_linux_rootfs_nodes | map(attribute='ip_addr') | zip(open_linux_rootfs_nodes)) }}"
+    open_linux_rootfs_images: >-
+      {{ open_linux_rootfs_nodes
+         | map('dict2items')
+         | map('selectattr', 'key', 'in', ['image', 'flavour', 'platform', 'tag'])
+         | map('items2dict')
+         | unique | sort(attribute='flavour,tag') }}
+
+# A type selected by archi lives in its group only (e.g. the Jetson nodes
+# in node_custom, not in custom: the gateways). For a type selected by
+# gw_type too, only the nodes with that gw_type (a Raspberry Pi 4 gateway,
+# archi rpi4 in custom, is not a node of the rpi4 open Linux type).
+- name: Check that the nodes of the archi types are in their group
+  ansible.builtin.assert:
+    that: misplaced | length == 0
+    fail_msg: >-
+      These nodes have the archi of an open Linux type but are not in its
+      inventory group (<site>_nodes_<group> of open_linux_rootfs_targets):
+      {{ misplaced }}
+    quiet: true
+  vars:
+    misplaced: >-
+      {%- set result = [] -%}
+      {%- for target, target_cfg in open_linux_rootfs_targets.items() if target_cfg.archi is defined -%}
+        {%- for archi_name in nodes_archi if archi_name != target_cfg.group -%}
+          {%- for node in groups[site_name ~ '_nodes_' ~ archi_name] | default([]) -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- set node_archi = (props.archi | default('')) if ':' in target_cfg.archi
+                                 else (props.archi | default('')).split(':')[0] -%}
+            {%- if node_archi == target_cfg.archi
+              and (props.gw_type | default('') or '') == target_cfg.gw_type | default(props.gw_type | default('') or '') -%}
+              {%- set _ = result.append(node.split('.')[0] ~ ' (' ~ archi_name ~ ', expected ' ~ target_cfg.group ~ ')') -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+# The nodes of an idle type have no Yocto image to fall back to
+- name: Check that the nodes of the idle types boot an image
+  ansible.builtin.assert:
+    that: missing | length == 0
+    fail_msg: >-
+      No open_linux_rootfs_tag (node_properties) or open_linux_rootfs_tags
+      entry for these nodes, required by their type: {{ missing }}
+    quiet: true
+  vars:
+    missing: >-
+      {%- set result = [] -%}
+      {%- for target, target_cfg in open_linux_rootfs_targets.items() if target_cfg.idle | bool -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ target_cfg.group -%}
+        {%- for node in groups[group_name] | default([]) | sort -%}
+          {%- set props = hostvars[node].node_properties -%}
+          {%- set node_archi = (props.archi | default('')) if ':' in target_cfg.archi | default('')
+                               else (props.archi | default('')).split(':')[0] -%}
+          {%- if props.production | default('YES') != 'NO'
+            and node_archi == target_cfg.archi | default('')
+            and (props.gw_type | default('') or '') == target_cfg.gw_type | default(props.gw_type | default('') or '')
+            and not (props.open_linux_rootfs_tag | default(open_linux_rootfs_tags[target] | default(''))) -%}
+            {%- set _ = result.append(node.split('.')[0]) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Report the root filesystem open Linux nodes
+  ansible.builtin.debug:
+    msg: >-
+      {{ open_linux_rootfs_nodes | length }} open Linux nodes boot a root
+      filesystem image: {{ open_linux_rootfs_images | map(attribute='flavour') | zip(open_linux_rootfs_images
+      | map(attribute='tag')) | map('join', ':') | list }}

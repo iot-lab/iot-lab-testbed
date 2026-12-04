@@ -1,0 +1,86 @@
+---
+# Experiment start and stop scripts of the open Linux nodes
+# (tools/start_stop_experiment, doc/OPEN_LINUX_ROOTFS.md), run by the site
+# manager in the nfs container.
+
+- name: Check the nfs container image has python3 and python3-ldap
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --entrypoint
+      - python3
+      - "{{ release_experiment_nfs_image }}"
+      - -c
+      - import ldap
+  register: release_experiment_python3
+  changed_when: false
+  failed_when: false
+
+- name: Fail if the nfs container image can't run the scripts
+  ansible.builtin.fail:
+    msg: >-
+      {{ release_experiment_nfs_image }} has no python3 or python3-ldap
+      ({{ release_experiment_python3.stderr | default('') | trim }}): the
+      experiment scripts are python3. Deploy an nfs image with them first
+      (doc/OPEN_LINUX_ROOTFS.md), the scripts of the site are left unchanged.
+  when: release_experiment_python3.rc != 0
+
+- name: Resolve project root directory
+  ansible.builtin.set_fact:
+    release_experiment_project_root: "{{ project_root }}"
+  delegate_to: localhost
+
+- name: Upload start_stop_experiment to server
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh --exclude __pycache__ --exclude 'test_*.py'
+      -e "ssh -F {{ release_experiment_project_root }}/{{ release_experiment_ssh_config }}"
+      {{ testbed_root }}/tools/start_stop_experiment
+      {{ inventory_hostname }}:{{ release_experiment_data_images_dir }}/
+  delegate_to: localhost
+  become: false
+  changed_when: true
+  when: iotlab_mode | default('testbed') != 'local'
+
+# local testbed: the checkout is on the site host itself
+- name: Copy start_stop_experiment (local testbed)
+  ansible.builtin.command:
+    cmd: >-
+      rsync -ah --exclude __pycache__ --exclude 'test_*.py'
+      {{ testbed_root }}/tools/start_stop_experiment
+      {{ release_experiment_data_images_dir }}/
+  changed_when: true
+  when: iotlab_mode | default('testbed') == 'local'
+
+- name: Deploy the site configuration of the scripts
+  ansible.builtin.template:
+    src: start_stop.ini.j2
+    dest: "{{ release_experiment_data_images_dir }}/start_stop_experiment/start_stop.ini"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy the key of the web shell
+  ansible.builtin.copy:
+    content: 'from="{{ release_experiment_shell_from }}" {{ release_experiment_shell_public_key }}{{ "\n" }}'
+    dest: "{{ release_experiment_data_images_dir }}/start_stop_experiment/shell_authorized_key"
+    owner: root
+    group: root
+    mode: "0644"
+  when: release_experiment_shell_public_key | length > 0
+
+- name: Remove the key of the web shell
+  ansible.builtin.file:
+    path: "{{ release_experiment_data_images_dir }}/start_stop_experiment/shell_authorized_key"
+    state: absent
+  when: release_experiment_shell_public_key | length == 0
+
+- name: Deploy the admin and servers ssh keys of the open Linux nodes
+  ansible.builtin.copy:
+    content: "{{ release_experiment_authorized_keys }}"
+    dest: "{{ release_experiment_data_images_dir }}/start_stop_experiment/authorized_keys"
+    owner: root
+    group: root
+    mode: "0644"

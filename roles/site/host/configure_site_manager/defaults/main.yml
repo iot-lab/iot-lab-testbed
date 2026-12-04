@@ -1,0 +1,58 @@
+---
+conf_root_path: "{{ iotlab_root }}/conf"
+data_root_path: "{{ iotlab_root }}/data"
+
+configure_sm_conf_path: "{{ conf_root_path }}/site-manager"
+configure_sm_data_path: "{{ data_root_path }}/site-manager"
+configure_sm_experiments_path: "{{ data_root_path }}/site-manager/experiments"
+configure_sm_env_file: "{{ conf_root_path }}/site-manager/conf/site-manager.env"
+
+configure_sm_uid: "1000"
+configure_sm_user_ssh: senslabeh
+configure_sm_ssh_port: 2222
+configure_sm_path_experiments: /var/lib/iotlab/experiments
+configure_sm_home_users_path: /senslab/users/
+# Frontend interface facing the nodes, used when the detection on the srvssh
+# guest finds no ethernet interface; set configure_sm_frontend_iface_override
+# in the site group_vars to force a value
+configure_sm_frontend_iface: eth1
+# run_script installation on the frontend
+configure_sm_script_tools_path: /opt/script_tools/
+configure_sm_script_run_path: /var/lib/script_tools/
+# Site host as seen from the containers (aux address of the iotlab_default
+# macvlan, configure_network): power command of the open Linux nodes
+# without gateway (gw_type none)
+configure_sm_host_power: "192.168.{{ host.brservers_subnet }}.223"
+# Reboot of a Jetson node after an experiment: about 3 to 4 minutes (TFTP
+# of its kernel, NFS root). With the teardown of the experiment (firewall,
+# Linux distribution) and the power cycle, the stop must stay well below the
+# 480s of the OAR epilogue (and of the testbed manager), or OAR ends the job
+# while the site manager still waits for the node
+configure_sm_power_boot_timeout: 330
+# Silence before the site manager waits for a rebooting Jetson node (the
+# kernel alone takes about 90s to load over TFTP)
+configure_sm_power_boot_delay: 150
+# Per archi values of the two above (archi without its second part): the
+# Raspberry Pi and Jetson Orin (UEFI) nodes have no U-Boot network quirk,
+# a shorter silence is enough (not measured yet)
+# Jetson Orin: 149s from the power cycle to ssh on a test site (2026-10-19),
+# with PXE over IPv4 first in its firmware boot order (doc/OPEN_LINUX_ROOTFS.md):
+# the default timeout. 338s with the default boot order of the firmware
+# (HTTP and IPv6 network boot first).
+configure_sm_power_boot_timeouts: {}
+configure_sm_power_boot_delays:
+  rpi4: 30
+  rpi5: 30
+  jetson-orin: 60
+# Open Linux images of the users (doc/OPEN_LINUX_ROOTFS.md, User images):
+# flavour of the root filesystem images per archi, every type of
+# open_linux_rootfs_targets (A8: archi a8, the type has no archi). The nodes
+# of the other archis boot their default image; so do the nodes of these
+# archis that can't boot the image (start.py: another flavour or base
+# version than their deployed version).
+configure_sm_user_image_flavours: >-
+  {%- set result = {} -%}
+  {%- for target, target_cfg in open_linux_rootfs_targets.items() -%}
+    {%- set _ = result.update({target_cfg.archi | default(target): target_cfg.flavour}) -%}
+  {%- endfor -%}
+  {{ result }}

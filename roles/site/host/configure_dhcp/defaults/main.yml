@@ -1,0 +1,20 @@
+---
+# host.brnodes_subnet overrides the derived value (e.g. 64, legacy addressing)
+brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+brnodes_srv_subnet: "{{ brnodes_subnet | int + 7 }}"
+brnodes_network: "172.16.{{ brnodes_subnet }}.0"
+brnodes_ipaddr: "172.16.{{ brnodes_srv_subnet }}.254"
+brnodes_srvtftp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.195"
+brnodes_srvnfs_ipaddr: "172.16.{{ brnodes_srv_subnet }}.196"
+brnodes_a8_network: "10.0.{{ brnodes_subnet }}.0"
+brnodes_a8_ipaddr: "10.0.{{ brnodes_srv_subnet }}.254"
+brnodes_a8_srvtftp_ipaddr: "10.0.{{ brnodes_srv_subnet }}.195"
+
+# DNS server of the gateways: the DNS of the main server (servers network,
+# through the site host)
+dhcp_dns_server: "{{ hostvars[main_server]['services']['srvdns'] }}"
+
+dhcp_config_path: "{{ iotlab_root }}/conf/dhcp/dhcpd.conf"
+dhcp_default_lease_time: 86400
+dhcp_max_lease_time: 86400
+dhcp_debug: false

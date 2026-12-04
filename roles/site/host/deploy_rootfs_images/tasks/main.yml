@@ -1,0 +1,86 @@
+---
+# Deploy the root filesystem images selected in the inventory on the site
+# host: gateway images (gateway_rootfs_images) and open Linux images
+# (open_linux_rootfs_images), see the rootfs_images_nodes role,
+# doc/GATEWAY_ROOTFS.md and doc/OPEN_LINUX_ROOTFS.md.
+
+- name: List the images to deploy
+  ansible.builtin.set_fact:
+    rootfs_images_deployments: >-
+      {{ gateway_rootfs_images | map('combine', {'kind': 'gateway'}) | list
+         + open_linux_rootfs_images | map('combine', {'kind': 'open-linux'}) | list }}
+
+- name: Create the root filesystem and boot files directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: >-
+    {%- set result = [] -%}
+    {%- for kind, targets in [('gateway', gateway_rootfs_targets), ('open-linux', open_linux_rootfs_targets)] -%}
+      {%- for flavour in targets.values() | map(attribute='flavour') | unique -%}
+        {%- set _ = result.append(rootfs_images_kinds[kind].dir ~ '/' ~ flavour) -%}
+        {%- set _ = result.append(rootfs_images_kinds[kind].tftp_dir ~ '/' ~ flavour) -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ result }}
+
+# Pulling and unpacking can't be simulated (commands): in check mode, only
+# list the images, the DHCP and node roles still show their changes
+- name: Report the images to deploy (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      {{ rootfs_images_deployments
+         | map(attribute='kind') | zip(rootfs_images_deployments | map(attribute='flavour'),
+                                       rootfs_images_deployments | map(attribute='tag'))
+         | map('join', ':') | list }}
+  when: ansible_check_mode
+
+- name: Deploy the images
+  when: rootfs_images_deployments | length > 0 and not ansible_check_mode
+  block:
+    - name: Prepare the gateway sshd host keys
+      when: gateway_rootfs_images | length > 0
+      block:
+        - name: Copy the gateway sshd host keys archive
+          ansible.builtin.copy:
+            src: "{{ rootfs_images_sshd_keys_archive }}"
+            dest: /tmp/rootfs_images_sshd_keys.tar.gz
+            mode: "0600"
+
+        - name: Create the gateway sshd host keys directory
+          ansible.builtin.file:
+            path: /tmp/rootfs_images_sshd_keys
+            state: directory
+            mode: "0700"
+
+        - name: Extract the gateway sshd host keys
+          ansible.builtin.unarchive:
+            src: /tmp/rootfs_images_sshd_keys.tar.gz
+            dest: /tmp/rootfs_images_sshd_keys
+            remote_src: true
+
+    - name: Deploy each image
+      ansible.builtin.include_tasks: image.yml
+      loop: "{{ rootfs_images_deployments }}"
+      loop_control:
+        loop_var: rootfs_images_item
+        label: >-
+          {{ rootfs_images_item.image | default(rootfs_images_kinds[rootfs_images_item.kind].image)
+          }}:{{ rootfs_images_item.tag }}
+          ({{ rootfs_images_item.flavour }}, {{ rootfs_images_item.platform }})
+
+  always:
+    - name: Remove the gateway sshd host keys
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /tmp/rootfs_images_sshd_keys.tar.gz
+        - /tmp/rootfs_images_sshd_keys
+
+- name: Remove the versions not used anymore
+  ansible.builtin.include_tasks: cleanup.yml
+  when: rootfs_images_cleanup | bool

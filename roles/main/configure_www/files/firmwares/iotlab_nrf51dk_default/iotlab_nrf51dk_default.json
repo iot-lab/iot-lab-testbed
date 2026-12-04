@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_nrf51dk_default",
+  "filename": "nrf51dk-default.elf",
+  "description": "RIOT default example",
+  "archi": "nrf51dk",
+  "os": "RIOT"
+}

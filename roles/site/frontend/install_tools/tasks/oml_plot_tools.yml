@@ -1,0 +1,43 @@
+---
+- name: Install matplotlib system dependencies
+  ansible.builtin.apt:
+    name:
+      - tk-dev
+      - python3-tk
+      - libjpeg62-turbo-dev
+      - libpng-dev
+    state: present
+
+- name: Install numpy and matplotlib via apt (post-buster)
+  ansible.builtin.apt:
+    name:
+      - python3-numpy
+      - python3-matplotlib
+    state: present
+  when: kvm.guest_distrib != 'buster'
+
+- name: Install numpy via pip (buster)
+  ansible.builtin.pip:
+    name: "numpy=={{ numpy_version }}"
+    state: latest
+    executable: pip3
+  when: kvm.guest_distrib == 'buster'
+
+- name: Install matplotlib via pip (buster)
+  ansible.builtin.pip:
+    name: "matplotlib=={{ matplotlib_version }}"
+    state: latest
+    executable: pip3
+  when: kvm.guest_distrib == 'buster'
+
+- name: Install oml-plot-tools
+  ansible.builtin.pip:
+    name: "https://github.com/iot-lab/oml-plot-tools/archive/{{ oml_plot_tools_version }}.tar.gz"
+    state: latest
+    executable: pip3
+    extra_args: "{{ pip_extra_args | default('') }}"
+
+- name: Check oml-plot-tools installation
+  ansible.builtin.command:
+    cmd: plot_oml_consum --help
+  changed_when: false

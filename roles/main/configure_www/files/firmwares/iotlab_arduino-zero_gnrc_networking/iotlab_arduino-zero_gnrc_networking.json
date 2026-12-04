@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_arduino-zero_gnrc_networking",
+  "filename": "arduino-zero-gnrc-networking.elf",
+  "description": "RIOT GNRC networking example",
+  "archi": "arduino-zero",
+  "os": "RIOT"
+}

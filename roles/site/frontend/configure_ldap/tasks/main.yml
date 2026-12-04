@@ -1,0 +1,80 @@
+---
+# Buster: libnss-ldap + nscd (direct LDAP queries via NSS module)
+# Trixie: libnss-ldapd + nslcd (daemon-based LDAP queries)
+
+- name: Install LDAP NSS packages (buster)
+  ansible.builtin.apt:
+    name:
+      - libnss-ldap
+      - nscd
+    state: present
+  when: kvm.guest_distrib == 'buster'
+
+- name: Install LDAP NSS packages (trixie)
+  ansible.builtin.apt:
+    name:
+      - libnss-ldapd
+      - nslcd
+    state: present
+  when: kvm.guest_distrib != 'buster'
+
+- name: Deploy nsswitch.conf
+  ansible.builtin.copy:
+    src: nsswitch.conf
+    dest: /etc/nsswitch.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Ensure /etc/ldap directory exists
+  ansible.builtin.file:
+    path: /etc/ldap
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Deploy ldap.conf
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/ldap.conf.j2"
+    dest: /etc/ldap/ldap.conf
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+
+- name: Deploy libnss-ldap.conf (buster)
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/libnss-ldap.conf.j2"
+    dest: /etc/libnss-ldap.conf
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+  when: kvm.guest_distrib == 'buster'
+
+- name: Deploy nslcd.conf (trixie)
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/nslcd.conf.j2"
+    dest: /etc/nslcd.conf
+    owner: root
+    group: nslcd
+    mode: '0640'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+  when: kvm.guest_distrib != 'buster'
+
+- name: Enable and restart nslcd (trixie)
+  ansible.builtin.service:
+    name: nslcd
+    enabled: true
+    state: restarted
+  when: kvm.guest_distrib != 'buster'
+
+- name: Restart nscd (buster)
+  ansible.builtin.service:
+    name: nscd
+    state: restarted
+  when: kvm.guest_distrib == 'buster'

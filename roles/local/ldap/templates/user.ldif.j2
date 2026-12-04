@@ -1,0 +1,30 @@
+# Managed by Ansible - do not edit manually
+# Default user of the local testbed: the account running the playbook (same
+# uid, so that the experiment results are its files), admin (racine.ldif)
+dn: uid={{ local_user_login }},{{ ldap.people_dn }}
+shadowExpire: -1
+description: Default user of the local testbed
+quota: /dev/vdb:2000000:2500000:0:0
+uidNumber: {{ local_user_uid }}
+loginShell: /bin/bash
+l: Local
+sn: {{ local_user_login }}
+ou: Local
+mail: {{ local_user_login }}@localhost
+homeDirectory: /senslab/users/{{ local_user_login }}
+st: Local
+givenName: {{ local_user_login }}
+uid: {{ local_user_login }}
+sshPublicKey: {{ local_user_ssh_public_key }}
+gecos: {{ local_user_login }}
+gidNumber: {{ ldap.users_uid_gid }}
+cn: {{ local_user_login }}
+userPassword: {{ local_user_password | ssha(local_ldap_salt) }}
+objectClass: top
+objectClass: person
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: posixAccount
+objectClass: shadowAccount
+objectClass: systemQuotas
+objectClass: ldapPublicKey

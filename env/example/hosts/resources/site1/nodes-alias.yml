@@ -1,0 +1,10 @@
+# Other names of some nodes of site1: the Raspberry Pi 4 gateway custom-1 is
+# also rpi-pico-1 (DHCP and DNS name)
+site1:
+  children:
+    site1_nodes_alias:
+      children:
+        site1_nodes_rpi_pico:
+          hosts:
+            rpi-pico-1.site1.example.org:
+              ansible_host: custom-1.site1.example.org

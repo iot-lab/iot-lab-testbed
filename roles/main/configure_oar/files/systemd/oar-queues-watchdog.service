@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-enable the OAR scheduling queues when all are stopped
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oar-queues-watchdog

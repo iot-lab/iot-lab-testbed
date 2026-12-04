@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_samr21_default",
+  "filename": "samr21-default.elf",
+  "description": "RIOT default example",
+  "archi": "samr21",
+  "os": "RIOT"
+}

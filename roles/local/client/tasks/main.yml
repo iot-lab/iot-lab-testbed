@@ -1,0 +1,34 @@
+---
+# Credentials and environment of the CLI for the default user, in the state
+# directory of the local testbed (never ~/.iotlabrc, the IoT-LAB
+# credentials of the user)
+- name: Write the credentials of the default user (iotlabcli format)
+  ansible.builtin.copy:
+    content: "{{ local_user_login }}:{{ local_user_password | b64encode }}\n"
+    dest: "{{ local_state_dir }}/iotlabrc"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Write the environment of the CLI
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ local_state_dir }}/env"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+
+- name: Report how to use the local testbed
+  ansible.builtin.debug:
+    msg: "{{ local_client_report + (local_client_poe_report if local_power_mode == 'poe' else []) }}"
+  vars:
+    local_client_report:
+      - "Local testbed ready, user {{ local_user_login }} (password in {{ local_secrets_dir }}/user)"
+      - "CLI: source {{ local_state_dir }}/env, then e.g. iotlab-status --nodes"
+      - "Nodes: {{ nodes | map(attribute='group') | map('replace', '_', '-') | zip(nodes | map(attribute='node_id') | map('string')) | map('join', '-') | join(', ') }}"
+      - "SD card of a Raspberry Pi gateway: ansible-playbook playbooks/local/sdcard.yml -e node=<node>"
+      - "Logs: journalctl -t site-manager, -t dhcpd, -t nfsd, -t testbed-manager, -t site-command"
+    local_client_poe_report:
+      - "PoE switch {{ local_switch.type }} {{ local_switch.ip }}: key authentication (Cisco, TP-Link) with {{ local_secrets_dir }}/ssh_switch.pub"
+      - "Power a node without gateway: sudo docker exec site-command iotlab-node-power cycle <node>"

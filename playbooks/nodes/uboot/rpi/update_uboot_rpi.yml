@@ -1,0 +1,10 @@
+- hosts: nodes
+  user: root
+  gather_facts: false
+  any_errors_fatal: false
+  strategy: free
+  vars:
+    gw_detail: "{{ hostvars[ansible_host]['node_properties']['gw_detail'] }}"
+  roles:
+    - role: nodes/rpi_gateway
+      tags: update

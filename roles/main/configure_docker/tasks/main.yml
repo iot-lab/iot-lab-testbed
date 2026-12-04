@@ -1,0 +1,15 @@
+---
+- name: Disable systemd-resolved to free port 53 for DNS container
+  ansible.builtin.systemd:
+    name: systemd-resolved
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Deploy docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ docker_compose_path }}"
+    owner: root
+    group: root
+    mode: "0644"

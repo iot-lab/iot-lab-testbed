@@ -1,0 +1,57 @@
+---
+- name: Install cron
+  ansible.builtin.apt:
+    name: cron
+    state: present
+
+- name: Create SSL directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ acme_ssl_dir }}/certs"
+      mode: "0755"
+    - path: "{{ acme_ssl_dir }}/private"
+      mode: "0710"
+
+- name: Generate SSL private key
+  ansible.builtin.command:
+    cmd: openssl genrsa -out {{ acme_ssl_dir }}/private/ssl-iot-lab.key 2048
+  args:
+    creates: "{{ acme_ssl_dir }}/private/ssl-iot-lab.key"
+
+- name: Set SSL private key permissions
+  ansible.builtin.file:
+    path: "{{ acme_ssl_dir }}/private/ssl-iot-lab.key"
+    mode: "0600"
+
+- name: Generate self-signed SSL certificate
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -new -x509
+      -key {{ acme_ssl_dir }}/private/ssl-iot-lab.key
+      -out {{ acme_ssl_dir }}/certs/ssl-iot-lab.crt
+      -days {{ acme_ssl_days }}
+      -subj "/CN={{ acme_ssl_cn }}"
+  args:
+    creates: "{{ acme_ssl_dir }}/certs/ssl-iot-lab.crt"
+
+- name: Create ACME well-known directory
+  ansible.builtin.file:
+    path: "{{ acme_well_known_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Add cron job header
+  ansible.builtin.lineinfile:
+    path: /etc/crontab
+    line: "# IoT-LAB main server cron jobs"
+    create: true
+
+- name: Add certbot weekly renewal cron job
+  ansible.builtin.lineinfile:
+    path: /etc/crontab
+    regexp: 'certbot'
+    line: "45 6 * * 1     root docker compose -f /{{ iotlab_partition_name }}/docker-compose.yml up certbot >> /var/log/iotlab/docker-compose-cron.log 2>&1"
+    create: true

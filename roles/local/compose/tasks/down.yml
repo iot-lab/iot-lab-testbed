@@ -1,0 +1,16 @@
+---
+# Services of the compose file stopped and their containers removed
+# (playbooks/local/stop.yml): with restart: always, a stopped container
+# would start again with the Docker daemon. The data stays in /iotlab.
+- name: Check the compose file
+  ansible.builtin.stat:
+    path: "{{ docker_compose_path }}"
+  register: local_compose_file
+
+- name: Stop the services
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    state: absent
+  when: local_compose_file.stat.exists

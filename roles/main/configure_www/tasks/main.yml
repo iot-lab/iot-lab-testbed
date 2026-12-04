@@ -1,0 +1,76 @@
+---
+# Build per-site websocket/camera proxy entries from hostvars
+- name: Build www clients list
+  ansible.builtin.set_fact:
+    www_clients: >-
+      {%- set clients = [] -%}
+      {%- for site_host in groups['sites'] if hostvars[site_host]['main_server'] == inventory_hostname -%}
+        {%- set hvars = hostvars[site_host] -%}
+        {%- set svc = hvars.services -%}
+        {%- set ws_addr = svc.srvws if svc.srvws is defined else svc.srveh -%}
+        {%- set cam_addr = svc.srvcam if svc.srvcam is defined else svc.srveh -%}
+        {%- set _ = clients.append({'site': hvars.site_name, 'ws_address': ws_addr, 'cam_address': cam_addr}) -%}
+      {%- endfor -%}
+      {{ clients }}
+
+- name: Create Apache conf directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ conf_root_path }}/apache2/conf-available"
+    - "{{ conf_root_path }}/apache2/mods-available"
+    - "{{ conf_root_path }}/apache2/sites-available"
+    - "{{ conf_root_path }}/ssl/certs"
+    - "{{ conf_root_path }}/ssl/private"
+
+- name: Deploy Apache static configs
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ conf_root_path }}/{{ item.dest }}"
+  loop:
+    - {src: security.conf,             dest: apache2/conf-available/security.conf}
+    - {src: ssl.conf,                  dest: apache2/mods-available/ssl.conf}
+    - {src: apache2-proxy.conf,        dest: apache2/mods-available/proxy.conf}
+    - {src: apache2-000-default.conf,  dest: apache2/sites-available/000-default.conf}
+    - {src: yocto-images.conf,         dest: apache2/conf-available/yocto-images.conf}
+    - {src: testbed-webportal.conf,    dest: apache2/conf-available/testbed-webportal.conf}
+  loop_control:
+    label: "{{ item.src }}"
+
+- name: Deploy Apache SSL vhost
+  ansible.builtin.template:
+    src: apache2-default-ssl.conf.j2
+    dest: "{{ conf_root_path }}/apache2/sites-available/default-ssl.conf"
+  vars:
+    clients: "{{ www_clients }}"
+
+
+- name: Create www html well-known directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/www/html/.well-known"
+    state: directory
+    mode: "0755"
+
+- name: Remove existing preset firmwares directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/testbed-manager/experiments/firmwares"
+    state: absent
+
+- name: Create preset firmwares directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/testbed-manager/experiments/firmwares"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+
+- name: Deploy preset firmwares
+  ansible.builtin.copy:
+    src: firmwares/
+    dest: "{{ data_root_path }}/testbed-manager/experiments/firmwares/"
+    owner: "1000"
+    group: "1000"
+    mode: "0644"
+    directory_mode: "0755"

@@ -1,0 +1,107 @@
+---
+- name: Assert requested vCPU leaves headroom on the host
+  ansible.builtin.assert:
+    that: (resize_kvm_guest_cpu | int) <= (ansible_facts['processor_vcpus'] - resize_kvm_guest_min_host_cpu_headroom)
+    fail_msg: >-
+      Requested {{ resize_kvm_guest_cpu }} vCPU(s) for {{ resize_kvm_guest_name }} would leave
+      less than {{ resize_kvm_guest_min_host_cpu_headroom }} vCPU(s) for the host itself
+      (host has {{ ansible_facts['processor_vcpus'] }} total).
+
+- name: Assert requested memory leaves headroom on the host
+  ansible.builtin.assert:
+    that: (resize_kvm_guest_memory | int) <= (ansible_facts['memtotal_mb'] - resize_kvm_guest_min_host_mem_headroom_mb)
+    fail_msg: >-
+      Requested {{ resize_kvm_guest_memory }} MB for {{ resize_kvm_guest_name }} would leave
+      less than {{ resize_kvm_guest_min_host_mem_headroom_mb }} MB for the host itself
+      (host has {{ ansible_facts['memtotal_mb'] }} MB total).
+
+- name: Get current maximum vCPU count for {{ resize_kvm_guest_name }}
+  ansible.builtin.command:
+    cmd: "virsh vcpucount {{ resize_kvm_guest_name }} --config --maximum"
+  register: resize_kvm_current_vcpu
+  changed_when: false
+
+- name: Get current dominfo for {{ resize_kvm_guest_name }}
+  ansible.builtin.command:
+    cmd: "virsh dominfo {{ resize_kvm_guest_name }}"
+  register: resize_kvm_dominfo
+  changed_when: false
+
+- name: Parse current guest specs
+  ansible.builtin.set_fact:
+    resize_kvm_current_cpu: "{{ resize_kvm_current_vcpu.stdout | trim | int }}"
+    resize_kvm_current_memory_mb: "{{ (resize_kvm_dominfo.stdout | regex_search('Max memory:\\s+(\\d+)', '\\1'))[0] | int // 1024 }}"
+
+- name: Determine if a resize is needed
+  ansible.builtin.set_fact:
+    resize_kvm_needed: >-
+      {{ resize_kvm_current_cpu != (resize_kvm_guest_cpu | int)
+         or resize_kvm_current_memory_mb != (resize_kvm_guest_memory | int) }}
+
+- name: Check if {{ resize_kvm_guest_name }} is running
+  ansible.builtin.command:
+    cmd: virsh list --name
+  register: resize_kvm_running
+  changed_when: false
+  when: resize_kvm_needed
+
+- name: Set fact for guest running state
+  ansible.builtin.set_fact:
+    resize_kvm_was_running: "{{ resize_kvm_needed and (resize_kvm_guest_name in resize_kvm_running.stdout) }}"
+  when: resize_kvm_needed
+
+- name: Shutdown {{ resize_kvm_guest_name }} before resize
+  ansible.builtin.command:
+    cmd: "virsh shutdown {{ resize_kvm_guest_name }}"
+  when: resize_kvm_needed and resize_kvm_was_running
+  changed_when: true
+
+- name: Wait for {{ resize_kvm_guest_name }} to shut off
+  ansible.builtin.command:
+    cmd: "virsh domstate {{ resize_kvm_guest_name }}"
+  register: resize_kvm_state
+  until: resize_kvm_state.stdout == "shut off"
+  retries: 30
+  delay: 5
+  changed_when: false
+  when: resize_kvm_needed and resize_kvm_was_running
+
+- name: Set maximum vCPU count for {{ resize_kvm_guest_name }}
+  ansible.builtin.command:
+    cmd: "virsh setvcpus {{ resize_kvm_guest_name }} {{ resize_kvm_guest_cpu }} --config --maximum"
+  when: resize_kvm_needed
+  changed_when: true
+
+- name: Set current vCPU count for {{ resize_kvm_guest_name }}
+  ansible.builtin.command:
+    cmd: "virsh setvcpus {{ resize_kvm_guest_name }} {{ resize_kvm_guest_cpu }} --config"
+  when: resize_kvm_needed
+  changed_when: true
+
+- name: Set maximum memory for {{ resize_kvm_guest_name }}
+  ansible.builtin.command:
+    cmd: "virsh setmaxmem {{ resize_kvm_guest_name }} {{ resize_kvm_guest_memory }}M --config"
+  when: resize_kvm_needed
+  changed_when: true
+
+- name: Set current memory for {{ resize_kvm_guest_name }}
+  ansible.builtin.command:
+    cmd: "virsh setmem {{ resize_kvm_guest_name }} {{ resize_kvm_guest_memory }}M --config"
+  when: resize_kvm_needed
+  changed_when: true
+
+- name: Start {{ resize_kvm_guest_name }} after resize
+  ansible.builtin.command:
+    cmd: "virsh start {{ resize_kvm_guest_name }}"
+  when: resize_kvm_needed and resize_kvm_was_running
+  changed_when: true
+
+- name: Wait for {{ resize_kvm_guest_name }} to be running
+  ansible.builtin.command:
+    cmd: "virsh domstate {{ resize_kvm_guest_name }}"
+  register: resize_kvm_started
+  until: resize_kvm_started.stdout == "running"
+  retries: 12
+  delay: 5
+  changed_when: false
+  when: resize_kvm_needed and resize_kvm_was_running

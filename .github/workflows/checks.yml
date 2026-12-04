@@ -1,0 +1,86 @@
+name: checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  playbooks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install ansible and required collections
+        run: |
+          pip install ansible-core
+          ansible-galaxy collection install -r requirements.yml
+
+      # Both configurations are checked: the example inventory (several
+      # hosts) and the local testbed. target_host/target_site are dummies
+      # for the playbooks that select their hosts from an extra var.
+      - name: Syntax-check playbooks
+        run: |
+          rc=0
+          for config in conf/example/ansible.cfg conf/local/ansible.cfg; do
+            for playbook in $(find playbooks -name '*.yml' | sort); do
+              echo "=== ${config} ${playbook}"
+              ANSIBLE_CONFIG="${config}" ansible-playbook "${playbook}" \
+                --syntax-check -e target_host=ci-dummy -e target_site=ci-dummy || rc=1
+            done
+          done
+          exit ${rc}
+
+      - name: Check python tools compile
+        run: python -m compileall -q tools
+
+      - name: Test the experiment start and stop scripts
+        run: |
+          pip install pytest
+          python -m pytest --doctest-modules tools/start_stop_experiment
+
+      - name: Test the user image tool
+        run: python -m pytest --doctest-modules tools/user_image
+
+      - name: Test the site command dispatcher
+        run: python -m pytest --doctest-modules tools/site_command
+
+      - name: Test the node power command
+        run: |
+          pip install pexpect
+          python -m pytest --doctest-modules tools/poe_control
+
+      - name: Test the helpers of the local testbed
+        run: |
+          python -m doctest roles/local/preflight/files/route_conflicts.py
+          python -m doctest roles/common/ldap_ssha/filter_plugins/ssha.py
+
+      # Configuration files of the local testbed from a test configuration
+      # (poe mode, every kind of node), nothing applied; the compose files
+      # checked by docker compose
+      - name: Render the local testbed
+        env:
+          ANSIBLE_CONFIG: conf/local/ansible.cfg
+        run: |
+          state="${RUNNER_TEMP}/local-state"
+          out="${RUNNER_TEMP}/local-render"
+          mkdir -p "${state}"
+          ssh-keygen -q -t ed25519 -N '' -f "${state}/id_ed25519"
+          ansible-playbook playbooks/local/render.yml \
+            -e local_config_file="${PWD}/tests/local/local.yml" \
+            -e local_state_dir="${state}" -e local_render_dir="${out}"
+          docker compose -f "${out}/iotlab/docker-compose.main.yml" config -q
+          docker compose -f "${out}/iotlab/docker-compose.site.yml" config -q
+
+  reuse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: REUSE compliance
+        uses: fsfe/reuse-action@v6

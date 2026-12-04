@@ -1,0 +1,195 @@
+---
+# Gateway nodes whose gw_type maps to a yocto_targets entry with
+# boot_method: eeprom-netboot (currently only rpi5) netboot via their own
+# EEPROM bootloader (TFTP_PREFIX, per-MAC directory) instead of U-Boot --
+# see env/common/group_vars/all/yocto_vars.yml yocto_targets.*.boot_method
+# and ../iot-lab-local-boot (validated reference implementation) for why.
+# Data-driven so a future eeprom-netboot board just needs a yocto_targets
+# entry, not a code change here.
+- name: Build list of eeprom-netboot gateway nodes
+  ansible.builtin.set_fact:
+    rpi_netboot_nodes: >-
+      {%- set result = [] -%}
+      {%- set alias_lookup = {} -%}
+      {%- set alias_group = site_name ~ '_nodes_alias' -%}
+      {%- if alias_group in groups -%}
+        {%- for alias_host in groups[alias_group] -%}
+          {%- set real_host = hostvars[alias_host].ansible_host | default('') -%}
+          {%- if real_host -%}
+            {%- set _ = alias_lookup.update({real_host: alias_host.split('.')[0]}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- for archi_name in ['m3', 'a8', 'custom'] -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ archi_name -%}
+        {%- if group_name in groups -%}
+          {%- set archi_cfg = nodes_archi[archi_name] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- set gw_type = props.gw_type | default('') -%}
+            {%- if props.production | default('YES') != 'NO'
+              and gw_type in yocto_targets
+              and yocto_targets[gw_type].boot_method | default('') == 'eeprom-netboot' -%}
+              {%- set node_id = props.node_id | int -%}
+              {%- set ip_addr = archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256) -%}
+              {%- set hostname = alias_lookup[node] if node in alias_lookup else node.split('.')[0] -%}
+              {#- gateways booting a root filesystem image: rootfs.yml -#}
+              {%- if ip_addr not in gateway_rootfs_by_ip -%}
+                {%- set _ = result.append({
+                  'hostname': hostname,
+                  'ip_addr': ip_addr,
+                  'mac_dir': props.hwaddr | lower | replace(':', '-'),
+                  'gw_type': gw_type,
+                }) -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Set distinct list of eeprom-netboot gw_types present on this site
+  ansible.builtin.set_fact:
+    rpi_netboot_types: "{{ rpi_netboot_nodes | map(attribute='gw_type') | unique | list }}"
+
+# upload_yocto pushes each gw_type's Image/dtb/overlays into
+# {{ yocto_data_tftp_dir }}/<gw_type>/ (shared, per-target) -- check it's
+# there before trying to fan it out per node.
+- name: Check for local kernel/dtb pushed by upload_yocto, per gw_type
+  ansible.builtin.find:
+    paths: "{{ yocto_data_tftp_dir }}/{{ item }}"
+    patterns:
+      - "Image"
+      - "{{ yocto_targets[item].board_dtb }}"
+    file_type: any
+  register: rpi_netboot_shared_files
+  loop: "{{ rpi_netboot_types }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Set list of gw_types with local boot files available
+  ansible.builtin.set_fact:
+    rpi_netboot_ready_types: >-
+      {%- set result = [] -%}
+      {%- for r in rpi_netboot_shared_files.results -%}
+        {%- if r.matched | default(0) >= 2 -%}
+          {%- set _ = result.append(r.item) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Restrict to nodes whose gw_type boot files are ready
+  ansible.builtin.set_fact:
+    rpi_netboot_ready_nodes: "{{ rpi_netboot_nodes | selectattr('gw_type', 'in', rpi_netboot_ready_types) | list }}"
+
+- name: Warn about nodes skipped because their boot files haven't been uploaded yet
+  ansible.builtin.debug:
+    msg: >-
+      Skipping {{ item.hostname }} (gw_type={{ item.gw_type }}): no
+      kernel/dtb found under {{ yocto_data_tftp_dir }}/{{ item.gw_type }} --
+      run upload_yocto with {{ item.gw_type }} mapped to a distro first.
+  loop: "{{ rpi_netboot_nodes }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.gw_type not in rpi_netboot_ready_types
+
+# Reorganize each ready gw_type's overlay catalog once (not per node):
+# upload_yocto's rsync always drops *.dtbo/overlay_map.dtb flat into
+# <gw_type>/ (it doesn't know about this role's layout), so move them into
+# <gw_type>/overlays/ every time there's something new to move --
+# idempotent, a re-run with nothing flat left is a no-op. This lets every
+# node just symlink the whole overlays/ dir below.
+- name: Check for un-organized overlays directly under each gw_type dir
+  ansible.builtin.find:
+    paths: "{{ yocto_data_tftp_dir }}/{{ item }}"
+    patterns:
+      - "*.dtbo"
+      - "overlay_map.dtb"
+    file_type: any
+    recurse: false
+  register: rpi_netboot_flat_overlays
+  loop: "{{ rpi_netboot_ready_types }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Move overlay catalog into <gw_type>/overlays/
+  ansible.builtin.shell:
+    cmd: >-
+      mkdir -p {{ yocto_data_tftp_dir }}/{{ item.item }}/overlays &&
+      mv {{ yocto_data_tftp_dir }}/{{ item.item }}/*.dtbo {{ yocto_data_tftp_dir }}/{{ item.item }}/overlay_map.dtb
+      {{ yocto_data_tftp_dir }}/{{ item.item }}/overlays/
+  loop: "{{ rpi_netboot_flat_overlays.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.matched | default(0) > 0
+  changed_when: true
+
+# Image, the board dtb, the overlay catalog and config.txt are identical
+# for every node of a given gw_type (no per-node customization) --
+# mutualized as relative symlinks into the shared <gw_type>/ dir instead of
+# N copies. Relative, not absolute, so they still resolve correctly if the
+# TFTP server chroots into yocto_data_tftp_dir. Only cmdline.txt (nfsroot=
+# bakes in the node's own IP) is a real per-node file.
+#
+# config.txt itself is currently one static file (files/config.txt) shared
+# across every gw_type, since rpi5 is the only eeprom-netboot board today
+# and its content (kernel=Image, disable-bt) is rpi5-specific. If a second
+# eeprom-netboot board type is ever added with different needs, this will
+# need to become per-gw_type content instead of one shared file.
+- name: Deploy shared config.txt per ready gw_type
+  ansible.builtin.copy:
+    src: config.txt
+    dest: "{{ yocto_data_tftp_dir }}/{{ item }}/config.txt"
+    mode: "0644"
+  loop: "{{ rpi_netboot_ready_types }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Create per-node netboot directory
+  ansible.builtin.file:
+    path: "{{ yocto_data_tftp_dir }}/{{ item.mac_dir }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ rpi_netboot_ready_nodes }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+
+- name: Build per-node symlink list (Image, board dtb, overlays, config.txt)
+  ansible.builtin.set_fact:
+    rpi_netboot_symlinks: >-
+      {%- set result = [] -%}
+      {%- for node in rpi_netboot_ready_nodes -%}
+        {%- for fname in ['Image', yocto_targets[node.gw_type].board_dtb, 'overlays', 'config.txt'] -%}
+          {%- set _ = result.append({
+            'hostname': node.hostname,
+            'mac_dir': node.mac_dir,
+            'gw_type': node.gw_type,
+            'fname': fname,
+          }) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Symlink kernel Image, board dtb, overlays/ and config.txt
+  ansible.builtin.file:
+    src: "../{{ item.gw_type }}/{{ item.fname }}"
+    dest: "{{ yocto_data_tftp_dir }}/{{ item.mac_dir }}/{{ item.fname }}"
+    state: link
+    force: true
+  loop: "{{ rpi_netboot_symlinks }}"
+  loop_control:
+    label: "{{ item.hostname }}/{{ item.fname }}"
+
+- name: Deploy cmdline.txt
+  ansible.builtin.template:
+    src: cmdline.txt.j2
+    dest: "{{ yocto_data_tftp_dir }}/{{ item.mac_dir }}/cmdline.txt"
+    mode: "0644"
+  loop: "{{ rpi_netboot_ready_nodes }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+
+- name: Configure the netboot of the gateways booting a root filesystem image
+  ansible.builtin.include_tasks: rootfs.yml

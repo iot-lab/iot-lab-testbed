@@ -1,0 +1,88 @@
+---
+# yocto_distro has no default so it must always be
+# passed explicitly, e.g. -e yocto_distro=dunfell.
+yocto_distros:
+  - dunfell
+  - walnascar
+yocto_build_version: nightly
+yocto_storage_host: "{{ main_server }}"
+yocto_ssh_config: "{{ iotlab_ssh_config }}"
+yocto_remote_storage: /iotlab/data/www/yocto-images
+yocto_local_dir: download/yocto
+
+# boot_overlays: Raspberry Pi 2/3/4 gateways booting Yocto through the generic
+# first stage of their SD card (doc/GATEWAY_ROOTFS.md): device tree overlays
+# applied by the Yocto second stage script (uEnv.txt of the type)
+yocto_targets:
+  a8:
+    img_dir: var-som-am35
+    build_prefix: build
+    kernel_dirs:
+      var-som-am35: linux
+      var-som-am35-mtd-rw: linux-mtd-rw
+    boot_method: uboot
+  rpi2:
+    img_dir: raspberrypi2
+    build_prefix: build-rpi2
+    kernel_dirs:
+      raspberrypi2: linux-rpi2
+    boot_method: uboot
+    boot_overlays: []
+  rpi3:
+    img_dir: raspberrypi3
+    build_prefix: build-rpi3
+    kernel_dirs:
+      raspberrypi3: linux-rpi3
+    boot_method: uboot
+    boot_overlays: []
+  rpi4:
+    img_dir: raspberrypi4
+    build_prefix: build-rpi4
+    kernel_dirs:
+      raspberrypi4: linux-rpi4
+    boot_method: uboot
+    boot_overlays: [rpi-poe]
+  rpi5:
+    img_dir: raspberrypi5
+    build_prefix: build-rpi5
+    kernel_dirs:
+      raspberrypi5: linux-rpi5
+    # rpi5 has no U-Boot: it netboots natively via its own EEPROM
+    # bootloader (TFTP_PREFIX, per-MAC directory), see
+    # roles/site/host/configure_rpi_netboot.
+    boot_method: eeprom-netboot
+    board_dtb: bcm2712-rpi-5-b.dtb
+
+# Targets supported per distro (iot-lab-yocto branch): dunfell = master,
+# walnascar = walnascar branch. dunfell doesn't support rpi5; walnascar
+# dropped a8. This is what CAN be built for a distro, not what has
+# actually been built locally yet -- upload_yocto (and, later,
+# download_yocto/site upload_yocto) filter that separately by checking
+# what's actually present.
+yocto_distro_targets:
+  dunfell:
+    - a8
+    - rpi2
+    - rpi3
+    - rpi4
+  walnascar:
+    - rpi2
+    - rpi3
+    - rpi4
+    - rpi5
+
+# Which distro site/host/upload_yocto deploys for each target, by default
+# across all sites. A site can override/extend this in its own group_vars
+# (e.g. env/<env>/group_vars/<site>.yml) -- dict vars are merged
+# (hash_behaviour = merge in conf/*/ansible.cfg), so a site only needs to
+# redefine the targets it wants to change. A target left out of the final
+# mapping is not deployed on that site.
+# walnascar for every Raspberry Pi gateway; the A8 stays on dunfell, the
+# last distro that builds it (its gateways boot the root filesystem image,
+# gateway_rootfs_tags).
+yocto_target_distros:
+  a8: dunfell
+  rpi2: walnascar
+  rpi3: walnascar
+  rpi4: walnascar
+  rpi5: walnascar

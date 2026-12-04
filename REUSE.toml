@@ -1,0 +1,9 @@
+version = 1
+SPDX-PackageName = "iot-lab-testbed"
+SPDX-PackageDownloadLocation = "https://github.com/iot-lab/iot-lab-testbed"
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Inria"
+SPDX-License-Identifier = "Apache-2.0"

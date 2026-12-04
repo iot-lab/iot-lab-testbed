@@ -1,0 +1,21 @@
+# Sites of the example deployment, one here: site1. Per site:
+# - <site>_host: the site host (site manager, NFS, DHCP, TFTP, cron,
+#   websocket containers, KVM host of the SSH frontend)
+# - <site>_guests: the SSH frontend of the users (KVM guest of the site host)
+# - the nodes, in hosts/resources/<site>/
+# Variables: group_vars/<site>.yml
+[site1:children]
+site1_host
+site1_guests
+
+[site1_host]
+site1-host
+
+[site1_guests]
+site1-srvssh
+
+[sites:children]
+site1_host
+
+[sites_frontend]
+site1-srvssh

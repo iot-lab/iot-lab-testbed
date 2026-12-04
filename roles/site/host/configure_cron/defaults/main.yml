@@ -1,0 +1,3 @@
+iotlab_conf_path: "{{ iotlab_root }}/conf"
+dn_ldap: "{{ ldap.people_dn }}"
+site: "{{ site_name }}"

@@ -1,0 +1,3 @@
+#!/bin/bash
+set -e
+/usr/sbin/sshd -D -e -f /etc/oar/sshd_config -o PidFile=/var/run/oar-node_sshd.pid

@@ -1,0 +1,51 @@
+---
+- name: Get existing OAR properties
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "oarproperty -l"
+  register: oar_existing_props
+  changed_when: false
+
+- name: Create OAR string properties
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "oarproperty -a {{ item }} -c"
+  loop: "{{ oar_properties_string }}"
+  when: item not in oar_existing_props.stdout_lines
+  changed_when: true
+
+- name: Create OAR integer properties
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "oarproperty -a {{ item }}"
+  loop: "{{ oar_properties_int }}"
+  when: item not in oar_existing_props.stdout_lines
+  changed_when: true
+
+- name: Create OAR cluster properties
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ oar_container_server }}"
+      - bash
+      - "-c"
+      - "oarproperty -a cluster_{{ item }} -c"
+  loop: "{{ oar_clusters }}"
+  when: ("cluster_" ~ item) not in oar_existing_props.stdout_lines
+  changed_when: true

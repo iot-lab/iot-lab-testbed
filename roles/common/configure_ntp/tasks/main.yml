@@ -1,0 +1,44 @@
+---
+# Some plays that use this role run with gather_facts: false (e.g.
+# setup_iot_services.yml), and --tags can skip any earlier role that would
+# otherwise have gathered them, so fetch distribution facts explicitly.
+- name: Gather distribution facts
+  ansible.builtin.setup:
+    gather_subset:
+      - distribution
+
+# Debian dropped the classic "ntp" package for ntpsec starting with bullseye;
+# by trixie "ntp" no longer exists at all. buster is the only supported
+# distribution still on the classic package/config/service.
+- name: Determine ntp implementation for this distribution
+  ansible.builtin.set_fact:
+    ntp_package: "{{ 'ntp' if ansible_facts['distribution_release'] == 'buster' else 'ntpsec' }}"
+    ntp_conf_path: "{{ '/etc/ntp.conf' if ansible_facts['distribution_release'] == 'buster' else '/etc/ntpsec/ntp.conf' }}"
+    ntp_service_name: "{{ 'ntp' if ansible_facts['distribution_release'] == 'buster' else 'ntpsec' }}"
+
+- name: Install ntp package
+  ansible.builtin.package:
+    name: "{{ ntp_package }}"
+    state: present
+
+- name: Normalize ntp server list
+  ansible.builtin.set_fact:
+    ntp_server_list: >-
+      {{ ntp.server
+         if ntp.server is iterable and ntp.server is not string
+         else ntp.server.split(',') | map('trim') | list }}
+
+- name: Comment out existing server entries in ntp.conf
+  ansible.builtin.replace:
+    path: "{{ ntp_conf_path }}"
+    regexp: '^(server\s)'
+    replace: '#\1'
+  notify: Restart ntp
+
+- name: Add ntp server entries
+  ansible.builtin.lineinfile:
+    path: "{{ ntp_conf_path }}"
+    line: "server {{ item }}"
+    state: present
+  loop: "{{ ntp_server_list }}"
+  notify: Restart ntp

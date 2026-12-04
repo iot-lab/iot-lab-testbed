@@ -1,0 +1,8 @@
+# Nodes of every site, the hosts of the playbooks of playbooks/nodes. The
+# nodes of a site are in hosts/resources/<site>/: nodes-properties.yml
+# (<site>_nodes) and nodes-alias.yml (<site>_nodes_alias, other names of
+# some nodes).
+nodes:
+  children:
+    site1_nodes:
+    site1_nodes_alias:

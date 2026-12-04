@@ -1,0 +1,67 @@
+otbr_agent.py
+=============
+
+Thread border router on the SSH frontend for a regular user: the OpenThread
+RCP firmware on a node of the experiment (spinel over its serial port), and
+otbr-agent on the frontend. Installed by the `otbr_tools` tasks of the
+`site/frontend/install_tools` role in /opt/otbr_tools, sudo rule for the
+`senslab` group, like ethos_uhcpd.py.
+
+        sudo otbr_agent.py <node> <wpanN> <ipv6 prefix /64> [--udp-ports P,..] [--tcp-ports P,..]
+        sudo otbr_agent.py m3-100 wpan1 2001:db8:0:3107::/64
+
+Then, from another terminal of the same user, the OpenThread CLI of the
+instance:
+
+        ot-ctl -I wpan1 dataset init new
+        ot-ctl -I wpan1 dataset channel 17
+        ot-ctl -I wpan1 dataset panid 0x2b1f
+        ot-ctl -I wpan1 dataset commit active
+        ot-ctl -I wpan1 thread start
+
+The nodes of the Thread network get an address in the prefix (SLAAC) and
+their default route through the border router; they are reached from the
+frontend at these addresses. Ctrl-C, the end of the experiment or a reset of
+the node stops the instance.
+
+
+How it works
+------------
+
+* The serial port of the node is opened by socat run as the user: the
+  firewall of the frontend only lets the owner of a running experiment reach
+  it (rules of the site manager), no other check is needed.
+* The pty between socat and otbr-agent is created by root, otbr-agent gets
+  its path: the user can't make otbr-agent open another file.
+* otbr-agent runs as root with fixed arguments (a radio URL of the user
+  could fork any program) and only CAP_NET_ADMIN and CAP_NET_RAW (setpriv),
+  its settings in /run/otbr_agent/<wpanN>/, removed at the end.
+* Its CLI socket /run/openthread-<wpanN>.sock is given to the user (0600).
+* The route of the prefix is added to the Thread interface first: a second
+  instance with the same prefix is refused (route exists). The prefix is
+  published as an on-mesh prefix (`paros`).
+* The ports of --udp-ports and --tcp-ports are allowed in input on the
+  Thread interface (ip6tables), as with ethos_uhcpd.py.
+
+
+Several instances
+-----------------
+
+Each instance has its interface, CLI socket, settings directory and prefix.
+otbr-agent is built without the features global to the host or speaking on
+its network (`otbr_tools_cmake_options` of the role): border routing (router
+advertisements on a backbone interface), backbone router (multicast
+routing), mDNS, SRP advertising proxy, TREL, border agent, NAT64, firewall,
+D-Bus, REST (a port on 127.0.0.1 is open to every user of the frontend).
+
+Two networks with the same mesh local prefix (the default of RIOT) give two
+routes of it on the frontend: use the addresses of the prefix, or a zone
+(`fdde:ad00:beef::ff:fe00:fc00%wpan1`).
+
+
+Tests
+-----
+
+Without root, the commands are mocked:
+
+        python3 -m pytest --doctest-modules tools/otbr_tools

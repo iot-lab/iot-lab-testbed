@@ -1,0 +1,7 @@
+{
+  "name": "dwm1001_DecaDuinoReceiverSniffer",
+  "filename": "dwm1001_DecaDuinoReceiverSniffer.elf",
+  "description": "Basic script that dumps any packet received on the default channel",
+  "archi": "dwm1001",
+  "os": ""
+}

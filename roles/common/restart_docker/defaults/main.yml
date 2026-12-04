@@ -1,0 +1,8 @@
+---
+docker_compose_path: "/{{ iotlab_partition_name }}/docker-compose.yml"
+# Services restarted in-place (docker compose restart) instead of being
+# stopped/removed/recreated, e.g. nfs to preserve its rpcbind/nfsd
+# registration.
+docker_compose_preserve_services: []
+# Set to "always" to force a fresh pull before bringing services back up.
+docker_compose_pull: policy

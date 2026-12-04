@@ -1,0 +1,15 @@
+---
+# Refresh the admin authorized_keys on all site hosts
+#
+# Usage: ansible-playbook playbooks/update_admin_ssh_keys.yml
+#
+# update_admin_ssh_keys replaces /root/.ssh/authorized_keys with the admin
+# list: install_site_command adds back the site manager key (forced command
+# iotlab-site-command: power of the PoE nodes, user image pulls).
+- hosts: sites
+  gather_facts: false
+  vars:
+    ansible_port: 2222
+  roles:
+    - role: common/update_admin_ssh_keys
+    - role: site/host/install_site_command

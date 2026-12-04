@@ -1,0 +1,116 @@
+- hosts: sites_frontend
+  roles:
+    - role: common/install_packages
+      vars:
+        apt_packages_list:
+          - apt-transport-https
+          - asciidoc
+          - autoconf
+          - automake
+          - bash-completion
+          - bc
+          - bison
+          - build-essential
+          - byobu
+          - check
+          - cmake
+          - curl
+          - dnsutils
+          - doxygen
+          - emacs
+          - git
+          - gnupg
+          - gnupg2
+          - graphviz
+          - iptables
+          - jq
+          - libc6-dev
+          - libcap2-bin
+          - "{{ 'libcurl3-gnutls' if kvm.guest_distrib == 'buster' else 'libcurl4t64' }}"
+          - "{{ 'libcurl3-gnutls-dev' if kvm.guest_distrib == 'buster' else 'libcurl4-gnutls-dev' }}"
+          - libffi-dev
+          - libpopt-dev
+          - libreadline-dev
+          - "{{ 'libreadline7' if kvm.guest_distrib == 'buster' else 'libreadline8' }}"
+          - libsqlite3-dev
+          - libssl-dev
+          - libtool
+          - libxml2-dev
+          - libxslt-dev
+          - libyaml-dev
+          - lsb-release
+          - lynx
+          - mosquitto-clients
+          - ncurses-dev
+          - net-tools
+          - nfs-common
+          - openssl
+          - python3-pexpect
+          - python3-prctl
+          - scons
+          - screen
+          - socat
+          - sqlite3
+          - strace
+          - subversion
+          - sudo
+          - texinfo
+          - tmux
+          - tshark
+          - unzip
+          - vim
+          - virtualenvwrapper
+          - wget
+          - whois
+          - zlib1g-dev
+          - zsh
+        interactive_mode: false
+      tags:
+        - install_packages
+    - role: common/install_packages
+      vars:
+        apt_packages_list:
+          - insserv
+        interactive_mode: false
+      when: kvm.guest_distrib == 'buster'
+      tags:
+        - install_packages
+    - role: common/configure_locales
+      tags:
+        - configure_locales
+    - role: site/frontend/configure_network
+      tags:
+        - configure_network
+    - role: site/frontend/configure_iptables
+      tags:
+        - configure_iptables
+    - role: site/frontend/install_tools
+      tags:
+        - install_tools
+    - role: site/frontend/configure_site_manager
+      tags:
+        - configure_site_manager
+    - role: site/frontend/configure_time
+      tags:
+        - configure_time
+    - role: common/configure_dns
+      tags:
+        - configure_dns
+    - role: site/frontend/configure_ldap
+      tags:
+        - configure_ldap
+    - role: site/frontend/configure_nfs
+      tags:
+        - configure_nfs
+    - role: site/frontend/configure_environment
+      tags:
+        - configure_environment
+    - role: site/frontend/install_openssh
+      tags:
+        - install_openssh
+    - role: site/frontend/install_arm_gcc
+      tags:
+        - install_arm_gcc
+    - role: site/frontend/configure_riot_source
+      tags:
+        - configure_riot_source

@@ -1,0 +1,10 @@
+#! /bin/sh
+# Managed by Ansible - do not edit manually
+# route for open a8 ip address and routes for open a8 m3 prefixes
+{% for node in groups[site_name + '_nodes_a8'] | default([]) %}
+{% set node_id = hostvars[node].node_properties.node_id | int %}
+{% set m3_prefix_parts = ipv6.open_a8_m3_base_prefix6.split(':') %}
+{% set m3_last_val = (m3_prefix_parts[3] | int(0, 16)) + node_id - 1 %}
+{% set m3_prefix = (m3_prefix_parts[0:3] + ['%x' % (m3_last_val | int)]) | join(':') %}
+ip route add {{ m3_prefix }}::/64 via {{ ipv6.open_a8_prefix6 }}::{{ '%x' % node_id }}
+{% endfor %}

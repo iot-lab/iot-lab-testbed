@@ -1,0 +1,30 @@
+---
+# Main server of the local testbed (doc/LOCAL_TESTBED.md)
+site_name: main
+www_server: localhost
+api_server: localhost
+docker_compose_path: "{{ iotlab_root }}/docker-compose.main.yml"
+
+host:
+  ipaddr: 127.0.0.1
+  # forwarder of the dns container: the resolver of this machine
+  dns_ipaddr: "{{ local_dns_forwarder }}"
+  brservers_subnet: "{{ local_servers_subnet }}"
+
+# Docker network iotlab_default (192.168.<servers_subnet>.0/24), shared with the site
+# services: no VPN between the main server and the site
+services:
+  srvdns: "192.168.{{ local_servers_subnet }}.2"
+  srvldap: "192.168.{{ local_servers_subnet }}.1"
+  srvoar_server: "192.168.{{ local_servers_subnet }}.3"
+  srvoar_postgres: "192.168.{{ local_servers_subnet }}.4"
+  srvoar_api: "192.168.{{ local_servers_subnet }}.5"
+  srvoar_frontend: "192.168.{{ local_servers_subnet }}.6"
+  srvtm: "192.168.{{ local_servers_subnet }}.9"
+
+# No www container: the prologue and epilogue call the testbed manager
+oar_testbed_manager_url: http://testbed-manager:8081/api
+# One user
+tm_workers: 1
+# testbed manager image tag of the local testbed
+tm_version: 2.0.0-rc4

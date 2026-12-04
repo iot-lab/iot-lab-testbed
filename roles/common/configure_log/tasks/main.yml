@@ -1,0 +1,24 @@
+---
+- name: Create iotlab log directory
+  ansible.builtin.file:
+    path: /var/log/iotlab
+    state: directory
+    mode: "0755"
+
+- name: Install rsyslog
+  ansible.builtin.apt:
+    name: rsyslog
+    state: present
+
+- name: Deploy rsyslog config
+  ansible.builtin.copy:
+    src: "{{ log_rsyslog_src }}"
+    dest: /etc/rsyslog.d/iotlab.conf
+    mode: "0644"
+  notify: Restart rsyslog
+
+- name: Deploy logrotate config
+  ansible.builtin.copy:
+    src: logrotate
+    dest: /etc/logrotate.d/iotlab
+    mode: "0644"

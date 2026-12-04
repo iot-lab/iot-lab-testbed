@@ -1,0 +1,26 @@
+---
+# TP-Link T1500G PoE control via pexpect wrapper.
+# The T1500G uses legacy SSH ciphers; the poe_control.py script handles them.
+
+- name: Check action is supported on TP-Link switches
+  ansible.builtin.assert:
+    that: poe_action in ['start', 'stop']
+    fail_msg: "Action '{{ poe_action }}' is not supported on tplink switches"
+  run_once: true
+
+- name: "{{ poe_action }} PoE on TP-Link switches"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['python3', poe_control_script,
+         '--type', 'tplink',
+         '--switch', item.switch,
+         '--action', poe_action,
+         '--ports', item.ports | map('string') | join(' '),
+         '--stack', item.stack | string]
+      }}
+  loop: "{{ switch_port_groups }}"
+  loop_control:
+    label: "{{ poe_action }} PoE on {{ item.switch }} stack {{ item.stack }}"
+  delegate_to: "{{ groups[inventory_hostname.split('.')[1] + '_host'][0] }}"
+  run_once: true

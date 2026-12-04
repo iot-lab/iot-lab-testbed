@@ -1,0 +1,185 @@
+---
+# Roll the srvssh frontend guest and the site configuration back to the state
+# saved by snapshot_create.yml.
+#
+# On an LVM site the rollback merges the snapshot back into the origin volume,
+# which consumes it: the snapshot can only be restored once, and a new one has
+# to be taken before another attempt.
+#
+# Remember to revert kvm.guest_distrib in the site group vars before running
+# this, otherwise the next setup_frontend.yml run applies the tasks of the new
+# distrib to the restored guest.
+- hosts: sites
+  gather_facts: false
+  vars:
+    snapshot_guest_name: srvssh
+    snapshot_dir: "/{{ iotlab_partition_name }}/backup/frontend"
+    snapshot_lv_name: "{{ snapshot_guest_name }}-snapshot"
+    snapshot_restore_conf: true
+    snapshot_restart_services: true
+    snapshot_restored_services:
+      - nfs
+      - site-manager
+    snapshot_known_hosts_files:
+      - /root/.ssh/known_hosts
+      - "/{{ iotlab_partition_name }}/conf/site-manager/ssh/known_hosts"
+
+  tasks:
+    - name: Check if the LVM volume group exists
+      ansible.builtin.command:
+        cmd: vgs {{ lvm.vg_server }}
+      register: snapshot_vg_check
+      changed_when: false
+      failed_when: false
+
+    - name: Set disk layout facts
+      ansible.builtin.set_fact:
+        snapshot_use_lvm: "{{ snapshot_vg_check.rc == 0 }}"
+        snapshot_disk_path: >-
+          {{ '/dev/' ~ lvm.vg_server ~ '/' ~ snapshot_guest_name
+             if snapshot_vg_check.rc == 0
+             else data_root_path ~ '/kvm/' ~ snapshot_guest_name ~ '.qcow2' }}
+        snapshot_lv_path: "/dev/{{ lvm.vg_server }}/{{ snapshot_lv_name }}"
+        snapshot_image_path: "{{ snapshot_dir }}/{{ snapshot_guest_name }}.qcow2"
+        snapshot_xml_path: "{{ snapshot_dir }}/{{ snapshot_guest_name }}.xml"
+
+    - name: Check for the LVM snapshot
+      ansible.builtin.command:
+        cmd: lvdisplay {{ snapshot_lv_path }}
+      register: snapshot_lv_check
+      changed_when: false
+      failed_when: false
+      when: snapshot_use_lvm
+
+    - name: Check for the image snapshot
+      ansible.builtin.stat:
+        path: "{{ snapshot_image_path }}"
+      register: snapshot_image_check
+      when: not snapshot_use_lvm
+
+    - name: Fail when there is no snapshot to restore
+      ansible.builtin.fail:
+        msg: >-
+          No snapshot of {{ snapshot_guest_name }} found. Create one with
+          snapshot_create.yml before it can be restored.
+      when: >-
+        (snapshot_use_lvm and snapshot_lv_check.rc != 0)
+        or (not snapshot_use_lvm and not snapshot_image_check.stat.exists)
+
+    - name: Check for the saved domain definition
+      ansible.builtin.stat:
+        path: "{{ snapshot_xml_path }}"
+      register: snapshot_xml_check
+
+    - name: Check if {{ snapshot_guest_name }} is running
+      ansible.builtin.command:
+        cmd: virsh list --name
+      register: snapshot_virsh_running
+      changed_when: false
+
+    - name: Destroy {{ snapshot_guest_name }} if running
+      ansible.builtin.command:
+        cmd: virsh destroy {{ snapshot_guest_name }}
+      when: snapshot_guest_name in snapshot_virsh_running.stdout
+      changed_when: true
+
+    - name: Merge the LVM snapshot back into {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: lvconvert --merge {{ snapshot_lv_path }}
+      when: snapshot_use_lvm
+      changed_when: true
+
+    - name: Copy the qcow2 image back over {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: >-
+          cp --sparse=always {{ snapshot_image_path }} {{ snapshot_disk_path }}
+      when: not snapshot_use_lvm
+      changed_when: true
+
+    # virt-clone gives the rebuilt guest a fresh UUID and MAC, so the saved
+    # definition has to replace it rather than be defined alongside it.
+    - name: Check if {{ snapshot_guest_name }} is defined in virsh
+      ansible.builtin.command:
+        cmd: virsh list --all --name
+      register: snapshot_virsh_all
+      changed_when: false
+
+    - name: Undefine the current {{ snapshot_guest_name }} definition
+      ansible.builtin.command:
+        cmd: virsh undefine {{ snapshot_guest_name }}
+      when:
+        - snapshot_xml_check.stat.exists
+        - snapshot_guest_name in snapshot_virsh_all.stdout
+      changed_when: true
+
+    - name: Restore the saved domain definition
+      ansible.builtin.command:
+        cmd: virsh define {{ snapshot_xml_path }}
+      when: snapshot_xml_check.stat.exists
+      changed_when: true
+
+    # Absent on a site whose services are still KVM guests, where
+    # snapshot_create.yml skipped them.
+    - name: Check which configuration archives were taken
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ snapshot_dir }}/site-conf.tar.gz"
+        - "{{ snapshot_dir }}/site-manager-data.tar.gz"
+      register: snapshot_archive_stat
+
+    - name: Restore the site configuration
+      ansible.builtin.unarchive:
+        src: "{{ snapshot_dir }}/site-conf.tar.gz"
+        dest: /
+        remote_src: true
+      when: snapshot_restore_conf | bool and snapshot_archive_stat.results[0].stat.exists
+
+    - name: Restore the site-manager data
+      ansible.builtin.unarchive:
+        src: "{{ snapshot_dir }}/site-manager-data.tar.gz"
+        dest: /
+        remote_src: true
+      when: snapshot_restore_conf | bool and snapshot_archive_stat.results[1].stat.exists
+
+    - name: Check which known_hosts files exist on the site host
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ snapshot_known_hosts_files }}"
+      register: snapshot_known_hosts_stat
+
+    - name: Purge the {{ snapshot_guest_name }} entry from known_hosts
+      ansible.builtin.command:
+        cmd: "ssh-keygen -f {{ item.item }} -R {{ guest[snapshot_guest_name] }}"
+      loop: "{{ snapshot_known_hosts_stat.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+      changed_when: true
+
+    - name: Start {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: virsh start {{ snapshot_guest_name }}
+      changed_when: true
+
+    - name: Check for a docker compose file
+      ansible.builtin.stat:
+        path: "{{ docker_compose_path }}"
+      register: snapshot_compose_stat
+
+    - name: Restart the containers that read the restored configuration
+      community.docker.docker_compose_v2:
+        project_src: "{{ docker_compose_path | dirname }}"
+        files:
+          - "{{ docker_compose_path | basename }}"
+        services: "{{ snapshot_restored_services }}"
+        state: restarted
+      when: snapshot_restart_services | bool and snapshot_compose_stat.stat.exists
+
+    - name: Report the restore
+      ansible.builtin.debug:
+        msg: >-
+          {{ snapshot_guest_name }} restored from
+          {{ snapshot_lv_path if snapshot_use_lvm else snapshot_image_path }}.
+          {{ 'The LVM snapshot has been consumed by the merge, take a new one
+          before retrying the migration.' if snapshot_use_lvm else '' }}

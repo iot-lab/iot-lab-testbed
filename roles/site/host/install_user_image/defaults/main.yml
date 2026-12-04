@@ -1,0 +1,24 @@
+---
+# Open Linux images of the users (doc/OPEN_LINUX_ROOTFS.md, User images)
+install_user_image_script: /usr/local/bin/iotlab-user-image
+install_user_image_conf_dir: /etc/iotlab
+install_user_image_dir: "{{ data_root_path }}/user-images"
+# Registries the images can come from (docker resolves a reference without
+# registry to docker.io)
+install_user_image_registries:
+  - docker.io
+# Maximum download size of an image (compressed layers in the registry),
+# checked before pulling it, and maximum unpacked size (docker image inspect
+# Size). A larger image is not used: the nodes boot the default image.
+install_user_image_max_download_size: "{{ 4 * 1024 * 1024 * 1024 }}"
+install_user_image_max_size: "{{ 8 * 1024 * 1024 * 1024 }}"
+# Docker cache of the pulled user images on the site host: the next image
+# built on the same IoT-LAB image only downloads its own layers. gc (after
+# each pull and daily) removes the ones unused for this many days, then the
+# least recently used beyond this number. The other images are never removed.
+install_user_image_cache_max_images: 20
+install_user_image_cache_max_age_days: 7
+# Root filesystems of the running experiments (start.py, nfs container
+# /iotlab/images): the unpacked images of the experiments without one, left
+# by an experiment that didn't stop cleanly, are removed by gc
+install_user_image_experiments_rootfs_dir: "{{ data_root_path }}/images/experiments-rootfs"

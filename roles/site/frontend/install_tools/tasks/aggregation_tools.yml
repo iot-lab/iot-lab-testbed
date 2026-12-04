@@ -1,0 +1,6 @@
+---
+- name: Install iotlabaggregator 
+  ansible.builtin.pip:
+    name: "iotlabaggregator=={{ aggregation_tools_version }}"
+    executable: pip3
+    extra_args: "{{ pip_extra_args | default('') }}"

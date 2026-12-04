@@ -1,0 +1,3 @@
+---
+configure_env_bash_iotlab: /opt/bash.senslab
+configure_env_welcome: "Welcome to IoT-LAB {{ site_name }} frontend"

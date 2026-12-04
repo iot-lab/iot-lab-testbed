@@ -1,0 +1,32 @@
+---
+- name: Add i386 architecture support
+  ansible.builtin.command: dpkg --add-architecture i386
+  changed_when: true
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Install i386 and multilib dependencies
+  ansible.builtin.apt:
+    name:
+      - "libncurses5:i386"
+      - g++-multilib
+    state: present
+
+- name: Add ARM gcc to PATH in bash.senslab
+  ansible.builtin.lineinfile:
+    path: "{{ arm_gcc_bash_iotlab }}"
+    line: "{{ item }}"
+    state: present
+  loop:
+    - ""
+    - "# ARM gcc"
+    - 'export PATH="/opt/{{ arm_gcc_folder }}/bin:$PATH"'
+
+- name: Download and extract ARM gcc from launchpad
+  ansible.builtin.shell:
+    cmd: "wget -nv -O - {{ arm_gcc_url }} | tar -xjf -"
+    chdir: /opt
+  args:
+    creates: "/opt/{{ arm_gcc_folder }}"

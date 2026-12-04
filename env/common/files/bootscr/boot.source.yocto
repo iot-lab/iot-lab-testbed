@@ -1,0 +1,52 @@
+# Second stage U-Boot script of the Raspberry Pi 2/3/4 gateways booting a
+# Yocto image (doc/GATEWAY_ROOTFS.md in iot-lab-testbed). The generic first
+# stage script of the SD card (boot.scr.rootfs, the same as the gateways
+# booting a root filesystem image) gets the address of the node from DHCP and
+# loads <node address>/boot.scr: <node address> links to the TFTP directory
+# of the gateway type (rpi2, rpi3, rpi4: kernel, device trees, overlays,
+# uEnv.txt and this script, upload_yocto or roles/local/yocto).
+# Generated boot.scr.yocto (mkimage from u-boot-tools):
+#   mkimage -A arm -O linux -T script -C none -n "IoT-LAB Yocto gateway" \
+#       -d boot.source.yocto boot.scr.yocto
+# fdtfile is set by the Raspberry Pi U-Boot from the board revision, rootpath
+# comes from the DHCP root-path option (NFS root of the node).
+# U-Boot names the device tree after mainline Linux, the image ships the
+# Raspberry Pi kernel ones (same name on the Raspberry Pi 4)
+if test "${fdtfile}" = "bcm2836-rpi-2-b.dtb"; then setenv fdtfile bcm2709-rpi-2-b.dtb; fi
+if test "${fdtfile}" = "bcm2837-rpi-3-b.dtb"; then setenv fdtfile bcm2710-rpi-3-b.dtb; fi
+if test "${fdtfile}" = "bcm2837-rpi-3-b-plus.dtb"; then setenv fdtfile bcm2710-rpi-3-b-plus.dtb; fi
+# Serial console of the GPIO header: the PL011 UART on the Raspberry Pi 2,
+# the mini UART on the Raspberry Pi 3 and 4 (the PL011 drives Bluetooth)
+setenv console ttyS0
+if test "${fdtfile}" = "bcm2709-rpi-2-b.dtb"; then setenv console ttyAMA0; fi
+# USB full speed on the Raspberry Pi 2, as its Yocto SD card script
+# (boot.scr.rpi2b): not on the Raspberry Pi 3, where Ethernet is on USB
+setenv usb_bootargs
+if test "${fdtfile}" = "bcm2709-rpi-2-b.dtb"; then setenv usb_bootargs dwc_otg.speed=1; fi
+tftp ${kernel_addr_r} ${ipaddr}/zImage || reset
+tftp ${fdt_addr_r} ${ipaddr}/${fdtfile} || reset
+# Device tree overlays (overlays= of uEnv.txt), files
+# <node address>/<name>.dtbo (next to the kernel). An overlay that can't be loaded or
+# applied is skipped: the device tree is loaded again without the overlays
+# (a failed fdt apply leaves it invalid).
+if test -z "${ramdisk_addr_r}"; then setenv ramdisk_addr_r 0x02700000; fi
+if test -z "${overlay_addr_r}"; then setenv overlay_addr_r 0x03000000; fi
+setenv overlays
+tftp ${ramdisk_addr_r} ${ipaddr}/uEnv.txt || reset
+env import -t ${ramdisk_addr_r} ${filesize}
+fdt addr ${fdt_addr_r}
+fdt resize 0x10000
+for overlay in ${overlays}; do
+    if tftp ${overlay_addr_r} ${ipaddr}/${overlay}.dtbo && fdt apply ${overlay_addr_r}; then
+        echo "Overlay ${overlay} applied"
+    else
+        echo "Overlay ${overlay} skipped: device tree loaded again without the overlays"
+        tftp ${fdt_addr_r} ${ipaddr}/${fdtfile} || reset
+        fdt addr ${fdt_addr_r}
+        fdt resize 0x10000
+    fi
+done
+# The Yocto image is a read-write NFS root, shared by the gateways of the
+# type (no RAM overlay, unlike the root filesystem images)
+setenv bootargs "root=/dev/nfs nfsroot=${rootpath},tcp rw rootwait ip=dhcp 8250.nr_uarts=1 console=${console},115200 smsc95xx.macaddr=${ethaddr} lan78xx.macaddr=${ethaddr} ${usb_bootargs} panic=15"
+bootz ${kernel_addr_r} - ${fdt_addr_r} || reset

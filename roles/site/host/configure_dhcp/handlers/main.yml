@@ -1,0 +1,22 @@
+---
+# dhcpd reads its configuration at startup only: restart the container when
+# dhcpd.conf changes. Skipped when the container does not exist yet (first
+# install: configure_docker and restart_docker come later).
+- name: Check dhcp container
+  ansible.builtin.command:
+    cmd: docker ps --quiet --filter name=^dhcp$
+  register: dhcp_container
+  changed_when: false
+  failed_when: false
+  listen: Restart dhcp
+
+- name: Restart dhcp container
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    services:
+      - dhcp
+    state: restarted
+  when: dhcp_container.stdout | default('') | length > 0
+  listen: Restart dhcp

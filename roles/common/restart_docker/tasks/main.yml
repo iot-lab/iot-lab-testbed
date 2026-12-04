@@ -1,0 +1,58 @@
+---
+- name: Get list of docker compose services
+  ansible.builtin.command:
+    cmd: "docker compose -f {{ docker_compose_path }} config --services"
+  register: docker_compose_services
+  changed_when: false
+
+- name: Set list of services to recreate
+  ansible.builtin.set_fact:
+    docker_compose_recreate_services: "{{ docker_compose_services.stdout_lines | difference(docker_compose_preserve_services) }}"
+
+- name: Stop and remove docker compose services
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    services: "{{ docker_compose_recreate_services }}"
+    state: absent
+  register: docker_compose_stop_result
+  failed_when:
+    - docker_compose_stop_result is failed
+    - "'No resource found to remove' not in (docker_compose_stop_result.msg | default(''))"
+  when: docker_compose_recreate_services | length > 0
+
+- name: Start docker compose services
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    services: "{{ docker_compose_recreate_services }}"
+    state: present
+    remove_orphans: true
+    pull: "{{ docker_compose_pull }}"
+  when: docker_compose_recreate_services | length > 0
+
+# Run after the recreate above: services like nfs must keep the
+# same container (restart, not recreate) or rpcbind/nfsd lose their
+# registration, breaking existing client mounts. "state: restarted" is a
+# no-op if the container doesn't exist yet, so first make sure it exists
+# (without recreating it if it's already there) before restarting it.
+- name: Ensure preserved docker compose services exist
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    services: "{{ docker_compose_preserve_services }}"
+    state: present
+    recreate: never
+  when: docker_compose_preserve_services | length > 0
+
+- name: Restart preserved docker compose services
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    services: "{{ docker_compose_preserve_services }}"
+    state: restarted
+  when: docker_compose_preserve_services | length > 0

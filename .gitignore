@@ -1,0 +1,10 @@
+download/*
+!download/.gitkeep
+*.pyc
+
+# Configuration of the local testbed (copy of conf/local/local.yml.example)
+conf/local/local.yml
+
+# Segger J-Link archives of the machine running Ansible (copy of
+# conf/jlink.yml.example), not redistributable
+conf/jlink.yml

@@ -1,0 +1,9 @@
+# Managed by Ansible - do not edit manually
+/senslab/users   {{ brservers_ipaddr }}(rw,sync,no_subtree_check,no_root_squash){{ (' ' ~ guest.srvssh ~ '(rw,sync,no_subtree_check,no_root_squash)') if guest.srvssh | default('') else '' }}
+/iotlab/images   {{ brnodes_network }}/21(rw,sync,no_subtree_check,no_root_squash)
+# OCI images of the gateways (gw/), reached through the image symlink of
+# each node (/iotlab/images/<ip>/image), and of the open Linux nodes (open/).
+# no_root_squash: root of the gateways reads files only root can read (ssh
+# host keys, shadow)
+/iotlab/oci      {{ brnodes_network }}/21(ro,sync,no_subtree_check,no_root_squash)
+/iotlab/users    {{ brnodes_network }}/21(rw,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)

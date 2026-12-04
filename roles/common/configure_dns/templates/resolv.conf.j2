@@ -1,0 +1,5 @@
+# Managed by Ansible - do not edit manually
+search {{ site_name }}.{{ dns.domain }} {{ host.dns_domain }}
+nameserver {{ main_dns_ipaddr }}
+nameserver {{ host.dns_ipaddr }}
+options timeout:1 attempts:1

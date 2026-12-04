@@ -1,0 +1,20 @@
+---
+# Services of the deployed compose file up (playbooks/local/start.yml),
+# without deploying it again
+- name: Check the compose file
+  ansible.builtin.stat:
+    path: "{{ docker_compose_path }}"
+  register: local_compose_file
+
+- name: Fail if the testbed is not set up
+  ansible.builtin.fail:
+    msg: "{{ docker_compose_path }} is missing: run playbooks/local/setup.yml first"
+  when: not local_compose_file.stat.exists
+
+- name: Start the services
+  community.docker.docker_compose_v2:
+    project_src: "{{ docker_compose_path | dirname }}"
+    files:
+      - "{{ docker_compose_path | basename }}"
+    state: present
+    pull: "{{ local_compose_pull }}"

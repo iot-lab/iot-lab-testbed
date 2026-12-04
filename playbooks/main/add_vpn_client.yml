@@ -1,0 +1,24 @@
+---
+# Add a VPN client certificate and CCD route file on the main server.
+# target_site must be specified (a site host group, e.g. site1_host).
+#
+#   ansible-playbook playbooks/main/add_vpn_client.yml -e target_site=site1_host
+
+- hosts: "{{ target_site }}"
+  gather_facts: false
+  pre_tasks:
+    - name: Assert target_site is defined
+      ansible.builtin.assert:
+        that: target_site is defined
+        fail_msg: "target_site is required, e.g: -e target_site=site1_host"
+      run_once: true
+      delegate_to: localhost
+  roles:
+    - role: common/add_vpn_client
+      vars:
+        vpn_client_name: "{{ site_name }}"
+        vpn_client_brservers_subnet: "{{ host.brservers_subnet }}"
+        vpn_client_brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+        vpn_client_target: "{{ main_server }}"
+      tags:
+        - add_vpn_client

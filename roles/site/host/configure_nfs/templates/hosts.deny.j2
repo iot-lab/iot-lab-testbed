@@ -1,0 +1,12 @@
+{% if kvm.guest_distrib == 'buster' %}
+portmap:ALL
+lockd:ALL
+mountd:ALL
+rquotad:ALL
+statd:ALL
+{% else %}
+# portmap/lockd/statd not blocked: Trixie nfs-utils uses TCP portmap queries
+# which would be rejected by TCP wrappers (Buster used UDP, unaffected)
+mountd:ALL
+rquotad:ALL
+{% endif %}

@@ -1,0 +1,5 @@
+---
+vpn_easyrsa_dir: /usr/share/easy-rsa
+vpn_pki_dir: /etc/openvpn/pki
+vpn_ccd_dir: /etc/openvpn/ccd
+vpn_client_target: "{{ inventory_hostname }}"

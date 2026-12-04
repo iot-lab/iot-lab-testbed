@@ -1,0 +1,18 @@
+---
+- name: Build client certificate
+  ansible.builtin.command:
+    cmd: "{{ vpn_easyrsa_dir }}/easyrsa --batch build-client-full {{ vpn_client_name }} nopass"
+    chdir: /etc/openvpn
+  args:
+    creates: "{{ vpn_pki_dir }}/issued/{{ vpn_client_name }}.crt"
+  delegate_to: "{{ vpn_client_target }}"
+
+- name: Deploy CCD file
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/openvpn/ccd.j2"
+    dest: "{{ vpn_ccd_dir }}/{{ vpn_client_name }}"
+    mode: "0644"
+  vars:
+    ccd_brservers_subnet: "{{ vpn_client_brservers_subnet }}"
+    ccd_brnodes_subnet: "{{ vpn_client_brnodes_subnet | default(vpn_client_brservers_subnet | int * 8) }}"
+  delegate_to: "{{ vpn_client_target }}"

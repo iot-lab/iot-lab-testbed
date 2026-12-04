@@ -1,0 +1,96 @@
+---
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: common/install_packages
+      vars:
+        apt_packages_list:
+          - dnsutils
+          - git
+          - gnupg
+          - gnupg2
+          - insserv
+          - iptables
+          - lsb-release
+          - net-tools
+          - nfs-common
+          - rsync
+          - tshark
+          - vim
+          - whois
+        interactive_mode: false
+      tags:
+        - install_packages
+    - role: common/configure_hostname
+      tags:
+        - configure_hostname
+    - role: common/configure_locales
+      tags:
+        - configure_locales
+    - role: common/configure_disk
+      vars:
+        disk_lv_size: "{{ lvm.lv_main_size }}"
+      tags:
+        - configure_disk
+    - role: common/install_docker
+      tags:
+        - install_docker
+    - role: common/configure_dns
+      vars:
+        main_dns_ipaddr: "{{ services.srvdns }}"
+      tags:
+        - configure_dns
+    - role: common/configure_ntp
+      tags:
+        - configure_ntp
+    - role: main/configure_network
+      tags:
+        - configure_network
+    - role: main/install_vpn
+      tags:
+        - install_vpn
+    - role: main/configure_iptables
+      tags:
+        - configure_iptables
+    - role: common/configure_log
+      vars:
+        log_rsyslog_src: rsyslog_main.conf
+      tags:
+        - configure_log
+    - role: main/install_bind
+      tags:
+        - install_bind
+    - role: main/install_slapd
+      tags:
+        - install_slapd
+    - role: main/configure_oar
+      tags:
+        - configure_oar
+    - role: main/configure_testbed_manager
+      tags:
+        - configure_testbed_manager
+    - role: main/configure_www
+      tags:
+        - configure_www
+    - role: main/deploy_testbed_webportal
+      tags:
+        - deploy_testbed_webportal
+    - role: main/configure_acme
+      tags:
+        - configure_acme
+    - role: main/configure_docker
+      tags:
+        - configure_docker
+    - role: common/restart_docker
+      vars:
+        docker_compose_pull: always
+      tags:
+        - restart_docker
+    - role: main/setup_oar_resources
+      tags:
+        - setup_oar_resources
+    - role: main/configure_streaming
+      when: streaming_enabled | default(false)
+      tags:
+        - configure_streaming
+

@@ -1,0 +1,17 @@
+# First stage U-Boot script of the IoT-LAB Raspberry Pi 2/3/4 gateways booting
+# a root filesystem image (GATEWAY_ROOTFS.md in iot-lab-testbed).
+#
+# It only loads the second stage script of the image deployed for the node,
+# <node address>/boot.scr on the site TFTP server: boot changes come with
+# the images, this script never changes.
+#
+# Generated boot.scr.rootfs (mkimage from u-boot-tools):
+#   mkimage -A arm -O linux -T script -C none -n boot.scr \
+#       -d boot.source.rootfs boot.scr.rootfs
+
+# dhcp command should not autostart tftp
+setenv autoload no
+dhcp || reset
+if test -z "${scriptaddr}"; then setenv scriptaddr 0x02400000; fi
+tftp ${scriptaddr} ${ipaddr}/boot.scr || reset
+source ${scriptaddr}

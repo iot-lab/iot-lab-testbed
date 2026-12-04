@@ -1,0 +1,33 @@
+port {{ vpn_server_port }}
+proto {{ vpn_proto }}
+dev {{ vpn_dev }}
+
+ca {{ vpn_pki_dir }}/ca.crt # generated keys
+cert {{ vpn_pki_dir }}/issued/server.crt
+key {{ vpn_pki_dir }}/private/server.key # keep secret
+dh {{ vpn_pki_dir }}/dh.pem
+
+server {{ vpn_network }} {{ vpn_netmask }}
+ifconfig-pool-persist ipp.txt
+
+keepalive 10 120
+
+comp-lzo
+persist-key
+persist-tun
+
+{% for route in vpn_routes %}
+push "route {{ route.network }} {{ route.netmask }}"
+{% endfor %}
+
+client-config-dir ccd
+{% for route in vpn_routes %}
+route {{ route.network }} {{ route.netmask }}
+{% endfor %}
+
+push "dhcp-option DNS {{ vpn_server_tun_ip }}"
+
+status /var/log/openvpn/openvpn-status.log
+log-append /var/log/openvpn/openvpn.log
+
+verb 3

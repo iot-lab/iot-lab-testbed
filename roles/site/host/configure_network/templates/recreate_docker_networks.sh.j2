@@ -1,0 +1,71 @@
+#!/bin/sh
+# Managed by Ansible - do not edit manually
+#
+# Recreates the macvlan Docker networks tied to brservers/brnodes. Needed
+# at boot: Docker does not reliably persist macvlan networks across a
+# reboot, since their parent bridge interfaces (brservers/brnodes) are
+# torn down and recreated fresh by ifupdown at each boot, and Docker can
+# lose track of the network if it starts before that has happened.
+#
+# A network with containers attached (the role run again on a running
+# site) can't be removed: it is kept when its parent and subnets are the
+# expected ones, and the script fails when they differ, the containers
+# have to be stopped first (docker compose down).
+set -e
+
+{% raw %}
+INSPECT_FORMAT='{{.Options.parent}}{{range .IPAM.Config}} {{.Subnet}},{{.Gateway}},{{.IPRange}}{{end}}'
+{% endraw %}
+
+# recreate_network <name> <expected "parent subnet,gateway,range ..."> <create args>
+recreate_network() {
+    name="$1"
+    expected="$2"
+    shift 2
+    if docker network inspect "$name" >/dev/null 2>&1; then
+        current="$(docker network inspect -f "$INSPECT_FORMAT" "$name")"
+        attached="$(docker network inspect -f '{% raw %}{{len .Containers}}{% endraw %}' "$name")"
+        if [ "$attached" -gt 0 ]; then
+            if [ "$current" = "$expected" ]; then
+                echo "$name: in use by $attached containers, as expected, kept"
+                return 0
+            fi
+            echo "$name: in use by $attached containers and differs:" >&2
+            echo "  current:  $current" >&2
+            echo "  expected: $expected" >&2
+            echo "stop the containers first (docker compose down)" >&2
+            return 1
+        fi
+        docker network rm "$name"
+    fi
+    docker network create "$@" "$name"
+}
+
+recreate_network iotlab_default \
+    "brservers {{ brservers_network }}/24,{{ brservers_ipaddr }},{{ brservers_macvlan_network }}/27" \
+    --driver macvlan --opt parent=brservers \
+    --subnet {{ brservers_network }}/24 \
+    --gateway {{ brservers_ipaddr }} \
+    --ip-range {{ brservers_macvlan_network }}/27 \
+    --aux-address host={{ brservers_macvlan_ipaddr }}
+
+recreate_network iotlab_nodes \
+    "brnodes {{ brnodes_network }}/21,{{ brnodes_ipaddr }},{{ brnodes_macvlan_network }}/27 {{ brnodes_a8_network }}/21,{{ brnodes_a8_ipaddr }},{{ brnodes_macvlan_a8_network }}/27" \
+    --driver macvlan --opt parent=brnodes \
+    --subnet {{ brnodes_network }}/21 \
+    --gateway {{ brnodes_ipaddr }} \
+    --ip-range {{ brnodes_macvlan_network }}/27 \
+    --aux-address host={{ brnodes_macvlan_ipaddr }} \
+    --subnet {{ brnodes_a8_network }}/21 \
+    --gateway {{ brnodes_a8_ipaddr }} \
+    --ip-range {{ brnodes_macvlan_a8_network }}/27 \
+    --aux-address host={{ brnodes_macvlan_a8_ipaddr }}
+
+# Deliberately does not touch docker compose here: this script is also run
+# directly by this role during normal Ansible provisioning (before
+# configure_docker/common:restart_docker have run this play), and compose
+# reconciliation must stay in common/restart_docker's hands so that
+# docker_compose_preserve_services (e.g. nfs, restarted in place rather
+# than recreated) is respected. The systemd unit below chains the compose
+# "up -d" itself, only for the post-reboot case where a plain start is
+# safe (the reboot already stopped every container uniformly).

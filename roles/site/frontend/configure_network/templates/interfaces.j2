@@ -1,0 +1,7 @@
+
+auto {{ network_iface_br }}
+iface {{ network_iface_br }} inet static
+        address {{ brnodes_srvssh_ipaddr }}
+        netmask {{ host.brnodes_netmask }}
+        up ip addr add {{ brnodes_a8_srvssh_ipaddr }}/21 dev {{ network_iface_br }}
+        down ip addr del {{ brnodes_a8_srvssh_ipaddr }}/21 dev {{ network_iface_br }}

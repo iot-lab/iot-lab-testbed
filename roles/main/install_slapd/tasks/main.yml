@@ -1,0 +1,59 @@
+---
+- name: Install ldap-utils
+  ansible.builtin.apt:
+    name:
+      - ldap-utils
+      - rsync
+    state: present
+
+- name: Create LDAP data directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/ldap/db"
+    state: directory
+    mode: "0755"
+
+- name: Create LDAP conf directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ conf_root_path }}/ldap/conf"
+    - "{{ conf_root_path }}/ldap/slapd_config"
+    - "{{ conf_root_path }}/ldap/docker-entrypoint-initdb.d"
+
+# slapd.conf and racine.ldif hold the {SSHA} hashes of the LDAP passwords
+# (install_slapd_*_hash, defaults/main.yml): their content is kept out of
+# the logs, so --check --diff shows only "changed" for them. An inventory
+# with deployed hashes sets the hash variables to keep the files unchanged.
+- name: Deploy slapd.conf
+  ansible.builtin.template:
+    src: slapd.conf.j2
+    dest: "{{ conf_root_path }}/ldap/conf/slapd.conf"
+  no_log: true
+
+- name: Deploy quota schema
+  ansible.builtin.copy:
+    src: quota.schema
+    dest: "{{ conf_root_path }}/ldap/conf/quota.schema"
+
+- name: Deploy openssh schema
+  ansible.builtin.copy:
+    src: openssh.schema
+    dest: "{{ conf_root_path }}/ldap/conf/openssh.schema"
+
+- name: Deploy initial LDIF
+  ansible.builtin.template:
+    src: racine.ldif.j2
+    dest: "{{ conf_root_path }}/ldap/docker-entrypoint-initdb.d/racine.ldif"
+  no_log: true
+
+- name: Reset LDAP database
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/ldap/db"
+    state: "{{ item }}"
+    mode: "0755"
+  loop:
+    - absent
+    - directory
+  when: ldap_reset | default(false) | bool

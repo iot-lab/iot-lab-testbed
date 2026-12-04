@@ -1,0 +1,7 @@
+---
+resize_kvm_guest_name: "{{ install_frontend_guest_name | default('srvssh') }}"
+resize_kvm_guest_cpu: "{{ kvm.guest_cpu }}"
+resize_kvm_guest_memory: "{{ kvm.guest_memory }}"
+# Headroom kept for the host itself (Docker services, OS, page cache).
+resize_kvm_guest_min_host_cpu_headroom: 1
+resize_kvm_guest_min_host_mem_headroom_mb: 512

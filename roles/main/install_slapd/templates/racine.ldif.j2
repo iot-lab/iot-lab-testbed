@@ -1,0 +1,80 @@
+# Racine
+dn: dc=senslab,dc=info
+dc: senslab
+objectClass: top
+objectClass: domain
+
+dn: ou=People,dc=senslab,dc=info
+ou: People
+objectClass: top
+objectClass: organizationalUnit
+
+dn: ou=Group,dc=senslab,dc=info
+ou: Group
+objectClass: top
+objectClass: organizationalUnit
+
+dn: ou=Service,dc=senslab,dc=info
+ou: Service
+objectClass: top
+objectClass: organizationalUnit
+
+dn: nisMapName=auto.home,dc=senslab,dc=info
+objectClass: top
+objectClass: nisMap
+nisMapName: auto.home
+
+dn: uid=web,ou=Service,dc=senslab,dc=info
+objectClass: account
+objectClass: simpleSecurityObject
+objectClass: top
+uid: web
+userPassword: {{ install_slapd_web_hash }}
+
+dn: cn=senslab,ou=Group,dc=senslab,dc=info
+objectClass: top
+objectClass: posixGroup
+cn: senslab
+gidNumber: 2000
+memberuid: senslabeh
+
+dn: cn=training,ou=Group,dc=senslab,dc=info
+objectClass: top
+objectClass: posixGroup
+cn: training
+gidNumber: 2001
+
+dn: cn=admin,ou=Group,dc=senslab,dc=info
+objectClass: top
+objectClass: posixGroup
+cn: admin
+gidNumber: 3000
+memberuid: webportal
+
+dn: uid=webportal,ou=People,dc=senslab,dc=info
+shadowExpire: -1
+description: Webportal account with admin role access
+quota: /dev/vdb:2000000:2500000:0:0
+uidNumber: 2000
+loginShell: /bin/bash
+l: Webportal
+sn: Webportal
+ou: Webportal
+mail: {{ mail.admin }}
+homeDirectory: /senslab/users/webportal
+st: France
+givenName: Webportal
+uid: webportal
+sshPublicKey: no need
+gecos: Webportal Webportal
+gidNumber: 2000
+cn: Webportal Webportal
+userPassword: {{ install_slapd_webportal_hash }}
+objectClass: top
+objectClass: person
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: posixAccount
+objectClass: shadowAccount
+objectClass: systemQuotas
+objectClass: ldapPublicKey

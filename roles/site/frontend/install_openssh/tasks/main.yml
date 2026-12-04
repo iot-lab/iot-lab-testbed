@@ -1,0 +1,118 @@
+---
+# install_openssh
+- name: Install openssh-server, openssh-client and ldap-utils
+  ansible.builtin.apt:
+    name:
+      - openssh-server
+      - openssh-client
+      - ldap-utils
+    state: present
+
+- name: Disable password authentication in sshd_config
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: 'PasswordAuthentication no'
+    state: present
+
+- name: Deploy fetch_pubkey_ldap.sh
+  ansible.builtin.copy:
+    src: fetch_pubkey_ldap.sh
+    dest: /usr/sbin/fetch_pubkey_ldap.sh
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Configure AuthorizedKeysCommand in sshd_config
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    line: "{{ item }}"
+    state: present
+  loop:
+    - 'AuthorizedKeysCommand /usr/sbin/fetch_pubkey_ldap.sh'
+    - 'AuthorizedKeysCommandUser nobody'
+
+- name: Restart ssh
+  ansible.builtin.service:
+    name: ssh
+    state: restarted
+
+# install_sm_openssh
+- name: Create /etc/ssh-sm directory
+  ansible.builtin.file:
+    path: /etc/ssh-sm
+    state: directory
+    mode: '0755'
+
+- name: Copy sshd_config for site-manager
+  ansible.builtin.copy:
+    src: /etc/ssh/sshd_config
+    dest: /etc/ssh-sm/sshd_config
+    remote_src: true
+    mode: '0644'
+
+- name: Set port 2222 in ssh-sm sshd_config
+  ansible.builtin.lineinfile:
+    path: /etc/ssh-sm/sshd_config
+    regexp: '^#?Port\s'
+    line: 'Port 2222'
+    state: present
+
+- name: Comment out UsePAM in ssh-sm sshd_config
+  ansible.builtin.replace:
+    path: /etc/ssh-sm/sshd_config
+    regexp: '^(UsePAM.*)'
+    replace: '#\1'
+
+- name: Comment out AuthorizedKeysCommand directives in ssh-sm sshd_config
+  ansible.builtin.replace:
+    path: /etc/ssh-sm/sshd_config
+    regexp: '^(AuthorizedKeysCommand.*)'
+    replace: '#\1'
+
+- name: Allow legacy ssh-rsa signatures in ssh-sm sshd_config
+  ansible.builtin.lineinfile:
+    path: /etc/ssh-sm/sshd_config
+    line: 'PubkeyAcceptedAlgorithms +ssh-rsa'
+    state: present
+
+- name: Copy ssh defaults for site-manager
+  ansible.builtin.copy:
+    src: /etc/default/ssh
+    dest: /etc/default/ssh-sm
+    remote_src: true
+    mode: '0644'
+
+- name: Set SSHD_OPTS in ssh-sm defaults
+  ansible.builtin.lineinfile:
+    path: /etc/default/ssh-sm
+    regexp: '^SSHD_OPTS='
+    line: 'SSHD_OPTS="-f /etc/ssh-sm/sshd_config"'
+    state: present
+
+- name: Copy sshd.service to sshd-sm.service
+  ansible.builtin.copy:
+    src: /etc/systemd/system/sshd.service
+    dest: /etc/systemd/system/sshd-sm.service
+    remote_src: true
+    mode: '0644'
+  ignore_errors: true
+
+- name: Set ssh-sm defaults path in sshd-sm.service
+  ansible.builtin.replace:
+    path: /etc/systemd/system/sshd-sm.service
+    regexp: 'default/ssh\b'
+    replace: 'default/ssh-sm'
+
+- name: Comment out Alias in sshd-sm.service
+  ansible.builtin.replace:
+    path: /etc/systemd/system/sshd-sm.service
+    regexp: '^(Alias=.*)'
+    replace: '#\1'
+
+- name: Enable and restart sshd-sm service
+  ansible.builtin.systemd:
+    name: sshd-sm
+    enabled: true
+    state: restarted
+    daemon_reload: true

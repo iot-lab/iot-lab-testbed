@@ -1,0 +1,6 @@
+# Managed by Ansible - do not edit manually
+uid nslcd
+gid nslcd
+uri ldap://{{ srvldap_ipaddr }}/
+base {{ ldap.root_dn }}
+ldap_version 3

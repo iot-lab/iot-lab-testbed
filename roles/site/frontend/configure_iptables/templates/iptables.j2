@@ -1,0 +1,87 @@
+#!/bin/sh
+####################################################################
+# SensLAB SRVSSH FW script
+# /etc/network/iptables
+####################################################################
+
+####################################################################
+# Edit variables
+IPTABLES=/sbin/iptables
+WAN={{ network_iface }}
+WAN_NODES={{ network_iface_br }}
+
+SRV_SSH={{ guest.srvssh }}
+
+{# PoE switches of the site: the midspan_ip of its nodes in the inventory
+   (aliases carry no node_properties and are skipped) #}
+{% set poe_switches = groups.get(site_name ~ '_nodes', [])
+     | map('extract', hostvars)
+     | selectattr('node_properties', 'defined')
+     | map(attribute='node_properties')
+     | selectattr('midspan_ip', 'defined')
+     | map(attribute='midspan_ip')
+     | select | unique | sort | list %}
+{# SRV_PROM={{ srvprometheus }} #}
+
+
+####################################################################
+# Flush
+$IPTABLES -F
+$IPTABLES -X
+
+# Default Policies
+$IPTABLES -P INPUT DROP
+$IPTABLES -P FORWARD DROP
+$IPTABLES -P OUTPUT DROP
+
+# No access to the PoE switches of the site: they are on the servers
+# network, which the rule below opens, and they power the nodes
+{% for switch in poe_switches %}
+$IPTABLES -A OUTPUT -d {{ switch }} -j REJECT
+{% endfor %}
+
+# NC timeout with other node's site (external site)
+$IPTABLES -A OUTPUT -o $WAN -p tcp --dport 20000 -j REJECT
+$IPTABLES -A OUTPUT -o $WAN -j ACCEPT
+
+# Allow icmp (ping) with nodes
+$IPTABLES -A OUTPUT -o $WAN_NODES -p icmp -j ACCEPT
+# Experiment Handler : Open serial port communication sensor node/login with port 20000
+# Append rule
+#$IPTABLES -A OUTPUT -d ip_node -p tcp --dport 20000 -m owner --uid-owner login -j ACCEPT
+# Delete rule
+#$IPTABLES -D OUTPUT -d ip_node -p tcp --dport 20000 -m owner --uid-owner login -j ACCEPT
+
+# Allow NFS output
+$IPTABLES -A OUTPUT -p tcp --dport 111 -j ACCEPT
+$IPTABLES -A OUTPUT -p udp --dport 111 -j ACCEPT
+$IPTABLES -A OUTPUT -p tcp --dport 2049 -j ACCEPT
+$IPTABLES -A OUTPUT -p udp --dport 2049 -j ACCEPT
+$IPTABLES -A OUTPUT -p tcp --dport 4000:4002 -j ACCEPT
+$IPTABLES -A OUTPUT -p udp --dport 4000:4002 -j ACCEPT
+
+# Accept established connections
+$IPTABLES -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+$IPTABLES -A FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+$IPTABLES -A OUTPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# Allow ICMP (ping)
+$IPTABLES -A INPUT -p icmp -j ACCEPT
+
+# Drop Node Exporter from SRVSSH for local users
+$IPTABLES -A INPUT -i lo -p tcp --dport 9100 -j DROP
+# Allow All traffic from local interface
+$IPTABLES -A INPUT -i lo -j ACCEPT
+$IPTABLES -A OUTPUT -o lo -j ACCEPT
+$IPTABLES -A FORWARD -o lo -j ACCEPT
+
+# Allow SSH input from user
+$IPTABLES -A INPUT -i $WAN -p tcp --dport 22 -j ACCEPT
+# Allow SSH input from site-manager
+$IPTABLES -A INPUT -i $WAN -p tcp --dport 2222 -j ACCEPT
+# Allow SSH input from open-a8 nodes
+$IPTABLES -A INPUT -i $WAN_NODES -p tcp --dport 22 -j ACCEPT
+# Allow Node Exporter polling from SRVPROM server
+#$IPTABLES -A INPUT -i $WAN -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+# timeout with node's site not booking by an experiment
+$IPTABLES -A OUTPUT -o $WAN_NODES -j REJECT

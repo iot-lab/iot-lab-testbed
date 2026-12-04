@@ -1,0 +1,79 @@
+#!/bin/bash
+# A 'run_script' version that does nothing
+# Used for incompatible hosts, (squeeze)
+
+readonly COMMAND=$1
+readonly EXPID=$2
+readonly RUN_CONFIG=$3
+
+usage() {
+    local cmd="$0"
+    local tab="${0//?/ }"  # Same length as command but only spaces
+
+    echo "Usage: ${cmd} [start]       <exp_id> <configuration_file_path>"
+    echo "       ${tab} [stop|status] <exp_id>"
+    echo "       ${tab} [-h]"
+}
+
+script_start() {
+    # run with '()' to be run in a 'subshell'
+    # This prevents 'source' to declare global variables
+    # http://stackoverflow.com/a/8638726/395687
+    # Not using '$()' as I don't get the return value
+    (do_script_start "$@")
+}
+
+do_script_start() {
+    local run_config=$1
+
+    # Load configuration from config file
+    source "${run_config}"
+
+    echo "Script execution not supported on this site" >> ${SCRIPT_LOGFILE}
+    return 1
+}
+
+script_stop() {
+    return 0
+}
+
+script_status() {
+    echo "Idle"
+}
+
+
+case "${COMMAND}" in
+    start)
+        echo "Starting screen session."
+
+        script_start "${RUN_CONFIG}"
+
+        ret=$?
+        if [[ ${ret} -eq 0 ]]; then
+            echo "Screen started successfully."
+        else
+            echo "Error: screen failed to start."
+            exit ${ret}
+        fi
+        ;;
+
+    stop)
+        echo "Stopping screen session."
+        script_stop
+        echo "Screen stopped successfully."
+        ;;
+
+    status)
+        script_status
+        ;;
+    -h)
+        usage
+        ;;
+
+    *)
+        usage
+        exit 1
+        ;;
+esac
+
+exit 0

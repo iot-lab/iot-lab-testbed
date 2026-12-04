@@ -1,0 +1,477 @@
+---
+- name: Build node setup list
+  ansible.builtin.set_fact:
+    setup_nodes_list: >-
+      {%- set result = [] -%}
+      {%- set image_map = {'rpi2': 'gateway_image_rpi2', 'rpi3': 'gateway_image_rpi3', 'rpi4': 'gateway_image_rpi4', 'rpi5': 'gateway_image_rpi5'} -%}
+      {%- set alias_lookup = {} -%}
+      {%- set alias_group = site_name ~ '_nodes_alias' -%}
+      {%- if alias_group in groups -%}
+        {%- for alias_host in groups[alias_group] -%}
+          {%- set real_host = hostvars[alias_host].ansible_host | default('') -%}
+          {%- if real_host -%}
+            {%- set _ = alias_lookup.update({real_host: alias_host.split('.')[0]}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- for archi_name in nodes_archi -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ archi_name -%}
+        {%- if group_name in groups -%}
+          {%- set archi_cfg = nodes_archi[archi_name] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- if props.production | default('YES') != 'NO' -%}
+              {%- set node_id = props.node_id | int -%}
+              {%- set ip_addr = archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256) -%}
+              {%- set gw_type = props.gw_type | default('') -%}
+              {%- set is_custom = archi_name in ['custom', 'node_custom'] -%}
+              {%- set hostname = alias_lookup[node] if node in alias_lookup else node.split('.')[0] -%}
+              {#- Experiment name of the node: the open Linux of a gateway
+                  node runs on node-<gateway> (node-a8-12 for a8-12); the
+                  others are booked under their host name (the alias) -#}
+              {%- set is_open_linux_host = archi_name.startswith('node_') and archi_name != 'node_custom' -%}
+              {%- set exp_name = hostname[5:] if is_open_linux_host and hostname.startswith('node-') else hostname -%}
+              {%- set board_type = props.archi.split(':')[0] | upper if is_custom else archi_name | upper | replace('NODE_', '') -%}
+              {%- set _ = result.append({
+                'hostname': hostname,
+                'exp_name': exp_name,
+                'archi_name': archi_name,
+                'ip_addr': ip_addr,
+                'node_id': node_id,
+                'board_type': board_type,
+                'image_name': image_map[gw_type] if gw_type in image_map else 'gateway_image',
+                'gw_target': 'a8' if gw_type in ['', 'iotlab'] else gw_type,
+                'cn_type': props.cn_type if props.cn_type | default('') not in ['', none] else 'iotlab',
+                'linux_open_node_type': props.linux_open_node_type | default('no'),
+                'gpios': props.gpios | default([]),
+                'is_gateway': archi_name in ['m3', 'a8', 'custom'],
+                'rootfs': gateway_rootfs_by_ip.get(ip_addr),
+                'open_linux_rootfs': open_linux_rootfs_by_ip.get(ip_addr),
+              }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
+# Node conf trees are built locally (delegate_to: localhost) instead of via a
+# remote loop (SSH exec + per node), and a single rsync then pushes
+# everything in one shot.
+- name: Resolve local staging directory for node conf trees
+  ansible.builtin.set_fact:
+    setup_nodes_staging_dir: "{{ project_root }}/download/setup_nodes/{{ site_name }}"
+  delegate_to: localhost
+
+- name: Remove stale local staging directory for node conf trees
+  ansible.builtin.file:
+    path: "{{ setup_nodes_staging_dir }}"
+    state: absent
+  become: false
+  delegate_to: localhost
+
+- name: Create local staging directory for node conf trees
+  ansible.builtin.file:
+    path: "{{ setup_nodes_staging_dir }}"
+    state: directory
+    mode: "0755"
+  become: false
+  delegate_to: localhost
+
+- name: Create node conf directory
+  ansible.builtin.file:
+    path: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf"
+    state: directory
+    mode: "0755"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/hostname
+  ansible.builtin.copy:
+    content: "{{ item.hostname }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/hostname"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+# Name of the node in the experiments (OAR network address), for the files
+# of the experiment named after the node (start_stop.py: journal/<name>)
+- name: Write conf/name
+  ansible.builtin.copy:
+    content: "{{ item.exp_name }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/name"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/board_type
+  ansible.builtin.copy:
+    content: "{{ item.board_type }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/board_type"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/linux_open_node_type
+  ansible.builtin.copy:
+    content: "{{ item.linux_open_node_type }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/linux_open_node_type"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.linux_open_node_type not in ['no', '']
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/control_node_type
+  ansible.builtin.copy:
+    content: "{{ item.cn_type }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/control_node_type"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.is_gateway
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/site
+  ansible.builtin.copy:
+    content: "{{ site_name }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/site"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.is_gateway
+  become: false
+  delegate_to: localhost
+
+# GPIO lines between the open node and the control node or the gateway, with
+# events (node_properties.gpios), JSON list read by the gateway code
+- name: Write conf/gpios
+  ansible.builtin.copy:
+    content: "{{ item.gpios | to_json }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/gpios"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.is_gateway and item.gpios | length > 0
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/streaming_url
+  ansible.builtin.copy:
+    content: "{{ setup_nodes_streaming_url }}\n"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/streaming_url"
+    mode: "0644"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.is_gateway and setup_nodes_streaming_url | length > 0
+  become: false
+  delegate_to: localhost
+
+# Gateways booting a root filesystem image (doc/GATEWAY_ROOTFS.md) point to the
+# tag directory of their platform, the others to their Yocto image
+- name: Create image symlink for gateway nodes
+  ansible.builtin.file:
+    src: >-
+      {{ setup_nodes_nfs_oci_dir ~ '/gw/' ~ item.rootfs.flavour ~ '/' ~ item.rootfs.tag
+         if item.rootfs else setup_nodes_nfs_images_dir ~ '/' ~ item.image_name }}
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/image"
+    state: link
+    force: true
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.is_gateway
+  become: false
+  delegate_to: localhost
+
+- name: Write conf/ipv6 for Open A8 Linux nodes
+  ansible.builtin.copy:
+    content: |
+      export INET6_ADDR="{{ inet6_addr }}"
+      export GATEWAY6_ADDR="{{ ipv6.brnodes_ipaddr6 }}"
+      # Prefix identifier, without the ending ':' and with all 0
+      # 2001:db8:1234:0XX
+      export INET6_PREFIX="{{ inet6_prefix }}"
+      export INET6_PREFIX_LEN="64"
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/ipv6"
+    mode: "0644"
+  vars:
+    inet6_addr: "{{ ipv6.open_a8_prefix6 }}::{{ '%x' % item.node_id }}/64"
+    m3_prefix_parts: "{{ ipv6.open_a8_m3_base_prefix6.split(':') }}"
+    # Per-node M3 prefix: increment the base prefix's last hex group by
+    # (node_id - 1).
+    m3_last_val: "{{ (m3_prefix_parts[3] | int(0, 16)) + item.node_id - 1 }}"
+    inet6_prefix: "{{ (m3_prefix_parts[0:3] + ['%x' % (m3_last_val | int)]) | join(':') }}"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: item.archi_name == 'node_a8' and ipv6 is defined
+  become: false
+  delegate_to: localhost
+
+- name: Create image directory for open Linux nodes
+  ansible.builtin.file:
+    path: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/image"
+    state: directory
+    mode: "0755"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: not item.is_gateway
+  become: false
+  delegate_to: localhost
+
+- name: Create shared directory for open Linux nodes
+  ansible.builtin.file:
+    path: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/shared"
+    state: directory
+    mode: "0755"
+  loop: "{{ setup_nodes_list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  when: not item.is_gateway
+  become: false
+  delegate_to: localhost
+
+# Open Linux nodes booting a root filesystem image (doc/OPEN_LINUX_ROOTFS.md):
+# the rootfs link gives tools/start_stop_experiment the deployed version of
+# the node (path in the nfs container), the lower layer of its root
+# filesystem in an experiment. Nodes without it get the Yocto image of the
+# experiment.
+- name: Create rootfs symlink for open Linux nodes booting an image
+  ansible.builtin.file:
+    src: >-
+      {{ setup_nodes_nfs_oci_dir ~ '/open/' ~ item.open_linux_rootfs.flavour
+         ~ '/' ~ item.open_linux_rootfs.tag }}
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/rootfs"
+    state: link
+    force: true
+  loop: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+# Markers of tools/start_stop_experiment: idle nodes boot their image
+# outside the experiments (idle root filesystem), docker-disk nodes get a
+# Docker disk per experiment (doc/OPEN_LINUX_ROOTFS.md)
+- name: Write the idle marker of the open Linux nodes
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/idle"
+    mode: "0644"
+  loop: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | selectattr('open_linux_rootfs.idle') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+- name: Write the docker-disk marker of the open Linux nodes
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/docker-disk"
+    mode: "0644"
+  loop: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | selectattr('open_linux_rootfs.docker_disk') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+# Read by the open Linux images (iotlab-docker-disk.service, docker.service):
+# Docker runs on the nodes with a Docker disk only
+- name: Write conf/docker_disk of the open Linux nodes with a Docker disk
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ setup_nodes_staging_dir }}/{{ item.ip_addr }}/conf/docker_disk"
+    mode: "0644"
+  loop: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | selectattr('open_linux_rootfs.docker_disk') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  become: false
+  delegate_to: localhost
+
+- name: Push node conf trees to site host
+  ansible.builtin.command:
+    cmd: >-
+      rsync -azvh --chown=root:root
+      -e "ssh -F {{ project_root }}/{{ iotlab_ssh_config }}"
+      {{ setup_nodes_staging_dir }}/
+      {{ inventory_hostname }}:{{ setup_nodes_images_dir }}/
+  become: false
+  delegate_to: localhost
+  changed_when: true
+  when: iotlab_mode | default('testbed') != 'local'
+
+# local testbed: the staging directory is on the site host itself
+- name: Copy node conf trees (local testbed)
+  ansible.builtin.command:
+    cmd: >-
+      rsync -ah --chown=root:root
+      {{ setup_nodes_staging_dir }}/
+      {{ setup_nodes_images_dir }}/
+  changed_when: true
+  when: iotlab_mode | default('testbed') == 'local'
+
+# Kernel and boot script of the U-Boot gateways booting a root filesystem
+# image: the bootloader loads <ip>/<file> from the TFTP server, <ip> points to
+# the boot files of the image version of the node. Removed for the other
+# gateways (A8 on Yocto, EEPROM netboot), the Yocto Raspberry Pi 2/3/4
+# gateways link to their type below.
+- name: Link the TFTP directory of the U-Boot root filesystem gateways
+  ansible.builtin.file:
+    src: "oci/gw/{{ item.rootfs.flavour }}/{{ item.rootfs.tag }}/{{ item.rootfs.target }}"
+    dest: "{{ setup_nodes_tftp_dir }}/{{ item.ip_addr }}"
+    state: link
+    force: true
+  loop: >-
+    {{ setup_nodes_list | selectattr('rootfs')
+       | selectattr('rootfs.bootloader', 'in', ['uboot-nand', 'uboot-sd']) | list }}
+  loop_control:
+    label: "{{ item.hostname }}"
+
+# Raspberry Pi 2/3/4 gateways booting Yocto: the generic first stage of their
+# SD card loads <ip>/boot.scr, <ip> links to the TFTP directory of their type
+# (kernel, device trees, Yocto second stage script, uEnv.txt: upload_yocto).
+# A gateway whose SD card still has the Yocto script of its model ignores it.
+- name: Link the TFTP directory of the Yocto Raspberry Pi 2/3/4 gateways
+  ansible.builtin.file:
+    src: "{{ item.gw_target }}"
+    dest: "{{ setup_nodes_tftp_dir }}/{{ item.ip_addr }}"
+    state: link
+    force: true
+  loop: "{{ setup_nodes_yocto_rpi }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+
+- name: Link the TFTP directory of the open Linux nodes booting an image
+  ansible.builtin.file:
+    src: >-
+      oci/open/{{ item.open_linux_rootfs.flavour }}/{{ item.open_linux_rootfs.tag
+      }}/{{ item.open_linux_rootfs.target }}
+    dest: "{{ setup_nodes_tftp_dir }}/{{ item.ip_addr }}"
+    state: link
+    force: true
+  loop: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+
+# U-Boot script nodes (Jetson, no SD card): the dhcp boot target of U-Boot
+# loads boot.scr.uimg from the TFTP root (no DHCP filename), the first stage
+# script of the image, the same for every node and version: it runs the
+# second stage of the node, <ip>/boot.scr in its per-node TFTP directory,
+# which loads and checks the kernel and initrd (doc/OPEN_LINUX_ROOTFS.md).
+- name: Link the first stage script of the U-Boot script nodes at the TFTP root
+  ansible.builtin.file:
+    src: >-
+      oci/open/{{ script_nodes[0].open_linux_rootfs.flavour }}/{{ script_nodes[0].open_linux_rootfs.tag
+      }}/{{ script_nodes[0].open_linux_rootfs.target }}/boot.scr.uimg
+    dest: "{{ setup_nodes_tftp_dir }}/boot.scr.uimg"
+    state: link
+    force: true
+  vars:
+    script_nodes: >-
+      {{ setup_nodes_list | selectattr('open_linux_rootfs')
+         | selectattr('open_linux_rootfs.bootloader', 'equalto', 'uboot-script') | list }}
+  when: script_nodes | length > 0
+
+# Before the U-Boot scripts, these nodes booted a PXE entry: removed, the PXE
+# boot target of U-Boot must fail for the dhcp one to run the scripts
+- name: Remove the PXE boot entries of the U-Boot script nodes
+  ansible.builtin.file:
+    path: "{{ setup_nodes_tftp_dir }}/pxelinux.cfg/01-{{ item.open_linux_rootfs.mac | replace(':', '-') }}"
+    state: absent
+  loop: >-
+    {{ setup_nodes_list | selectattr('open_linux_rootfs')
+       | selectattr('open_linux_rootfs.bootloader', 'equalto', 'uboot-script') | list }}
+  loop_control:
+    label: "{{ item.hostname }}"
+
+# rsync doesn't remove the links of the nodes back on their Yocto image
+- name: Remove the rootfs symlink, TFTP directory link and markers of the other open Linux nodes
+  ansible.builtin.file:
+    path: "{{ item.1 }}"
+    state: absent
+  loop: >-
+    {%- set result = [] -%}
+    {%- for node in setup_nodes_list if not node.is_gateway and not node.open_linux_rootfs -%}
+      {%- set _ = result.append([node.hostname, setup_nodes_images_dir ~ '/' ~ node.ip_addr ~ '/rootfs']) -%}
+      {%- set _ = result.append([node.hostname, setup_nodes_tftp_dir ~ '/' ~ node.ip_addr]) -%}
+    {%- endfor -%}
+    {%- for node in setup_nodes_list if not node.is_gateway -%}
+      {%- if not (node.open_linux_rootfs and node.open_linux_rootfs.idle) -%}
+        {%- set _ = result.append([node.hostname, setup_nodes_images_dir ~ '/' ~ node.ip_addr ~ '/idle']) -%}
+      {%- endif -%}
+      {%- if not (node.open_linux_rootfs and node.open_linux_rootfs.docker_disk) -%}
+        {%- set _ = result.append([node.hostname, setup_nodes_images_dir ~ '/' ~ node.ip_addr ~ '/docker-disk']) -%}
+        {%- set _ = result.append([node.hostname, setup_nodes_images_dir ~ '/' ~ node.ip_addr ~ '/conf/docker_disk']) -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ result }}
+  loop_control:
+    label: "{{ item.1 }}"
+
+- name: Remove the TFTP directory link of the other gateways
+  ansible.builtin.file:
+    path: "{{ setup_nodes_tftp_dir }}/{{ item.ip_addr }}"
+    state: absent
+  loop: >-
+    {{ setup_nodes_list | selectattr('is_gateway')
+       | rejectattr('ip_addr', 'in', setup_nodes_list | selectattr('rootfs')
+                    | selectattr('rootfs.bootloader', 'in', ['uboot-nand', 'uboot-sd'])
+                    | map(attribute='ip_addr') | list)
+       | rejectattr('ip_addr', 'in', setup_nodes_yocto_rpi | map(attribute='ip_addr') | list) | list }}
+  loop_control:
+    label: "{{ item.hostname }}"
+
+# Idle root filesystem of the idle nodes not set up yet (first deployment):
+# the nodes in an experiment, or already idle, are left unchanged, they get
+# the deployed version at the end of their experiment. Needs the experiment
+# scripts (release_experiment) in the nfs container.
+- name: Check the experiment scripts of the idle nodes
+  ansible.builtin.stat:
+    path: "{{ iotlab_root }}/data/images/start_stop_experiment/idle.py"
+  register: setup_nodes_idle_script_stat
+  when: setup_nodes_idle_addrs | length > 0
+  vars:
+    setup_nodes_idle_addrs: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | selectattr('open_linux_rootfs.idle') | map(attribute='ip_addr') | list }}"
+
+- name: Setup the idle root filesystem of the idle nodes
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'exec', setup_nodes_nfs_container, 'python3', setup_nodes_idle_script] + setup_nodes_idle_addrs }}"
+  register: setup_nodes_idle
+  changed_when: true
+  when:
+    - setup_nodes_idle_addrs | length > 0
+    - setup_nodes_idle_script_stat.stat.exists | default(false)
+    - not ansible_check_mode
+  vars:
+    setup_nodes_idle_addrs: "{{ setup_nodes_list | selectattr('open_linux_rootfs') | selectattr('open_linux_rootfs.idle') | map(attribute='ip_addr') | list }}"
+
+- name: Report the idle nodes without experiment scripts
+  ansible.builtin.debug:
+    msg: >-
+      The idle open Linux nodes have no root filesystem until the experiment
+      scripts are deployed (release_experiment), then rerun setup_nodes.
+  when:
+    - setup_nodes_idle_script_stat.stat is defined
+    - not setup_nodes_idle_script_stat.stat.exists

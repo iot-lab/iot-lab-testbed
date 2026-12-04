@@ -1,0 +1,7 @@
+{
+  "name": "iotlab_firefly_radio_2.4GHz",
+  "filename": "firefly.elf",
+  "description": "Basic radio ping-pong firmware based on rime example-broadcast",
+  "archi": "firefly",
+  "os": "contiki"
+}

@@ -1,0 +1,67 @@
+#!/usr/bin/env python
+#
+# This a placeholder script for OAR jobs prologue.
+# This script is to be run on the OAR server (eg. deploy type)
+# This feature is activated if and only if SERVER_PROLOGUE_EXEC_FILE
+# is set in OAR configuration file.
+#
+# Usage:
+# Script is run under uid of oar who is sudo
+# argv[1] is the jobid
+#
+# OAR stops all its scheduling queues when this script times out
+# (SERVER_PROLOGUE_EPILOGUE_TIMEOUT) or exits with an error, leaving every
+# new submission Waiting. So the request is bounded below that timeout and
+# the script always exits 0, a failure only logged.
+
+import sys
+import datetime
+import time
+import requests
+import urllib3
+from requests.auth import HTTPBasicAuth
+
+# Seconds; with the sleep and the connection below the
+# SERVER_PROLOGUE_EPILOGUE_TIMEOUT of {{ oar_server_script_timeout }} s
+REQUEST_TIMEOUT = {{ oar_server_script_timeout - 30 }}
+
+
+def main(job_id):
+    """ Call OAR prologue REST API request
+    """
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    date_str = (datetime.datetime.now()).strftime("%d/%m/%Y %H:%M:%S")
+    # Ensure that we receive REST OAR API response in REST
+    # server before launch OAR PROLOGUE.
+    time.sleep(3)
+    url = "{{ oar_testbed_manager_url }}/oar/prologue"
+    auth = HTTPBasicAuth("webportal", "{{ ldap.webportal_passwd }}")
+    try:
+        # Self signed SSL certificate
+        req = requests.post(url,
+                            auth=auth,
+                            json={"jobid": int(job_id)},
+                            verify=False,
+                            timeout=(10, REQUEST_TIMEOUT))
+        failure = None
+        if req.status_code not in (requests.codes.ok,
+                                   requests.codes.no_content):
+            failure = "HTTP %s" % req.status_code
+    except Exception as exc:
+        failure = repr(exc)
+    if failure is None:
+        msg_info = ("[info] [%s] [Prologue] The start of experiment "
+                    "%s succeeded")
+        print(msg_info % (date_str, job_id))
+    else:
+        msg_err = ("[error] [%s] [Prologue] The start of experiment "
+                   "%s failed: %s")
+        print(msg_err % (date_str, job_id, failure))
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1])
+    except Exception as exc:
+        print("[error] [Prologue] experiment %s: %r" % (sys.argv[1:], exc))
+    sys.exit(0)

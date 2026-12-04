@@ -1,0 +1,7 @@
+---
+# Address of the NFS server exporting /senslab/users. On a Docker site this is
+# the nfs container, which is what services.srvnfs describes. A site still
+# running its services as KVM guests has to override this in its group vars:
+# the services block there describes the container addressing of the layout the
+# site is being moved to, not what is deployed.
+configure_nfs_server: "{{ services.srvnfs }}"

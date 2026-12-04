@@ -1,0 +1,4 @@
+---
+- name: Print dns_sites inventory
+  ansible.builtin.debug:
+    msg: "{{ dns_sites | to_nice_yaml(indent=2) }}"

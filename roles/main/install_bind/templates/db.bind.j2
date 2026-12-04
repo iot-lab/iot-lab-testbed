@@ -1,0 +1,46 @@
+;
+$TTL    60
+@       IN      SOA     {{ site_name }}.{{ dns.domain }}. root.{{ site_name }}.{{ dns.domain }}. (
+                              2         ; Serial
+                             60         ; Refresh
+                             60         ; Retry
+                             60         ; Expire
+                             60 )       ; Negative Cache TTL
+;
+        IN      NS      {{ site_name }}.{{ dns.domain }}.
+@   IN    A    {{ item.host_ipaddr }}
+{% for guest in item.guests -%}
+{{ guest.name }}  IN      A       {{ guest.ip }}
+{% endfor %}
+{%- if item.brnodes_subnet is defined -%}
+{%- set subnet = item.brnodes_subnet | int -%}
+$GENERATE 1-255 node-wsn430-$ CNAME wsn430-$
+$GENERATE 1-255 wsn430-$ A 172.16.{{ subnet }}.$
+$GENERATE 256-511 node-wsn430-$ CNAME wsn430-$
+$GENERATE 256-511 wsn430-$ A 172.16.{{ subnet + 1 }}.${-256}
+$GENERATE 1-255 node-m3-$ CNAME m3-$
+$GENERATE 1-255 m3-$ A 172.16.{{ subnet + 2 }}.$
+$GENERATE 256-511 node-m3-$ CNAME m3-$
+$GENERATE 256-511 m3-$ A 172.16.{{ subnet + 3 }}.${-256}
+$GENERATE 1-255 a8-$ A 172.16.{{ subnet + 4 }}.$
+$GENERATE 256-511 a8-$ A 172.16.{{ subnet + 5 }}.${-256}
+$GENERATE 1-255 node-a8-$ A 10.0.{{ subnet + 4 }}.$
+$GENERATE 256-511 node-a8-$ A 10.0.{{ subnet + 5 }}.${-256}
+$GENERATE 1-255 custom-$ A 172.16.{{ subnet + 6 }}.$
+$GENERATE 256-511 custom-$ A 172.16.{{ subnet + 7 }}.${-256}
+$GENERATE 1-255 node-custom-$ A 10.0.{{ subnet + 6 }}.$
+$GENERATE 256-511 node-custom-$ A 10.0.{{ subnet + 7 }}.${-256}
+{% if (item.site_name ~ '_nodes_node_rpi3') in groups %}
+$GENERATE 1-255 node-rpi3-$ A 10.0.{{ subnet + 6 }}.$
+$GENERATE 256-511 node-rpi3-$ A 10.0.{{ subnet + 7 }}.${-256}
+{% endif %}
+{% endif %}
+{% set alias_group = item.site_name ~ '_nodes_alias' %}
+{% if alias_group in groups %}
+{% for alias_host in groups[alias_group] | sort %}
+{% set real_host = hostvars[alias_host].ansible_host | default('') %}
+{% if real_host %}
+{{ alias_host.split('.')[0] }} CNAME {{ real_host.split('.')[0] }}
+{% endif %}
+{% endfor %}
+{% endif %}

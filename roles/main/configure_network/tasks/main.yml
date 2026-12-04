@@ -1,0 +1,52 @@
+---
+- name: Ensure br_netfilter module is loaded
+  community.general.modprobe:
+    name: br_netfilter
+    state: present
+
+- name: Persist br_netfilter module across reboots
+  ansible.builtin.lineinfile:
+    path: /etc/modules
+    line: br_netfilter
+    create: true
+
+- name: Deploy sysctl.conf
+  ansible.builtin.copy:
+    src: sysctl.conf
+    dest: /etc/sysctl.conf
+  notify: Apply sysctl
+
+# one_context_present may be set by an earlier role, otherwise it is
+# detected here (OpenNebula one-context service present or not).
+- name: Check if one-context is present
+  ansible.builtin.command:
+    cmd: systemctl cat one-context
+  register: one_context_check
+  changed_when: false
+  failed_when: false
+  when: one_context_present is not defined
+
+- name: Set one_context_present fact
+  ansible.builtin.set_fact:
+    one_context_present: "{{ one_context_check.rc == 0 }}"
+  when: one_context_present is not defined
+
+- name: Ensure interfaces.d directory exists
+  ansible.builtin.file:
+    path: /etc/network/interfaces.d
+    state: directory
+    mode: "0755"
+  when: one_context_present
+
+- name: Ensure source directive is present in /etc/network/interfaces
+  ansible.builtin.lineinfile:
+    path: /etc/network/interfaces
+    line: "source /etc/network/interfaces.d/*.cfg"
+    create: false
+  when: one_context_present
+
+- name: Deploy network interfaces
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: "{{ '/etc/network/interfaces.d/iotlab.cfg' if one_context_present else '/etc/network/interfaces' }}"
+

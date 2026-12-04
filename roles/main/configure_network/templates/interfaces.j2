@@ -1,0 +1,13 @@
+{% if not one_context_present %}
+auto lo
+iface lo inet loopback
+
+{% endif %}
+auto {{ host.iface }}
+iface {{ host.iface }} inet static
+        address {{ host.ipaddr }}
+        netmask {{ host.netmask }}
+        network {{ host.network }}
+        gateway {{ host.gateway }}
+        dns-nameservers {{ host.dns_ipaddr }}
+        dns-search {{ host.dns_domain }}

@@ -1,0 +1,12 @@
+# Managed by Ansible - do not edit manually
+# Docker disks of the open Linux nodes (doc/OPEN_LINUX_ROOTFS.md): the export
+# "docker" serves /iotlab/nbd/<client address>.img, created and removed per
+# experiment by start_stop_experiment. A node without a disk file can't
+# connect. Listens on the nodes network only.
+[generic]
+    user = root
+    group = root
+    listenaddr = {{ brnodes_srvnfs_ipaddr }}
+    port = 10809
+[docker]
+    exportname = /iotlab/nbd/%s.img

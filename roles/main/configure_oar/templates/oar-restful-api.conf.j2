@@ -1,0 +1,51 @@
+ScriptAlias /oarapi /usr/lib/cgi-bin/oarapi/oarapi.cgi
+
+<IfModule mod_suexec.c>
+	SuexecUserGroup oar oar
+</IfModule>
+
+<IfModule mod_fastcgi.c>
+        FastCgiWrapper /usr/lib/apache2/suexec
+        FastCgiServer /usr/lib/cgi-bin/oarapi/oarapi.cgi -processes {{ oar_api_processes }} -idle-timeout 120 -user oar -group oar
+</IfModule>
+
+<Directory /usr/lib/cgi-bin/oarapi>
+	Options +ExecCGI -MultiViews +FollowSymLinks
+
+	# Required by oar-api fastcgi script
+        SetEnv OARDO_USER  oar
+        SetEnv OARDO_GROUP oar
+        SetEnv OARCONFFILE /etc/oar/oar.conf
+
+	# FastCGI handler
+        <IfModule mod_fastcgi.c>
+            AddHandler fastcgi-script .cgi
+        </IfModule>
+
+	#FastCGI handler
+	#<IfModule mod_fcgid.c>
+	#	AddHandler fcgid-script .cgi
+	#</IfModule>
+
+	# Access from srvwww and sites
+	Require all granted
+</Directory>
+
+
+# Since Apache 2.4 header variable are not transmitted to
+# CGI process. The workaround is to rewrite request header
+# X_REMOTE_IDENT to environment variable AUTHENTICATE_UID
+# for CGI authentication process
+#
+# Solution from example file using 'indent' does not work for us
+# Re-implemented without 'headers_module'
+
+<Location /oarapi>
+	<IfModule rewrite_module>
+		RewriteEngine on
+		RewriteCond %{HTTP:X_REMOTE_IDENT} (.*)
+		RewriteRule .* - [e=AUTHENTICATE_UID:%1]
+	</IfModule>
+</Location>
+
+# vim: syntax=apache ts=4 sw=4 sts=4 sr noet

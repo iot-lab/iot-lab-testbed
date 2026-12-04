@@ -1,0 +1,5 @@
+# Main host of the example deployment: web portal, REST API (testbed
+# manager), OAR, LDAP, DNS, OpenVPN server of the sites.
+# Variables: group_vars/main_host.yml
+[main_host]
+main-host

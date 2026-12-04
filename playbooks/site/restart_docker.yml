@@ -1,0 +1,9 @@
+---
+- hosts: sites
+  roles:
+    - role: common/restart_docker
+      vars:
+        docker_compose_preserve_services:
+          - nfs
+      tags:
+        - restart_docker

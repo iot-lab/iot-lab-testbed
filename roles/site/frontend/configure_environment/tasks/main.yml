@@ -1,0 +1,60 @@
+---
+- name: Create /opt directory
+  ansible.builtin.file:
+    path: /opt
+    state: directory
+    mode: '0755'
+
+- name: Deploy bash.senslab
+  ansible.builtin.copy:
+    src: bash.senslab
+    dest: "{{ configure_env_bash_iotlab }}"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Add dev platform API URL to bash.senslab
+  ansible.builtin.lineinfile:
+    path: "{{ configure_env_bash_iotlab }}"
+    line: "{{ item }}"
+    state: present
+  loop:
+    - ""
+    - "# Dev platform URL"
+    - 'export IOTLAB_API_URL="https://{{ hostvars[main_server][''www_server''] }}/api/"'
+  when: platform == 'dev'
+
+- name: Update /etc/hosts entry for srvssh
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^192\..*srvssh'
+    line: "{{ guest.srvssh }}     {{ site_name }}  srvssh"
+    state: present
+
+- name: Set hostname
+  ansible.builtin.hostname:
+    name: "{{ site_name }}"
+
+- name: Deploy /etc/profile
+  ansible.builtin.copy:
+    src: profile
+    dest: /etc/profile
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy iotlab_frontend_fqdn.sh profile.d script
+  ansible.builtin.template:
+    src: iotlab_frontend_fqdn.sh.j2
+    dest: /etc/profile.d/iotlab_frontend_fqdn.sh
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy motd
+  ansible.builtin.template:
+    src: motd.j2
+    dest: /etc/motd
+    owner: root
+    group: root
+    mode: '0644'

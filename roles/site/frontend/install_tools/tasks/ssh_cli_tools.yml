@@ -1,0 +1,26 @@
+---
+- name: Install gevent and parallel-ssh (binary only)
+  ansible.builtin.pip:
+    name:
+      - "gevent=={{ gevent_version }}"
+      - "parallel-ssh=={{ parallel_ssh_version }}"
+    extra_args: "--only-binary=:all: {{ pip_extra_args | default('') }}"
+    executable: pip3
+  when: kvm.guest_distrib == 'buster'
+
+- name: Install iotlabsshcli
+  ansible.builtin.pip:
+    name: "iotlabsshcli=={{ ssh_cli_tools_version }}"
+    executable: pip3
+    extra_args: "{{ pip_extra_args | default('') }}"
+
+- name: Remove existing ssh-cli-tools bash completion script
+  ansible.builtin.shell:
+    cmd: rm -f {{ bash_completion_dir }}/iotlabsshcli-bash-completion.sh*
+  changed_when: true
+
+- name: Download ssh-cli-tools bash completion script
+  ansible.builtin.get_url:
+    url: "{{ github_raw_content }}/ssh-cli-tools/{{ ssh_cli_tools_version }}/utils/iotlabsshcli-bash-completion.sh"
+    dest: "{{ bash_completion_dir }}/iotlabsshcli-bash-completion.sh"
+    mode: '0644'

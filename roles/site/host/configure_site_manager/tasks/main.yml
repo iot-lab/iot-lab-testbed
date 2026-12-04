@@ -1,0 +1,97 @@
+---
+- name: Create experiments directory
+  ansible.builtin.file:
+    path: "{{ configure_sm_experiments_path }}"
+    state: directory
+    mode: "0755"
+
+- name: Set site-manager data ownership
+  ansible.builtin.file:
+    path: "{{ configure_sm_data_path }}"
+    state: directory
+    owner: "{{ configure_sm_uid }}"
+    group: "{{ configure_sm_uid }}"
+    recurse: true
+
+- name: Create site-manager conf directory
+  ansible.builtin.file:
+    path: "{{ configure_sm_conf_path }}/conf"
+    state: directory
+    mode: "0755"
+
+- name: Create site-manager SSH directory
+  ansible.builtin.file:
+    path: "{{ configure_sm_conf_path }}/ssh"
+    state: directory
+    owner: "{{ configure_sm_uid }}"
+    group: "{{ configure_sm_uid }}"
+    mode: "0700"
+
+- name: Deploy SSH private key
+  ansible.builtin.copy:
+    content: "{{ ssh_sm_private_key }}"
+    dest: "{{ configure_sm_conf_path }}/ssh/id_rsa"
+    owner: "{{ configure_sm_uid }}"
+    group: "{{ configure_sm_uid }}"
+    mode: "0600"
+  no_log: true
+
+- name: Deploy SSH public key
+  ansible.builtin.copy:
+    content: "{{ ssh_sm_public_key | trim }}"
+    dest: "{{ configure_sm_conf_path }}/ssh/id_rsa.pub"
+    owner: "{{ configure_sm_uid }}"
+    group: "{{ configure_sm_uid }}"
+    mode: "0644"
+
+- name: Wait for srvssh guest to be reachable via SSH
+  ansible.builtin.command:
+    cmd: >-
+      ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 {{ guest.srvssh }}
+      true
+  register: srvssh_ssh_check
+  until: srvssh_ssh_check.rc == 0
+  retries: 24
+  delay: 5
+  changed_when: false
+  # no frontend on a local testbed (empty guest.srvssh)
+  when: guest.srvssh | default('') | length > 0
+
+# The iptables rules of the site manager apply to the frontend interface
+# facing the nodes: the second ethernet interface of the guest (the first
+# one is the servers network). Set configure_sm_frontend_iface in the site
+# group_vars to skip the detection.
+- name: Get ethernet interfaces from srvssh guest
+  ansible.builtin.command:
+    cmd: >-
+      ssh -o StrictHostKeyChecking=no {{ guest.srvssh }}
+      "ip -br link | awk '{print $1}'"
+  register: srvssh_ifaces_raw
+  changed_when: false
+  when:
+    - configure_sm_frontend_iface_override is not defined
+    - guest.srvssh | default('') | length > 0
+
+- name: Set frontend network interface fact
+  ansible.builtin.set_fact:
+    configure_sm_frontend_iface: >-
+      {{ configure_sm_frontend_iface_override
+         if configure_sm_frontend_iface_override is defined
+         else (ifaces[1] if ifaces | length > 1 else ifaces[0]) }}
+  vars:
+    ifaces: >-
+      {{ (srvssh_ifaces_raw.stdout_lines | default([]))
+         | map('regex_replace', '@.*$', '')
+         | select('match', '^(en|et)')
+         | list }}
+  when: configure_sm_frontend_iface_override is defined or ifaces | length > 0
+
+- name: Report the frontend network interface
+  ansible.builtin.debug:
+    msg: "Frontend interface for the iptables rules: {{ configure_sm_frontend_iface }}"
+
+- name: Deploy site-manager.env
+  ansible.builtin.template:
+    src: site-manager.env.j2
+    dest: "{{ configure_sm_env_file }}"
+    mode: "0600"

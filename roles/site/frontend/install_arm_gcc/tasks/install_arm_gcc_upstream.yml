@@ -1,0 +1,23 @@
+---
+- name: Add upstream ARM gcc header in bash.senslab
+  ansible.builtin.lineinfile:
+    path: "{{ arm_gcc_bash_iotlab }}"
+    line: "{{ item }}"
+    state: present
+  loop:
+    - ""
+    - "# ARM gcc (upstream)"
+
+- name: Add upstream ARM gcc to PATH in bash.senslab
+  ansible.builtin.lineinfile:
+    path: "{{ arm_gcc_bash_iotlab }}"
+    regexp: '^export PATH="{{ arm_gcc_upstream_path_regexp }}"$'
+    line: 'export PATH="{{ arm_gcc_upstream_install_dir }}:$PATH"'
+    state: present
+
+- name: Download and extract ARM gcc from arm.com
+  ansible.builtin.shell:
+    cmd: "wget -nv -O - {{ arm_gcc_upstream_url }} | tar -jxf -"
+    chdir: /opt
+  args:
+    creates: "{{ arm_gcc_upstream_install_dir }}"

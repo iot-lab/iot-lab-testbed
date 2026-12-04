@@ -1,0 +1,140 @@
+#!/bin/sh
+####################################################################
+# IoT-LAB FW script
+# /etc/network/iptables
+####################################################################
+
+####################################################################
+# Edit variables
+IPTABLES=/sbin/iptables
+WAN={{ host.iface }}
+
+ITF_SERVERS=brservers
+ITF_NODES=brnodes
+ITF_MACVLAN_SERVERS=macvlan_servers
+
+HOST={{ host.ipaddr }}
+SRV_DNS={{ srvdns }}
+SRV_LDAP={{ srvldap }}
+SRV_OAR={{ srvoar }}
+SRV_TM={{ srvtm }}
+SRV_WWW={{ srvwww }}
+SRV_EH={{ services.srveh }}
+SRV_WS={{ services.srvws }}
+{# SRV_CAM={{ services.srvcam }} #}
+SRV_SSH={{ guest.srvssh }}
+SRV_NFS_NODES={{ brnodes_srvnfs_ipaddr }}
+{# SRV_PROM={{ services.srvprometheus }}
+SRV_NGINX={{ services.srvnginx }}
+SERVICE_MONITORING={{ sup.external_ip }} #}
+
+NETWORK_A8={{ brnodes_a8_network }}/21
+
+IPTABLES_LOCAL_FILE=/etc/network/iptables.local
+
+
+####################################################################
+# Flush
+$IPTABLES -F
+$IPTABLES -t nat -F
+$IPTABLES -X
+
+# Default Policies
+$IPTABLES -P INPUT DROP
+$IPTABLES -P FORWARD DROP
+$IPTABLES -P OUTPUT ACCEPT
+
+# Accept established connections
+$IPTABLES -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+$IPTABLES -A FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# Accept ICMP (ping)
+$IPTABLES -A INPUT -p icmp -j ACCEPT
+$IPTABLES -A FORWARD -p icmp -j ACCEPT
+
+# Accept All traffic from local interface
+$IPTABLES -A INPUT -i lo -j ACCEPT
+
+# Accept SSH(2222)
+$IPTABLES -A INPUT -p tcp --dport 2222 -i $WAN -j ACCEPT
+# Site manager: power command of the nodes not behind a gateway (forced
+# command of its key, install_poe_control)
+$IPTABLES -A INPUT -p tcp --dport 2222 -s $SRV_EH -j ACCEPT
+
+# Redirect SSH(22) to SRVSSH
+$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 22 -j DNAT --to $SRV_SSH:22
+$IPTABLES -A FORWARD -p tcp -d $SRV_SSH --dport 22 -j ACCEPT
+
+# Redirect SSH-CLI-TOOLS(22)  SRVSSH -> HOST -> SRVSSH
+$IPTABLES -A INPUT -p tcp --dport 22 -i $ITF_SERVERS -j ACCEPT
+$IPTABLES -t nat -A PREROUTING -p tcp -i $ITF_SERVERS -d $HOST --dport 22 -j DNAT --to $SRV_SSH:22
+$IPTABLES -t nat -A POSTROUTING -p tcp -d $SRV_SSH --dport 22 -j MASQUERADE
+
+# Accept DNS
+$IPTABLES -A FORWARD -s $SRV_SSH -d $SRV_DNS -p tcp --dport 53 -j ACCEPT
+$IPTABLES -A FORWARD -s $SRV_SSH -d $SRV_DNS -p udp --dport 53 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_NODES -d $SRV_DNS -p tcp --dport 53 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_NODES -d $SRV_DNS -p udp --dport 53 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_MACVLAN_SERVERS -d $SRV_DNS -p tcp --dport 53 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_MACVLAN_SERVERS -d $SRV_DNS -p udp --dport 53 -j ACCEPT
+
+# Accept LDAP
+$IPTABLES -A FORWARD -s $SRV_SSH -d $SRV_LDAP -p tcp --dport 389 -j ACCEPT
+$IPTABLES -A FORWARD -s $SRV_SSH -d $SRV_LDAP -p udp --dport 389 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_MACVLAN_SERVERS -d $SRV_LDAP -p tcp --dport 389 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_MACVLAN_SERVERS -d $SRV_LDAP -p udp --dport 389 -j ACCEPT
+
+# Accept NTP
+$IPTABLES -A INPUT -i $ITF_NODES -p udp --dport 123 -j ACCEPT
+$IPTABLES -A INPUT -s $SRV_SSH -p udp --dport 123 -j ACCEPT
+
+# Accept HTTP
+$IPTABLES -A FORWARD -s $SRV_EH -d $SRV_OAR -p tcp --dport 80 -j ACCEPT
+
+# Accept HTTP-ALT
+$IPTABLES -A FORWARD -s $SRV_TM -d $SRV_EH -p tcp --dport 8080 -j ACCEPT
+
+# Accept WebSocket
+$IPTABLES -A FORWARD -s $SRV_WWW -d $SRV_WS -p tcp --dport 8082 -j ACCEPT
+
+# Accept Camera proxy
+#$IPTABLES -A FORWARD -s $SRV_WWW -d $SRV_CAM -p tcp --dport 8083 -j ACCEPT
+
+# Enable NAT Masquerading
+$IPTABLES -t nat -A POSTROUTING -o $WAN -j MASQUERADE
+
+# Accept outside access
+$IPTABLES -A FORWARD -s $SRV_SSH -o $WAN -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_NODES -o $WAN -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_MACVLAN_SERVERS -o $WAN -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_SERVERS -o $WAN -j ACCEPT
+
+# Accept NFS - Open A8 nodes
+$IPTABLES -A FORWARD -s $NETWORK_A8 -d $SRV_NFS_NODES -j ACCEPT
+$IPTABLES -A FORWARD -d $NETWORK_A8 -s $SRV_NFS_NODES -j ACCEPT
+
+# Accept SSH(22) + port 20000 - autotests GW -> Open A8 nodes
+$IPTABLES -A FORWARD -i $ITF_NODES -d $NETWORK_A8 -p tcp --dport 22 -j ACCEPT
+# Site manager -> open Linux nodes ssh: waits for the nodes without gateway
+# (gw_type none) to answer after their power cycle (start and stop of the
+# experiments)
+$IPTABLES -A FORWARD -s $SRV_EH -d $NETWORK_A8 -p tcp --dport 22 -j ACCEPT
+# Websocket service -> open Linux nodes ssh: web shell (doc/WEB_SHELL.md)
+$IPTABLES -A FORWARD -s $SRV_WS -d $NETWORK_A8 -p tcp --dport 22 -j ACCEPT
+$IPTABLES -A FORWARD -i $ITF_NODES -d $NETWORK_A8 -p tcp --dport 20000 -j ACCEPT
+
+# Redirect Prometheus Federation pull traffic on port 9090 to SRV_NGINX
+#$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 9090 -j DNAT -s $SERVICE_MONITORING --to $SRV_NGINX:9090
+#$IPTABLES -A FORWARD -p tcp -s $SERVICE_MONITORING -d $SRV_NGINX --dport 9090 -j ACCEPT
+
+# authorize SNMP
+#$IPTABLES -A FORWARD -i $ITF_SERVERS -m udp -p udp --dport 161:162 -j ACCEPT
+
+# Allow node exporter from SRV_PROM
+#$IPTABLES -A INPUT -i $ITF_MACVLAN_SERVERS -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+
+# Source local file if available
+if [ -f "$IPTABLES_LOCAL_FILE" ]; then
+    . "$IPTABLES_LOCAL_FILE"
+fi
+

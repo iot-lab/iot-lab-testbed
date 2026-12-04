@@ -1,0 +1,59 @@
+- name: Install lvm2
+  ansible.builtin.apt:
+    name: lvm2
+    state: present
+
+- name: Check if volume group exists
+  ansible.builtin.command:
+    cmd: vgs {{ lvm.vg_data }}
+  register: vg_check
+  changed_when: false
+  failed_when: false
+
+- name: Set vg_exists fact
+  ansible.builtin.set_fact:
+    vg_exists: "{{ vg_check.rc == 0 }}"
+
+# LVM path: VG exists, create LV, format and mount
+- name: Create logical volume
+  community.general.lvol:
+    vg: "{{ lvm.vg_data }}"
+    lv: "{{ iotlab_partition_name }}"
+    size: "{{ disk_lv_size }}"
+    state: present
+  when: vg_exists
+
+- name: Create ext4 filesystem
+  ansible.builtin.filesystem:
+    fstype: ext4
+    dev: "/dev/{{ lvm.vg_data }}/{{ iotlab_partition_name }}"
+  when: vg_exists
+
+- name: Convert VG name for device mapper
+  ansible.builtin.set_fact:
+    vg_name_dm: "{{ lvm.vg_data | replace('-', '--') }}"
+  when: vg_exists
+
+- name: Mount filesystem and update fstab
+  ansible.builtin.mount:
+    path: "/{{ iotlab_partition_name }}"
+    src: "/dev/mapper/{{ vg_name_dm }}-{{ iotlab_partition_name }}"
+    fstype: ext4
+    opts: errors=remount-ro
+    state: mounted
+  when: vg_exists
+
+# Common: create the partition directory and subdirectories
+- name: Create partition directory
+  ansible.builtin.file:
+    path: "/{{ iotlab_partition_name }}"
+    state: directory
+    mode: "0755"
+
+- name: Create data and conf directories
+  ansible.builtin.file:
+    path: "/{{ iotlab_partition_name }}/{{ item }}"
+    state: directory
+  loop:
+    - data
+    - conf

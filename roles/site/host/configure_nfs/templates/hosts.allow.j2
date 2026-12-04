@@ -1,0 +1,6 @@
+# Managed by Ansible - do not edit manually
+portmap:127.0.0.1 {{ brservers_network }}/{{ host.brservers_netmask }} {{ guest.srvssh }} {{ brnodes_network }}/{{ host.brnodes_netmask }} {{ brnodes_a8_network }}/{{ host.brnodes_netmask }}
+lockd:127.0.0.1  {{ brservers_network }}/{{ host.brservers_netmask }} {{ guest.srvssh }} {{ brnodes_network }}/{{ host.brnodes_netmask }} {{ brnodes_a8_network }}/{{ host.brnodes_netmask }}
+mountd:127.0.0.1 {{ brservers_network }}/{{ host.brservers_netmask }} {{ guest.srvssh }} {{ brnodes_network }}/{{ host.brnodes_netmask }} {{ brnodes_a8_network }}/{{ host.brnodes_netmask }}
+rquotad:127.0.0.1 {{ brservers_network }}/{{ host.brservers_netmask }} {{ guest.srvssh }} {{ brnodes_network }}/{{ host.brnodes_netmask }} {{ brnodes_a8_network }}/{{ host.brnodes_netmask }}
+statd:127.0.0.1 {{ brservers_network }}/{{ host.brservers_netmask }} {{ guest.srvssh }} {{ brnodes_network }}/{{ host.brnodes_netmask }} {{ brnodes_a8_network }}/{{ host.brnodes_netmask }}

@@ -1,0 +1,9 @@
+---
+# yocto_distros, yocto_distro_targets, yocto_build_version, yocto_ssh_config,
+# yocto_remote_storage, yocto_local_dir and the base yocto_targets
+# (img_dir/kernel_dirs) are defined in
+# env/common/group_vars/all/yocto_vars.yml
+#
+# This role mirrors every distro/target combo actually present on
+# yocto_remote_storage into yocto_local_dir -- it does not take a
+# yocto_distro/yocto_target selection.

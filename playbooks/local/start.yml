@@ -1,0 +1,53 @@
+---
+# Start the local testbed (doc/LOCAL_TESTBED.md) set up by setup.yml and
+# stopped by stop.yml: the nodes network (set up again, stop.yml removes
+# it), the main server services, then the site services. The services are
+# not deployed again: run setup.yml after a change of the configuration.
+#
+#   export ANSIBLE_CONFIG=conf/local/ansible.cfg
+#   ansible-playbook -K playbooks/local/start.yml
+
+- name: Configuration and nodes
+  hosts: main_host:local_host
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Configuration and nodes of the local testbed
+      ansible.builtin.include_role:
+        name: local/preflight
+        tasks_from: config.yml
+
+- name: Nodes network
+  hosts: local_host
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Nodes network
+      ansible.builtin.include_role:
+        name: local/network
+
+# The site services use the servers network of the main server
+- name: Main server services
+  hosts: main_host
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Main server services up
+      ansible.builtin.include_role:
+        name: local/compose
+        tasks_from: up.yml
+
+- name: Site services
+  hosts: local_host
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Site services up
+      ansible.builtin.include_role:
+        name: local/compose
+        tasks_from: up.yml
+
+    - name: Idle root filesystems
+      ansible.builtin.include_role:
+        name: local/compose
+        tasks_from: idle.yml

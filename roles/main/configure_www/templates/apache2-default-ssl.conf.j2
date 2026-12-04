@@ -1,0 +1,100 @@
+NameVirtualHost *:443
+
+<IfModule mod_ssl.c>
+        <VirtualHost *:443>
+		# Proxy for server REST (Restlet)
+		ProxyPass /rest http://testbed-manager-old:8080/rest
+                ProxyPassReverse /rest http://testbed-manager-old:8080/rest
+                ProxyPass /api http://testbed-manager:8081/api
+                ProxyPassReverse /api http://testbed-manager:8081/api
+                # Proxy for legacy Wordpress
+                SSLProxyEngine on
+                ProxyPass /legacy https://iot-lab.github.io/wordpress-static
+                ProxyPassReverse /legacy https://iot-lab.github.io/wordpress-static
+                ServerName {{ www_server }}
+                # Websocket servers
+                {% for client in clients -%}
+                ProxyPass /ws/{{client.site}} ws://{{client.ws_address}}:8082/ws/{{client.site}}
+                ProxyPassReverse /ws/{{client.site}} ws://{{client.ws_address}}:8082/ws/{{client.site}}
+                {% endfor -%}
+                # Camera proxy servers
+                {% for client in clients -%}
+                ProxyPass /camera/{{client.site}} http://{{client.cam_address}}:8083/{{client.site}}
+                ProxyPassReverse /camera/{{client.site}} http://{{client.cam_address}}:8083/{{client.site}}
+                {% endfor -%}
+                {% if streaming_enabled | default(false) -%}
+                # Streamed measures (streaming proxy): writes of the gateways
+                # only, reads of the users (IoT-LAB login), no admin API
+                <Location /streaming/insert>
+                        Require ip {{ streaming_gateway_networks | join(' ') }}
+                </Location>
+                <Location /streaming/admin>
+                        Require all denied
+                </Location>
+                ProxyPass /streaming http://streaming-proxy:8080
+                ProxyPassReverse /streaming http://streaming-proxy:8080
+                {% endif -%}
+                ProxyPass /icons !
+                ProxyPass /phppgadmin !
+                ProxyPass /phpldapadmin !
+                ProxyPass /vagrant-box !
+                ProxyPass /yocto-images !
+                ProxyPass /testbed !
+                ProxyPass /.well-known/ !
+                Alias "/.well-known/" "/var/www/html/.well-known/"
+                ProxyPass / https://iot-lab.github.io/
+                ProxyPassReverse / https://iot-lab.github.io/
+		ErrorLog ${APACHE_LOG_DIR}/error.log
+		CustomLog ${APACHE_LOG_DIR}/access.log combined
+                Header always set Strict-Transport-Security "max-age=4838400; includeSubdomains;"
+		SSLEngine on
+		SSLCertificateFile    /etc/ssl/certs/ssl-iot-lab.crt
+		SSLCertificateKeyFile /etc/ssl/private/ssl-iot-lab.key
+		<FilesMatch "\.(cgi|shtml|phtml|php)$">
+				SSLOptions +StdEnvVars
+		</FilesMatch>
+		<Directory /usr/lib/cgi-bin>
+				SSLOptions +StdEnvVars
+		</Directory>
+		BrowserMatch "MSIE [2-6]" \
+				nokeepalive ssl-unclean-shutdown \
+				downgrade-1.0 force-response-1.0
+		# MSIE 7 and newer should be able to use keepalive
+		BrowserMatch "MSIE [17-9]" ssl-unclean-shutdown
+	</VirtualHost>
+        <VirtualHost *:443>
+                ServerName {{ api_server }}
+                # The testbed manager generates the API documentation
+                # (OpenAPI). Proxy the whole host to it without rewriting:
+                # /docs and /redoc serve the UI, which fetches
+                # /api/openapi.json and calls /api/... on this same host
+                # (the app root_path is /api).
+                DocumentRoot /var/www/html
+                ErrorLog ${APACHE_LOG_DIR}/error.log
+                CustomLog ${APACHE_LOG_DIR}/access.log combined
+                Header always set Strict-Transport-Security "max-age=4838400; includeSubdomains;"
+                SSLEngine on
+                ProxyPass /.well-known/ !
+                Alias "/.well-known/" "/var/www/html/.well-known/"
+                # mod_rewrite runs before mod_proxy (mod_alias does not)
+                RewriteEngine On
+                RewriteRule "^/$" "/docs" [R=301,L]
+                ProxyPass / http://testbed-manager:8081/
+                ProxyPassReverse / http://testbed-manager:8081/
+                SSLCertificateFile    /etc/ssl/certs/ssl-iot-lab.crt
+                SSLCertificateKeyFile /etc/ssl/private/ssl-iot-lab.key
+                <FilesMatch "\.(cgi|shtml|phtml|php)$">
+                                SSLOptions +StdEnvVars
+                </FilesMatch>
+                <Directory /usr/lib/cgi-bin>
+                                SSLOptions +StdEnvVars
+                </Directory>
+                BrowserMatch "MSIE [2-6]" \
+                                nokeepalive ssl-unclean-shutdown \
+                                downgrade-1.0 force-response-1.0
+                # MSIE 7 and newer should be able to use keepalive
+                BrowserMatch "MSIE [17-9]" ssl-unclean-shutdown
+        </VirtualHost>
+</IfModule>
+
+# vim: syntax=apache ts=4 sw=4 sts=4 sr noet

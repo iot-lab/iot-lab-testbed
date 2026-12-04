@@ -1,0 +1,16 @@
+;
+$TTL    60
+@       IN      SOA     {{ site_name }}.{{ dns.domain }}. root.{{ site_name }}.{{ dns.domain }}. (
+                              2         ; Serial
+                             60         ; Refresh
+                             60         ; Retry
+                             60         ; Expire
+                             60 )       ; Negative Cache TTL
+;
+       IN      NS      {{ site_name }}.{{ dns.domain }}.
+
+{% for site in dns_sites %}
+{%- for guest in site.guests -%}
+{{ guest.ip_net }}.{{ site.brservers_subnet }}     IN      PTR     {{ guest.name }}.{{ site.site_name }}.{{ dns.domain }}.
+{% endfor -%}
+{% endfor %}

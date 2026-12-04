@@ -1,0 +1,142 @@
+---
+- hosts: main_host
+  user: root
+  gather_facts: no
+  vars:
+    remote_backup_dir: '/iotlab/backup'
+    local_backup_dir: '~/backups/iot-lab/{{ platform }}/main'
+
+  tasks:
+  
+    - name: Stop OpenVPN service / disable LDAP synchro with client sites
+      systemd:
+        daemon_reload: yes
+        enabled: yes
+        state: stopped
+        name: openvpn@server.service
+
+    - name: Create {{ remote_backup_dir }} remote dir with 0700
+      ansible.builtin.file:
+        path: '{{ remote_backup_dir }}'
+        state: directory
+        mode: '0700'
+
+    - name: Stop LDAP service
+      docker_container:
+        name: ldap
+        state: stopped
+
+    - name: Delete LDAP DB and LDIF initdb remote dirs
+      ansible.builtin.file:
+        state: absent
+        path: '{{ item }}'
+      with_items:
+        - /iotlab/data/ldap/db
+        - /iotlab/conf/ldap/docker-entrypoint-initdb.d    
+    
+    - name: Create LDAP DB and LDIF initdb remote dirs
+      ansible.builtin.file:
+        state: directory
+        path: '{{ item }}'
+      with_items:
+        - /iotlab/data/ldap/db
+        - /iotlab/conf/ldap/docker-entrypoint-initdb.d   
+
+    - name: Upload LDIF backup to main server
+      copy:
+        src: '{{ local_backup_dir }}/iotlab/backup/ldap/ldap.ldif'
+        dest: "/iotlab/conf/ldap/docker-entrypoint-initdb.d/ldap.ldif"
+        owner: root
+        group: root
+        mode: 0644
+
+    - name: Start LDAP service
+      docker_container:
+        name: ldap
+        state: started
+
+    - name: Test LDAP service with ldapsearch request
+      ansible.builtin.shell: 'docker exec -it ldap ldapsearch -b "dc=senslab,dc=info" -x  |grep "dn: uid"'
+      register: ldapsearch_output
+
+    - name: Test LDAP service with ldapsearch print results
+      debug:
+        msg: "{{ldapsearch_output.stdout_lines | to_nice_json}}"
+
+    - name: Stop OAR services
+      docker_container:
+        name: '{{ item }}'
+        state: stopped
+      with_items:
+        - oar-frontend
+        - oar-api
+        - oar-server
+
+    - name: Upload OAR backup to main server
+      copy:
+        src: '{{ local_backup_dir }}/iotlab/data/oar-postgres/pgdata/oar-backup.db'
+        dest: "/iotlab/data/oar-postgres/pgdata/oar-backup.db"
+        owner: root
+        group: root
+        mode: 0644
+
+    - name: Restore OAR database 
+      ansible.builtin.shell: 'docker exec -i oar-postgres pg_restore -U oar -c -1 -d oar /var/lib/postgresql/data/oar-backup.db'
+    
+    - name: Start OAR services
+      docker_container:
+        name: '{{ item }}'
+        state: started
+      with_items:
+        - oar-server
+        - oar-api
+        - oar-frontend
+
+    - name: Upload Experiments backups to main server
+      ansible.posix.synchronize:
+        src: '{{ local_backup_dir }}/iotlab/data/testbed-manager/experiments/'
+        dest_port: 2222
+        dest: '/iotlab/data/testbed-manager/experiments/'
+        mode: push
+        delete: yes
+        archive: yes
+        rsync_opts:
+          - "--no-motd"
+  
+    - name: Upload OpenVPN backups to main server
+      ansible.posix.synchronize:
+        src: '{{ local_backup_dir }}/etc/openvpn'
+        dest_port: 2222
+        dest: '/etc'
+        mode: push
+        delete: yes
+        archive: yes
+        rsync_opts:
+          - "--no-motd"
+
+    - name: Start OpenVPN service / enable LDAP synchro with client sites
+      systemd:
+        daemon_reload: yes
+        enabled: yes
+        state: started
+        name: openvpn@server.service
+
+    - name: Upload SSH backups to main server
+      ansible.posix.synchronize:
+        src: '{{ local_backup_dir }}/etc/ssh'
+        dest_port: 2222
+        dest: '/etc'
+        mode: push
+        delete: yes
+        archive: yes
+        rsync_opts:
+          - "--no-motd"
+
+    - name: restart SSH
+      systemd:
+        daemon_reload: yes
+        enabled: yes
+        state: restarted
+        name: sshd.service
+
+

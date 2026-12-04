@@ -1,0 +1,130 @@
+
+# root of the public code (playbooks, roles, docker, tools); project_root is the
+# root of the inventory
+testbed_root: "{{ project_root }}"
+
+shared_files: "{{ project_root }}/env/common/files"
+testbed_shared_files: "{{ testbed_root }}/env/common/files"
+shared_templates: "{{ project_root }}/env/common/templates"
+testbed_shared_templates: "{{ testbed_root }}/env/common/templates"
+
+# Keys of the testbed (admin_authorized_keys, servers_authorized_keys, ssh_*.pub,
+# sshd_gateway_keys archive), and the SSH configuration of the platform used by
+# the commands run on the controller (rsync, scp), relative to the root of the
+# repository. An inventory sets its own values.
+site_keys_dir: "{{ project_root }}/env/common/files/site_keys"
+iotlab_ssh_config: "conf/{{ platform }}/iotlab_ssh_config"
+
+# ssh_sm_public_key (key of the site manager commands) is set by the inventory
+
+gw_type: iotlab
+
+iotlab_partition_name: iotlab
+# Directory of the configuration, data and compose files of the services on
+# the hosts (the local testbed may move it). The paths inside the containers
+# and seen by the nodes (NFS exports, symbolic links followed in the nfs
+# container) stay /iotlab.
+iotlab_root: "/{{ iotlab_partition_name }}"
+conf_root_path: "{{ iotlab_root }}/conf"
+data_root_path: "{{ iotlab_root }}/data"
+docker_compose_path: "{{ iotlab_root }}/docker-compose.yml"
+
+# Default netmasks and VLAN IDs (Default/Trunk configure_network modes), overridable per
+# site/host via group_vars (hash_behaviour=merge)
+host:
+  brservers_netmask: "255.255.255.0"
+  brnodes_netmask: "255.255.248.0"
+  brservers_vlan: 200
+  brnodes_vlan: 100
+
+nodes_archi:
+  m3:
+    subnet: "172.16"
+    subnet_start: 2
+  a8:
+    subnet: "172.16"
+    subnet_start: 4
+  node_a8:
+    subnet: "10.0"
+    subnet_start: 4
+  custom:
+    subnet: "172.16"
+    subnet_start: 6
+  node_custom:
+    subnet: "10.0"
+    subnet_start: 6
+  # Raspberry Pi 3 open Linux nodes behind a custom gateway (rpi3 archi):
+  # the open node range of the custom nodes, node-rpi3-<id> pairs with
+  # custom-<id> as node-a8-<id> with a8-<id>. A site can't have
+  # node_custom and node_rpi3 nodes with the same id (configure_dhcp checks)
+  node_rpi3:
+    subnet: "10.0"
+    subnet_start: 6
+
+# LVM configuration
+lvm:
+  # Volume group for KVM guest storage (eg : OAR,EH,LDAP,....)
+  vg_server: system
+  # vg_server = system-data  (change in config/prod|dev.cfg)
+  # Volume group for data storage (eg : user homes, experiments)
+  vg_data: data
+  # vg_data = system-data  (change in config/prod|dev.cfg)
+  # Logical volume size for KVM guest storage (eg : OAR,EH,LDAP,....)
+  lv_guest_size: 20G # production mode 20G
+  # Logical volume size for Docker conf and data
+  lv_site_size: 500G # production mode 500G
+  lv_main_size: 500G # production mode 500G
+
+# KVM configuration
+kvm:
+  # Guest server memory size (Mo)
+  guest_memory: 2048 # production mode 2048
+  # Guest server CPU number
+  guest_cpu: 2
+  # Guest distrib : squeeze | wheezy | jessie | buster | trixie
+  guest_distrib: trixie
+  # Guest console password
+  guest_passwd: DUMMY_GUEST_PASSWD
+
+# OAR configuration
+oar:
+  oar_passwd: DUMMY_OAR_PASSWD
+  oar_ro_passwd: DUMMY_OAR_RO_PASSWD
+
+ldap:
+  root_dn: dc=example,dc=org
+  people_dn: ou=People,dc=example,dc=org
+  admin_dn: cn=Manager,dc=example,dc=org
+  group_dn: ou=Group,dc=example,dc=org
+  service_dn: uid=web,ou=Service,dc=example,dc=org
+  webportal_passwd: DUMMY_WEBPORTAL_PWD
+  web_passwd: DUMMY_WEB_PWD
+  admin_passwd: DUMMY_ADMIN_PWD
+  group_batch_name: training
+  users_uid_gid: 2000
+
+# Account of the radio campaigns of the sites: the testbed manager accepts
+# its radio measures. The campaigns themselves (service and timer of the site
+# hosts) are not deployed: they are on the feat/radio-campaign branch.
+radio_campaign_user: radiomap
+
+# NTP configuration
+ntp:
+  server: pool.ntp.org
+
+dns:
+  domain: example.org
+
+debian:
+  country: fr
+  mirror_host: deb.debian.org
+  security_host: security.debian.org
+  proxy_http:
+
+mail:
+  admin: admin@example.org
+  smtp_host: localhost
+  smtp_port: 25
+
+sup:
+    external_ip: 192.0.2.1

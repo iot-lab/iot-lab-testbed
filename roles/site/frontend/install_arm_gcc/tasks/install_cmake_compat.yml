@@ -1,0 +1,17 @@
+---
+- name: Add compat cmake to PATH in bash.senslab
+  ansible.builtin.lineinfile:
+    path: "{{ arm_gcc_bash_iotlab }}"
+    line: "{{ item }}"
+    state: present
+  loop:
+    - ""
+    - "# cmake (pinned, compatible with arm_gcc upstream ld)"
+    - 'export PATH="{{ cmake_compat_install_dir }}:$PATH"'
+
+- name: Download and extract compat cmake from Kitware
+  ansible.builtin.shell:
+    cmd: "wget -nv -O - {{ cmake_compat_url }} | tar -xzf -"
+    chdir: /opt
+  args:
+    creates: "{{ cmake_compat_install_dir }}"

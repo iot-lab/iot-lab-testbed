@@ -1,0 +1,340 @@
+---
+- name: Set frontend facts
+  ansible.builtin.set_fact:
+    kvm_guestbase_name: "guestbase-{{ kvm.guest_distrib }}"
+    kvm_kpartx_vg: "{{ lvm.vg_server | replace('-', '--') }}"
+    kvm_nbd_device: /dev/nbd0
+
+- name: Wait for guestbase to be shut off
+  ansible.builtin.command:
+    cmd: virsh domstate {{ kvm_guestbase_name }}
+  register: kvm_guestbase_state
+  until: kvm_guestbase_state.stdout != "running"
+  retries: 60
+  delay: 10
+  changed_when: false
+  failed_when: kvm_guestbase_state.rc != 0
+
+- name: Check if {{ install_frontend_guest_name }} is running
+  ansible.builtin.command:
+    cmd: virsh list --name
+  register: virsh_running
+  changed_when: false
+
+# Grab the host keys while the old guest is still up: the clone below
+# overwrites its disk, and without them every known_hosts entry pointing at the
+# frontend (users, site host, site-manager container) breaks.
+- name: Save SSH host keys from the running {{ install_frontend_guest_name }}
+  ansible.builtin.shell:
+    cmd: >-
+      rm -rf {{ install_frontend_host_keys_dir }}
+      && mkdir -m 0700 -p {{ install_frontend_host_keys_dir }}
+      && scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+      -o ConnectTimeout=5
+      {{ guest[install_frontend_guest_name] }}:/etc/ssh/ssh_host_*
+      {{ install_frontend_host_keys_dir }}/
+  register: install_frontend_host_keys_saved
+  changed_when: install_frontend_host_keys_saved.rc == 0
+  failed_when: false
+  when:
+    - install_frontend_preserve_host_keys | bool
+    - install_frontend_guest_name in virsh_running.stdout
+
+- name: Find the saved SSH host keys
+  ansible.builtin.find:
+    paths: "{{ install_frontend_host_keys_dir }}"
+    patterns: "ssh_host_*"
+  register: install_frontend_host_keys_found
+  when: install_frontend_preserve_host_keys | bool
+
+# Keys saved by an earlier run are still usable, so only warn when none are
+# available at all.
+- name: Warn when no SSH host keys are available to carry over
+  ansible.builtin.debug:
+    msg: >-
+      No saved SSH host keys for {{ install_frontend_guest_name }}: the clone
+      will use the guestbase keys and every known_hosts entry pointing at
+      {{ guest[install_frontend_guest_name] }} will have to be refreshed.
+  when:
+    - install_frontend_preserve_host_keys | bool
+    - install_frontend_host_keys_found.files | default([]) | length == 0
+
+- name: Destroy {{ install_frontend_guest_name }} if running
+  ansible.builtin.command:
+    cmd: virsh destroy {{ install_frontend_guest_name }}
+  when: install_frontend_guest_name in virsh_running.stdout
+
+- name: Check if LVM volume group exists
+  ansible.builtin.command:
+    cmd: vgs {{ lvm.vg_server }}
+  register: vg_check
+  changed_when: false
+  failed_when: false
+
+- name: Set kvm_use_lvm and kvm_disk_path facts
+  ansible.builtin.set_fact:
+    kvm_use_lvm: "{{ vg_check.rc == 0 }}"
+    kvm_disk_path: >-
+      {{ '/dev/' ~ lvm.vg_server ~ '/' ~ install_frontend_guest_name
+         if vg_check.rc == 0
+         else data_root_path ~ '/kvm/' ~ install_frontend_guest_name ~ '.qcow2' }}
+
+- name: Check if LVM volume exists for {{ install_frontend_guest_name }}
+  ansible.builtin.command:
+    cmd: lvdisplay {{ kvm_disk_path }}
+  register: lv_check
+  changed_when: false
+  failed_when: false
+  when: kvm_use_lvm
+
+- name: Create LVM volume for {{ install_frontend_guest_name }}
+  community.general.lvol:
+    vg: "{{ lvm.vg_server }}"
+    lv: "{{ install_frontend_guest_name }}"
+    size: "{{ lvm.lv_guest_size }}"
+    state: present
+  when: kvm_use_lvm and lv_check.rc != 0
+
+- name: Create kvm image directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/kvm"
+    state: directory
+    mode: "0755"
+  when: not kvm_use_lvm
+
+- name: Check if {{ install_frontend_guest_name }} is defined in virsh
+  ansible.builtin.command:
+    cmd: virsh list --all
+  register: virsh_all
+  changed_when: false
+
+- name: Undefine {{ install_frontend_guest_name }} for force clone
+  ansible.builtin.command:
+    cmd: virsh undefine {{ install_frontend_guest_name }}
+  when: install_frontend_force_clone | bool and install_frontend_guest_name in virsh_all.stdout
+
+- name: Remove existing qcow2 image for force clone
+  ansible.builtin.file:
+    path: "{{ kvm_disk_path }}"
+    state: absent
+  when: not kvm_use_lvm and install_frontend_force_clone | bool
+
+- name: Clone guestbase to {{ install_frontend_guest_name }}
+  ansible.builtin.command:
+    cmd: >-
+      virt-clone --force -o {{ kvm_guestbase_name }} -n {{ install_frontend_guest_name }}
+      -f {{ kvm_disk_path }}
+      --connect=qemu:///system
+  when: install_frontend_guest_name not in virsh_all.stdout or install_frontend_force_clone | bool
+
+- name: Check if /mnt is already mounted
+  ansible.builtin.command:
+    cmd: mount
+  register: mnt_status
+  changed_when: false
+
+- name: Umount /mnt if already mounted
+  ansible.builtin.command:
+    cmd: umount /mnt
+  when: "'/mnt ' in mnt_status.stdout"
+
+- name: Map guest partitions with kpartx
+  ansible.builtin.command:
+    cmd: kpartx -av {{ kvm_disk_path }}
+  changed_when: true
+  when: kvm_use_lvm
+
+- name: Load nbd kernel module
+  ansible.builtin.command:
+    cmd: modprobe nbd max_part=8
+  changed_when: true
+  when: not kvm_use_lvm
+
+- name: Disconnect stale nbd device from a previous run
+  ansible.builtin.command:
+    cmd: "qemu-nbd --disconnect {{ kvm_nbd_device }}"
+  changed_when: true
+  failed_when: false
+  when: not kvm_use_lvm
+
+- name: Wait for nbd device to be released
+  ansible.builtin.pause:
+    seconds: 2
+  when: not kvm_use_lvm
+
+- name: Map guest partitions with qemu-nbd
+  ansible.builtin.command:
+    cmd: "qemu-nbd --connect={{ kvm_nbd_device }} {{ kvm_disk_path }}"
+  changed_when: true
+  when: not kvm_use_lvm
+
+- name: Wait for udev to expose nbd partitions
+  ansible.builtin.pause:
+    seconds: 2
+  when: not kvm_use_lvm
+
+- name: Disable swap auto-activated on the cloned guest disk
+  ansible.builtin.shell:
+    cmd: "swapoff {{ kvm_nbd_device }}p* 2>/dev/null || true"
+  changed_when: true
+  when: not kvm_use_lvm
+
+- name: Rescan nbd device partition table
+  ansible.builtin.command:
+    cmd: "partprobe {{ kvm_nbd_device }}"
+  changed_when: true
+  when: not kvm_use_lvm
+
+- name: Wait for kpartx/nbd device to be ready
+  ansible.builtin.pause:
+    seconds: 2
+
+- name: Set guest partition device fact
+  ansible.builtin.set_fact:
+    kvm_guest_partition: >-
+      {{ '/dev/mapper/' ~ kvm_kpartx_vg ~ '-' ~ install_frontend_guest_name ~ '1'
+         if kvm_use_lvm
+         else kvm_nbd_device ~ 'p1' }}
+
+- name: Mount guest root partition
+  ansible.builtin.command:
+    cmd: "mount {{ kvm_guest_partition }} /mnt"
+  changed_when: true
+
+- name: Create /mnt/root/.ssh directory
+  ansible.builtin.file:
+    path: /mnt/root/.ssh
+    state: directory
+    mode: "0700"
+    owner: root
+    group: root
+
+- name: Copy admin authorized_keys
+  ansible.builtin.copy:
+    src: "{{ shared_files }}/admin_authorized_keys"
+    dest: /mnt/root/.ssh/authorized_keys
+    mode: "0644"
+    owner: root
+    group: root
+
+- name: Get host SSH public key
+  ansible.builtin.slurp:
+    src: /root/.ssh/id_rsa.pub
+  register: host_ssh_pubkey
+
+- name: Add host SSH public key to authorized_keys
+  ansible.builtin.lineinfile:
+    path: /mnt/root/.ssh/authorized_keys
+    line: "{{ host_ssh_pubkey.content | b64decode | trim }}"
+
+- name: Set guest IP in /mnt/etc/hosts
+  ansible.builtin.replace:
+    path: /mnt/etc/hosts
+    regexp: '^192.*'
+    replace: "{{ guest[install_frontend_guest_name] }}   {{ install_frontend_guest_name }}"
+
+- name: Set hostname in /mnt/etc/hostname
+  ansible.builtin.copy:
+    content: "{{ install_frontend_guest_name }}\n"
+    dest: /mnt/etc/hostname
+
+- name: Set guest IP in /mnt/etc/network/interfaces
+  ansible.builtin.replace:
+    path: /mnt/etc/network/interfaces
+    regexp: 'address.*'
+    replace: "address {{ guest[install_frontend_guest_name] }}"
+
+- name: Restore the SSH host keys in the cloned guest
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "/mnt/etc/ssh/{{ item.path | basename }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "{{ '0644' if item.path.endswith('.pub') else '0600' }}"
+  loop: "{{ install_frontend_host_keys_found.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Umount /mnt
+  ansible.builtin.command:
+    cmd: umount /mnt
+  changed_when: true
+
+- name: Unmap guest partitions with kpartx
+  ansible.builtin.command:
+    cmd: kpartx -dv {{ kvm_disk_path }}
+  changed_when: true
+  when: kvm_use_lvm
+
+- name: Disable swap auto-activated on the cloned guest disk before disconnect
+  ansible.builtin.shell:
+    cmd: "swapoff {{ kvm_nbd_device }}p* 2>/dev/null || true"
+  changed_when: true
+  when: not kvm_use_lvm
+
+- name: Unmap guest partitions with qemu-nbd
+  ansible.builtin.command:
+    cmd: "qemu-nbd --disconnect {{ kvm_nbd_device }}"
+  changed_when: true
+  when: not kvm_use_lvm
+
+# StrictHostKeyChecking=no still refuses a host whose key has *changed*, so a
+# stale entry would block every later ssh to the frontend, starting with the
+# configure_site_manager role.
+- name: Check which known_hosts files exist on the site host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ install_frontend_known_hosts_files }}"
+  register: install_frontend_known_hosts_stat
+
+- name: Purge the {{ install_frontend_guest_name }} entry from known_hosts
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -f {{ item.item }}
+      -R {{ guest[install_frontend_guest_name] }}
+  loop: "{{ install_frontend_known_hosts_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+  changed_when: true
+
+- name: Start {{ install_frontend_guest_name }}
+  ansible.builtin.command:
+    cmd: virsh start {{ install_frontend_guest_name }}
+  changed_when: true
+
+- name: Wait for guest to start
+  ansible.builtin.pause:
+    seconds: 3
+
+# The guest definition is kept between runs (no force clone): the brnodes
+# interface is attached once, otherwise each run added one more to the
+# guest (--config), a frontend with several brnodes interfaces
+- name: List the interfaces of {{ install_frontend_guest_name }}
+  ansible.builtin.command:
+    cmd: virsh domiflist {{ install_frontend_guest_name }} --inactive
+  register: install_frontend_ifaces
+  changed_when: false
+
+- name: Attach brnodes interface to {{ install_frontend_guest_name }}
+  ansible.builtin.command:
+    cmd: >-
+      virsh attach-interface {{ install_frontend_guest_name }}
+      bridge brnodes --model virtio --config --live
+  changed_when: true
+  when: >-
+    install_frontend_ifaces.stdout_lines
+    | map('split') | selectattr('2', 'defined')
+    | map(attribute='2') | select('equalto', 'brnodes')
+    | list | length == 0
+
+- name: Disable autostart for guestbase
+  ansible.builtin.command:
+    cmd: virsh autostart --disable {{ kvm_guestbase_name }}
+  changed_when: true
+
+- name: Enable autostart for {{ install_frontend_guest_name }}
+  ansible.builtin.command:
+    cmd: virsh autostart {{ install_frontend_guest_name }}
+  changed_when: true

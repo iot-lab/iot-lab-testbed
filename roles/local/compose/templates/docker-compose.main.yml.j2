@@ -1,0 +1,191 @@
+# Managed by Ansible - do not edit manually
+# Main server services of the local testbed (doc/LOCAL_TESTBED.md): the
+# services of roles/main/configure_docker without www, certbot and the
+# legacy testbed manager. Nothing listens on the host but the testbed
+# manager API on 127.0.0.1.
+name: iotlab-main
+
+services:
+  dns:
+    image: ventz/bind:{{ bind_version }}
+    container_name: dns
+    volumes:
+      - {{ conf_root_path }}/bind/conf/named.conf:/etc/bind/named.conf
+      - {{ conf_root_path }}/bind/conf/iotlab:/etc/bind/iotlab
+      - {{ conf_root_path }}/bind/cache:/var/cache/bind
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvdns }}
+      # DNS of the nodes (dhcpd domain-name-servers)
+      iotlab_nodes:
+        ipv4_address: {{ local_dns_nodes_ipaddr }}
+    logging:
+      driver: journald
+      options:
+        tag: bind
+    restart: always
+
+  ldap:
+    image: fitiotlab/iot-lab-ldap:{{ ldap_version }}
+    container_name: ldap
+    environment:
+      - LDAP_LOG_LEVEL=0
+    # slapd sizes a table on the open files limit: with the unlimited one of
+    # recent Docker engines, the buster image aborts (ch_calloc assertion)
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
+    volumes:
+      - {{ conf_root_path }}/ldap/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
+      - {{ conf_root_path }}/ldap/conf/slapd.conf:/etc/ldap/slapd.conf
+      - {{ conf_root_path }}/ldap/conf/quota.schema:/etc/ldap/schema/quota.schema
+      - {{ conf_root_path }}/ldap/conf/openssh.schema:/etc/ldap/schema/openssh.schema
+      - {{ conf_root_path }}/ldap/slapd_config:/etc/ldap/slapd.d
+      - {{ data_root_path }}/ldap/db:/var/lib/ldap
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvldap }}
+    logging:
+      driver: journald
+      options:
+        tag: slapd
+    restart: always
+
+  testbed-manager:
+    image: {{ tm_image }}:{{ tm_version }}
+    container_name: testbed-manager
+    user: "1000:1000"
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8081"
+      - --workers
+      - "{{ tm_workers }}"
+      - --timeout-worker-healthcheck
+      - "{{ tm_worker_healthcheck_timeout }}"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "*"
+    env_file:
+      - {{ conf_root_path }}/testbed-manager/conf/testbed-manager.env
+    volumes:
+      - {{ data_root_path }}/testbed-manager/experiments:/iotlab/experiments
+    # the REST API for the CLI of this machine only
+    ports:
+      - 127.0.0.1:{{ local_api_port }}:8081
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvtm }}
+    dns: {{ services.srvdns }}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: journald
+      options:
+        tag: testbed-manager
+    restart: always
+
+  oar-postgres:
+    image: postgres:9.6-stretch
+    container_name: oar-postgres
+    environment:
+      - POSTGRES_USER=oar
+      - POSTGRES_PASSWORD={{ oar.oar_passwd }}
+      - POSTGRES_USER_RO=oar_ro
+      - POSTGRES_PASSWORD_RO={{ oar.oar_ro_passwd }}
+    volumes:
+      - {{ conf_root_path }}/oar/postgres/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
+      - {{ data_root_path }}/oar-postgres/pgdata:/var/lib/postgresql/data
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvoar_postgres }}
+    logging:
+      driver: journald
+      options:
+        tag: oar-postgres
+    restart: always
+
+  oar-frontend:
+    image: fitiotlab/iot-lab-oar-frontend:{{ oar_version }}
+    container_name: oar-frontend
+    volumes:
+      - {{ conf_root_path }}/oar/ssh:/var/lib/oar/.ssh
+      - {{ conf_root_path }}/oar/oar.conf:/etc/oar/oar.conf
+      - {{ conf_root_path }}/oar/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/oar/libnss-ldap.conf:/etc/libnss-ldap.conf
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvoar_frontend }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: journald
+      options:
+        tag: oar-frontend
+    restart: always
+
+  oar-server:
+    image: fitiotlab/iot-lab-oar-server:{{ oar_version }}
+    container_name: oar-server
+    volumes:
+      - {{ conf_root_path }}/oar/ssh:/var/lib/oar/.ssh
+      - {{ conf_root_path }}/oar/oar.conf:/etc/oar/oar.conf
+      - {{ conf_root_path }}/oar/oar-server/admission_rules:/etc/oar/admission_rules
+      - {{ conf_root_path }}/oar/oar-server/server_prologue:/etc/oar/server_prologue
+      - {{ conf_root_path }}/oar/oar-server/server_epilogue:/etc/oar/server_epilogue
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvoar_server }}
+    dns: {{ services.srvdns }}
+    depends_on:
+      - oar-postgres
+    logging:
+      driver: journald
+      options:
+        tag: oar-server
+    restart: always
+
+  oar-api:
+    image: fitiotlab/iot-lab-oar-api:{{ oar_version }}
+    container_name: oar-api
+    volumes:
+      - {{ conf_root_path }}/oar/ssh:/var/lib/oar/.ssh
+      - {{ conf_root_path }}/oar/oar.conf:/etc/oar/oar.conf
+      - {{ conf_root_path }}/oar/ldap.conf:/etc/ldap/ldap.conf
+      - {{ conf_root_path }}/oar/libnss-ldap.conf:/etc/libnss-ldap.conf
+      - {{ conf_root_path }}/oar/oar-api/oar-restful-api.conf:/etc/oar/apache2/oar-restful-api.conf
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvoar_api }}
+    dns: {{ services.srvdns }}
+    logging:
+      driver: journald
+      options:
+        tag: oar-api
+    restart: always
+
+# iotlab_default: the servers network of the main server and of the site
+# (site compose file: external). iotlab_nodes: macvlan on the nodes bridge
+# (local/network role).
+networks:
+  iotlab_default:
+    name: iotlab_default
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: {{ local_servers_network }}
+          gateway: 192.168.{{ local_servers_subnet }}.254
+    driver_opts:
+      com.docker.network.bridge.name: br-iotlab-srv
+  iotlab_nodes:
+    external: true

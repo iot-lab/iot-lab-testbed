@@ -1,0 +1,46 @@
+---
+# Test configuration of the local testbed (playbooks/local/render.yml, CI):
+# poe mode, a Raspberry Pi gateway, an A8 gateway and its open node, a Jetson
+# without gateway with an alias. The ssh key of the default user is created
+# by the CI in the state directory.
+nodes_interface: enxci0
+power:
+  mode: poe
+  switch:
+    type: tplink
+    ip: 172.16.207.250
+    user: admin
+    password: ci-password
+dns_forwarder: 9.9.9.9
+servers_subnet: 42
+# configuration files of render.yml
+iotlab_dir: "{{ local_render_dir }}/iotlab"
+local_user:
+  login: ci
+  uid: 1001
+  ssh_public_key: "{{ local_state_dir }}/id_ed25519.pub"
+nodes:
+  - group: custom
+    node_id: 1
+    hwaddr: "DC:A6:32:00:00:01"
+    archi: nrf52840dk:multi
+    gw_type: rpi4
+    cn_type: "no"
+    port: 1
+  - group: a8
+    node_id: 3
+    hwaddr: "aa:bb:cc:00:00:03"
+    archi: a8:at86rf231
+    port: 2
+  - group: node_a8
+    node_id: 3
+    hwaddr: "aa:bb:cc:00:01:03"
+    archi: a8:at86rf231
+  - group: node_custom
+    node_id: 7
+    alias: jetson-nano-1
+    hwaddr: "48:b0:2d:00:00:07"
+    archi: jetson-nano:maxwell
+    gw_type: none
+    cn_type: "no"
+    port: 7

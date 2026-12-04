@@ -1,0 +1,8 @@
+---
+# Configuration files of main/install_slapd: schemas (files) and the
+# templates of slapd.conf and racine.ldif, rendered with the hashes of the
+# generated passwords
+local_ldap_files: "{{ testbed_root }}/roles/main/install_slapd/files"
+local_ldap_templates: "{{ testbed_root }}/roles/main/install_slapd/templates"
+# Salt of the {SSHA} hashes, stable between runs
+local_ldap_salt: "{{ lookup('ansible.builtin.password', local_secrets_dir ~ '/ldap_salt', chars=['ascii_letters', 'digits'], length=8) }}"

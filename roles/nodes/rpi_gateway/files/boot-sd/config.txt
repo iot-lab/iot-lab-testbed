@@ -1,0 +1,6 @@
+start_x=1
+gpu_mem=128
+enable_uart=1
+dtoverlay=pi3-miniuart-bt
+kernel=u-boot.bin
+

@@ -1,0 +1,20 @@
+---
+release_experiment_data_images_dir: "{{ iotlab_root }}/data/images"
+release_experiment_ssh_config: "{{ iotlab_ssh_config }}"
+# The scripts run in the nfs container (site manager, ssh): they need
+# python3 and python3-ldap in its image
+release_experiment_nfs_image: "fitiotlab/iot-lab-nfs:{{ docker_nfs_version | default('latest') }}"
+# Admin and servers ssh keys of root on the open Linux nodes, shared with the
+# gateway images (upload_yocto, deploy_rootfs_images)
+release_experiment_site_files: "{{ site_keys_dir }}"
+# Web shell (doc/WEB_SHELL.md): public key of the websocket service, in
+# authorized_keys of the experiment nodes, from its address only. Empty: no
+# web shell on the site
+release_experiment_brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+# Its address on the servers network (default route of the container, to the
+# open Linux nodes on 10.0) and on the nodes network
+release_experiment_shell_from: "{{ services.srvws }},172.16.{{ release_experiment_brnodes_subnet | int + 7 }}.198"
+release_experiment_shell_public_key: "{{ websocket_shell_public_key | default('') }}"
+release_experiment_authorized_keys: |
+  {{ lookup('file', shared_files + '/admin_authorized_keys') }}
+  {{ lookup('file', release_experiment_site_files + '/servers_authorized_keys') }}

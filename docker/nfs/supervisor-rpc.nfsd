@@ -1,0 +1,31 @@
+#!/bin/bash
+set -o errexit
+
+. /etc/default/nfs-kernel-server
+. /etc/default/nfs-common
+
+function stop() {
+    /usr/sbin/exportfs -au
+    /usr/sbin/exportfs -f
+    pid=`pidof rpc.mountd`
+    kill -TERM $pid > /dev/null 2>&1
+    /usr/sbin/rpc.nfsd 0
+}
+
+trap stop EXIT
+
+# RPCNFSDOPTS of /etc/default/nfs-kernel-server (configure_nfs): --udp, the
+# A8 kernel mounts its NFS root over UDP, nfs-utils 2 serves TCP only
+# without it
+/usr/sbin/rpc.nfsd $RPCNFSDOPTS -- $RPCNFSDCOUNT
+/usr/sbin/exportfs -ra
+# Idle root filesystems of the idle open Linux nodes (Jetson), lost with the
+# mounts and exports of the previous container: mounted and exported again
+# unchanged (same NFS filesystem id), the running nodes keep their handles
+idle=/iotlab/images/start_stop_experiment/idle.py
+if [ -x "$idle" ]; then
+    python3 "$idle" --all || echo "idle root filesystems: $idle failed" >&2
+fi
+/usr/sbin/rpc.mountd $RPCMOUNTDOPTS --foreground
+
+sleep infinity

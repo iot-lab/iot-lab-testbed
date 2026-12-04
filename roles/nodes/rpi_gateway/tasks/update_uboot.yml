@@ -1,0 +1,43 @@
+---
+- name: Validate gw_detail is a known rpi variant
+  ansible.builtin.fail:
+    msg: "{{ inventory_hostname }} has gw_detail='{{ gw_detail }}', expected one of {{ rpi_models.keys() | list }}"
+  when: gw_detail not in rpi_models
+
+- name: Mount SD-card
+  ansible.posix.mount:
+    src: /dev/mmcblk0p1
+    fstype: auto
+    path: /media/card
+    state: mounted
+    opts: defaults,sync,noauto
+  become: true
+
+- name: Upload uboot common files
+  ansible.posix.synchronize:
+    src: boot-sd/
+    dest: /media/card
+    mode: push
+    delete: true
+    archive: false
+    recursive: true
+    rsync_opts:
+      - "--no-motd"
+
+- name: Copy boot.scr for {{ 'generic first stage' if rpi_gateway_generic_script | bool else gw_detail }}
+  ansible.builtin.copy:
+    src: "bootscr/boot.scr.{{ 'rootfs' if rpi_gateway_generic_script | bool else gw_detail }}"
+    dest: /media/card/boot.scr
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Unmount SD-card
+  ansible.posix.mount:
+    src: /dev/mmcblk0p1
+    fstype: auto
+    path: /media/card
+    state: unmounted
+    opts: defaults,sync,noauto
+  become: true

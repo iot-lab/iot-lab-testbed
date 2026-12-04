@@ -1,0 +1,26 @@
+#!/bin/sh
+# Re-enables the OAR scheduling queues when all of them are stopped.
+#
+# OAR stops all its queues when a server prologue/epilogue times out or
+# fails (NodeChangeState), and only `oarnotify -E` starts them again: until
+# then every new submission stays Waiting. The prologue/epilogue scripts
+# are written not to trigger it; this is the safety net, run by
+# oar-queues-watchdog.timer.
+#
+# A single queue disabled on purpose (oarnotify -d <queue>) is left alone.
+# To keep all the queues stopped, e.g. during a maintenance, create the
+# file given by OAR_QUEUES_WATCHDOG_PAUSE.
+set -eu
+
+CONTAINER="${OAR_SERVER_CONTAINER:-oar-server}"
+PAUSE="${OAR_QUEUES_WATCHDOG_PAUSE:-/etc/oar-queues-watchdog.pause}"
+
+[ -e "$PAUSE" ] && exit 0
+
+states=$(docker exec "$CONTAINER" oarnotify -l | sed -n 's/^\s*state = //p')
+[ -n "$states" ] || exit 0
+echo "$states" | grep -qx Active && exit 0
+
+docker exec "$CONTAINER" oarnotify -E
+logger -p daemon.warning -t oar-queues-watchdog \
+    "all OAR scheduling queues were stopped, re-enabled them (oarnotify -E)"

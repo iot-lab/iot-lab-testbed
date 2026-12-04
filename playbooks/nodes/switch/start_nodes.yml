@@ -1,0 +1,15 @@
+---
+# Start nodes (enable PoE) on a site's switches.
+# Scope with --limit <site>_nodes (e.g. --limit site1_nodes).
+#
+# Example:
+#   ansible-playbook playbooks/nodes/switch/start_nodes.yml --limit site1_nodes
+#   ansible-playbook playbooks/nodes/switch/start_nodes.yml --limit "site1_nodes_m3:&m3-1.site1*"
+- hosts: nodes
+  user: root
+  gather_facts: false
+  any_errors_fatal: false
+  vars:
+    poe_action: start
+  roles:
+    - role: nodes/switch

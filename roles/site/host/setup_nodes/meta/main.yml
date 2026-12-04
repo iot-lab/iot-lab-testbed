@@ -1,0 +1,6 @@
+---
+# gateway_rootfs_by_ip, open_linux_rootfs_by_ip: gateways and open Linux
+# nodes booting a root filesystem image (doc/GATEWAY_ROOTFS.md,
+# doc/OPEN_LINUX_ROOTFS.md)
+dependencies:
+  - role: site/host/rootfs_images_nodes

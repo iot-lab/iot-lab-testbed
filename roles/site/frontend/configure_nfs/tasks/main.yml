@@ -1,0 +1,22 @@
+---
+- name: Deploy nfs-common configuration (fix statd ports for iptables)
+  ansible.builtin.copy:
+    src: nfs-common
+    dest: /etc/default/nfs-common
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create /senslab/users mount point
+  ansible.builtin.file:
+    path: /senslab/users
+    state: directory
+    mode: '0755'
+
+- name: Mount users home via NFS in fstab
+  ansible.posix.mount:
+    src: "{{ configure_nfs_server }}:/senslab/users"
+    path: /senslab/users
+    fstype: nfs
+    opts: rw,soft,nosuid,defaults,vers=3,port=2049,mountport=4002
+    state: mounted

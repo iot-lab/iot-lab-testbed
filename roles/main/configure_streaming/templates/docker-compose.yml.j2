@@ -1,0 +1,71 @@
+# Streaming of the measures, managed by Ansible (roles/main/configure_streaming)
+services:
+  vmstorage:
+    container_name: vmstorage
+    image: victoriametrics/vmstorage:{{ streaming_vm_version }}
+    command:
+      - -retentionPeriod={{ streaming_retention }}
+      - -memory.allowedPercent={{ streaming_vm_memory_percent }}
+      - -storageDataPath=/storage
+    volumes:
+      - {{ streaming_data_path }}/vmstorage:/storage
+    networks:
+      - streaming
+    restart: always
+
+  vminsert:
+    container_name: vminsert
+    image: victoriametrics/vminsert:{{ streaming_vm_version }}
+    command:
+      - -storageNode=vmstorage:8400
+      - -memory.allowedPercent={{ streaming_vm_memory_percent }}
+    depends_on:
+      - vmstorage
+    networks:
+      - streaming
+    restart: always
+
+  vmselect:
+    container_name: vmselect
+    image: victoriametrics/vmselect:{{ streaming_vm_version }}
+    command:
+      - -storageNode=vmstorage:8401
+      - -memory.allowedPercent={{ streaming_vm_memory_percent }}
+      - -search.maxQueryDuration={{ streaming_vm_max_query_duration }}
+      - -search.maxConcurrentRequests={{ streaming_vm_max_concurrent_requests }}
+    depends_on:
+      - vmstorage
+    networks:
+      - streaming
+    restart: always
+
+  # The only service on the iotlab network: www (Apache) and the testbed
+  # manager reach it, the database stays on the streaming network
+  streaming-proxy:
+    container_name: streaming-proxy
+    image: {{ streaming_proxy_image }}:{{ streaming_proxy_version }}
+    env_file:
+      - {{ streaming_conf_path }}/streaming-proxy.env
+    depends_on:
+      - vminsert
+      - vmselect
+    networks:
+      - streaming
+      - iotlab
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: syslog
+      options:
+        tag: streaming-proxy
+    restart: always
+
+networks:
+  streaming:
+    driver: bridge
+  iotlab:
+    external: true
+    name: {{ streaming_network }}

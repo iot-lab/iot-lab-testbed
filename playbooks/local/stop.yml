@@ -1,0 +1,79 @@
+---
+# Stop the local testbed (doc/LOCAL_TESTBED.md): the site services, then the
+# main server services, their containers removed (the data stays in
+# /iotlab), the nodes network removed (Docker network, rules, bridge
+# br-iotlab-nodes) and the testbed no longer started at boot. Refused while
+# OAR has jobs (experiments submitted or running), unless local_stop_force:
+# they would stay in OAR without their nodes. start.yml starts it again.
+#
+#   export ANSIBLE_CONFIG=conf/local/ansible.cfg
+#   ansible-playbook -K playbooks/local/stop.yml
+#     [-e local_stop_network=false]  keep the nodes network
+#     [-e local_stop_force=true]     even with experiments in OAR
+
+- name: Configuration and nodes
+  hosts: main_host:local_host
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Configuration and nodes of the local testbed
+      ansible.builtin.include_role:
+        name: local/preflight
+        tasks_from: config.yml
+
+- name: Experiments
+  hosts: main_host
+  gather_facts: false
+  become: true
+  tasks:
+    # The jobs not ended, one line each after a header; no output without
+    # jobs. The oar-frontend container not running: the testbed is stopped.
+    - name: List the OAR jobs
+      ansible.builtin.command:
+        cmd: docker exec oar-frontend oarstat
+      register: local_oar_jobs
+      failed_when: false
+      changed_when: false
+
+    - name: Refuse to stop with jobs in OAR
+      ansible.builtin.fail:
+        msg: >-
+          OAR has jobs: {{ local_jobs | join(', ') }}. Stop the experiments
+          (iotlab-experiment stop -i <id>) or run with -e local_stop_force=true
+      vars:
+        local_jobs: "{{ local_oar_jobs.stdout_lines | select('match', '^[0-9]+ ') | map('split') | map('first') | list }}"
+      when:
+        - local_oar_jobs.rc == 0
+        - local_jobs | length > 0
+        - not (local_stop_force | default(false) | bool)
+
+- name: Site services
+  hosts: local_host
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Site services down
+      ansible.builtin.include_role:
+        name: local/compose
+        tasks_from: down.yml
+
+# After the site services: they use the servers network of the main server
+- name: Main server services
+  hosts: main_host
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Main server services down
+      ansible.builtin.include_role:
+        name: local/compose
+        tasks_from: down.yml
+
+- name: Nodes network
+  hosts: local_host
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Nodes network
+      ansible.builtin.include_role:
+        name: local/network
+        tasks_from: stop.yml

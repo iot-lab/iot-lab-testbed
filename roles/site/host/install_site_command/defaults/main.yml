@@ -1,0 +1,4 @@
+---
+# Forced command of the site manager ssh key on the site host: dispatches to
+# iotlab-node-power and iotlab-user-image (paths fixed in the script)
+install_site_command_script: /usr/local/bin/iotlab-site-command

@@ -1,0 +1,3 @@
+---
+disk_lv_size: "{{ lvm.lv_site_size }}"
+disk_device: ""  # e.g. /dev/sdb — required to create the VG if it does not exist

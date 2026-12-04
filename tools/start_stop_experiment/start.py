@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Start an experiment: setup the open Linux nodes (start_stop.py)
+
+Usage: start.py <image_path> <user> <exp_id> <ip_addr_1> [ip_addr_2] ...
+
+image_path: Yocto image (tar archive) of the nodes booting the Yocto image,
+unused by the nodes booting a root filesystem image. Returns 0 on success.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import sys
+
+import start_stop
+
+USAGE = "Usage: {} <image_path> <user> <exp_id> <ip_addr_1> [ip_addr_2] ..."
+
+
+def parse_args(argv: list[str]) -> tuple[str, str, str, list[str]]:
+    """
+    >>> parse_args(['start.py', 'path', 'user', '42', '192.168.1.2', '172.16.8.69'])
+    ('path', 'user', '42', ['192.168.1.2', '172.16.8.69'])
+    >>> parse_args(['start.py', 'path', 'user', '42'])
+    Traceback (most recent call last):
+    ValueError: missing arguments
+    >>> parse_args(['start.py', 'path', 'user', '42', 'not_an_ip'])
+    Traceback (most recent call last):
+    ValueError: invalid IPv4 address: 'not_an_ip'
+    """
+    args = argv[1:]
+    if len(args) < 4:
+        raise ValueError("missing arguments")
+    path, user, exp_id = args[:3]
+    ip_addrs = args[3:]
+    for ip_addr in ip_addrs:
+        try:
+            ipaddress.IPv4Address(ip_addr)
+        except ValueError:
+            raise ValueError(f"invalid IPv4 address: {ip_addr!r}") from None
+    start_stop.check_user(user)
+    start_stop.check_exp_id(exp_id)
+    return path, user, exp_id, ip_addrs
+
+
+def main(argv: list[str]) -> int:
+    """Start an experiment"""
+    try:
+        image_path, user, exp_id, ip_addrs = parse_args(argv)
+    except ValueError as err:
+        print(err, file=sys.stderr)
+        print(USAGE.format(argv[0]), file=sys.stderr)
+        return 1
+    start_stop.setup_logging()
+    try:
+        return start_stop.start(image_path, user, exp_id, ip_addrs)
+    except Exception:  # pylint: disable=broad-except
+        start_stop.LOGGER.exception("Start experiment: %s-%s FAILED", user, exp_id)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

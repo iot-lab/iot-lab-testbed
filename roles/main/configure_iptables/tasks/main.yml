@@ -1,0 +1,20 @@
+---
+- name: Deploy iptables rules
+  ansible.builtin.template:
+    src: iptables.j2
+    dest: /etc/network/iptables
+    mode: "0755"
+
+- name: Deploy init.d script for iptables
+  ansible.builtin.template:
+    src: initd_iptables
+    dest: /etc/init.d/iptables
+    mode: "0755"
+  register: iptables_initd_script
+
+- name: Enable and restart iptables service
+  ansible.builtin.systemd:
+    name: iptables
+    enabled: true
+    state: restarted
+    daemon_reload: "{{ iptables_initd_script.changed }}"

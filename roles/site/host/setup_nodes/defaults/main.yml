@@ -1,0 +1,31 @@
+---
+# host.brnodes_subnet overrides the derived value (e.g. 64, legacy addressing)
+brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+
+setup_nodes_images_dir: "{{ iotlab_root }}/data/images"
+# Images directory as seen by the nfs container (targets of the image links)
+setup_nodes_nfs_images_dir: /iotlab/images
+# OCI images, as seen by the nfs container (deploy_rootfs_images):
+# <dir>/gw/<flavour>/<tag>, <dir>/open/<flavour>/<tag>
+setup_nodes_nfs_oci_dir: /iotlab/oci
+setup_nodes_tftp_dir: "{{ iotlab_root }}/data/tftpd"
+# NFS server of the nodes (nfs container), in the PXE boot entries
+setup_nodes_nfs_ipaddr: "172.16.{{ brnodes_subnet | int + 7 }}.196"
+setup_nodes_nfs_container: nfs
+# Experiment scripts in the nfs container (release_experiment)
+setup_nodes_idle_script: /iotlab/images/start_stop_experiment/idle.py
+# Streaming proxy of the measures (conf/streaming_url of the gateways):
+# the www server of the main host, when it runs the streaming services. No
+# streaming on the site when empty
+setup_nodes_streaming_url: >-
+  {{ 'https://' ~ hostvars[main_server].www_server ~ '/streaming'
+     if hostvars[main_server].streaming_enabled | default(false) else '' }}
+
+# Raspberry Pi 2/3/4 gateways booting Yocto (no root filesystem image tag,
+# boot_overlays in yocto_targets): their TFTP directory links to the one of
+# their type, the generic first stage of their SD card loads the Yocto second
+# stage script from it
+setup_nodes_yocto_rpi: >-
+  {{ setup_nodes_list | selectattr('is_gateway') | rejectattr('rootfs')
+     | selectattr('gw_target', 'in', yocto_targets | dict2items
+                  | selectattr('value.boot_overlays', 'defined') | map(attribute='key') | list) | list }}

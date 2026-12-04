@@ -1,0 +1,43 @@
+---
+- name: Deploy docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ docker_compose_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create websocket conf directory
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/websocket"
+    state: directory
+    mode: "0755"
+
+# Web shell (doc/WEB_SHELL.md): private key of the service, in the vault, and
+# the directory of the known_hosts written by start_stop_experiment
+- name: Deploy the key of the web shell
+  ansible.builtin.copy:
+    content: "{{ websocket_shell_private_key }}"
+    dest: "{{ conf_root_path }}/websocket/shell_key"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: websocket_shell_private_key is defined
+
+- name: Create the known_hosts directory of the web shell
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/images/shell"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: websocket_shell_private_key is defined
+
+- name: Deploy iotlab-api-credentials.env
+  ansible.builtin.template:
+    src: iotlab-api-credentials.env.j2
+    dest: "{{ conf_root_path }}/websocket/iotlab-api-credentials.env"
+    owner: root
+    group: root
+    mode: "0640"

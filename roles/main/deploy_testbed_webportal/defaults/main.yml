@@ -1,0 +1,16 @@
+---
+testbed_webportal_url: https://github.com/iot-lab/testbed-webportal.git
+# Empty: stay on the default branch. "last" or "master": resolve and
+# checkout the latest git tag. Anything else: checked out as-is (tag,
+# branch or commit).
+testbed_webportal_version: ""
+# Build script of the web portal (npm run build:<mode>), the portal defines
+# build:dev and build:prod
+testbed_webportal_build_mode: "{{ platform }}"
+# Node.js of the build. Empty: the version in the .nvmrc file of the checked
+# out portal, or testbed_webportal_default_node_version for the versions
+# without .nvmrc (up to 1.4.0). Anything else: used as-is (a tag of the node
+# image).
+testbed_webportal_node_version: ""
+testbed_webportal_default_node_version: 14
+testbed_webportal_local_dir: /tmp/testbed-webportal

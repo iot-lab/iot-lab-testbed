@@ -1,0 +1,60 @@
+#!/bin/sh
+####################################################################
+# IoT-Lab SRVSSH IPv6 FW script
+# /etc/network/ip6tables
+####################################################################
+
+####################################################################
+# Edit variables
+IPTABLES=/sbin/ip6tables
+WAN={{ network_iface }}
+WAN_NODES={{ network_iface_br }}
+
+SRV_SSH={{ ipv6.srvssh6 }}
+
+####################################################################
+# Flush
+$IPTABLES -F
+$IPTABLES -X
+
+# Default Policies
+$IPTABLES -P INPUT DROP
+$IPTABLES -P FORWARD ACCEPT
+$IPTABLES -P OUTPUT ACCEPT
+
+
+# Drop Node Exporter from SRVSSH for local users
+$IPTABLES -A INPUT -s ::1 -d ::1 -p tcp --dport 9100 -j DROP
+# Allow localhost traffic. This rule is for all protocols.
+$IPTABLES -A INPUT -s ::1 -d ::1 -j ACCEPT
+
+# Allow some other types in the INPUT chain, but rate limit.
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type echo-request -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type echo-reply -j ACCEPT
+
+# Allow some ICMPv6 types in the INPUT chain
+# Using ICMPv6 type names to be clear.
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type destination-unreachable -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type packet-too-big -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type time-exceeded -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type parameter-problem -j ACCEPT
+
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type router-advertisement -m hl --hl-eq 255 -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type neighbor-solicitation -m hl --hl-eq 255 -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type neighbor-advertisement -m hl --hl-eq 255 -j ACCEPT
+$IPTABLES -A INPUT -p icmpv6 --icmpv6-type redirect -m hl --hl-eq 255 -j ACCEPT
+
+# FORWARD PING
+$IPTABLES -A FORWARD -p icmpv6 --icmpv6-type echo-request -j ACCEPT
+$IPTABLES -A FORWARD -p icmpv6 --icmpv6-type echo-reply -j ACCEPT
+
+# Accept established connections
+$IPTABLES -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+$IPTABLES -A FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# Allow icmp (ping) with nodes
+$IPTABLES -A OUTPUT -o $WAN_NODES -p icmp -j ACCEPT
+# Allow icmpv6 
+$IPTABLES -A INPUT -p icmpv6 -i $WAN --icmpv6-type echo-reply -j ACCEPT
+# Allow SSH INPUT
+$IPTABLES -A INPUT -p tcp -i $WAN --dport 22 -j ACCEPT

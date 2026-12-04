@@ -1,0 +1,111 @@
+---
+# Delete the rollback point taken by snapshot_create.yml, once the frontend it
+# protects has been accepted.
+#
+# On an LVM site this frees the copy-on-write volume (lvm.lv_guest_size, 20G by
+# default) and leaves the live guest volume untouched. It is irreversible:
+# afterwards snapshot_restore.yml has nothing to roll back to.
+#
+# The playbook is idempotent: with no snapshot present it reports and exits.
+- hosts: sites
+  gather_facts: false
+  vars:
+    snapshot_guest_name: srvssh
+    snapshot_dir: "/{{ iotlab_partition_name }}/backup/frontend"
+    snapshot_lv_name: "{{ snapshot_guest_name }}-snapshot"
+    snapshot_delete_archives: true
+
+  tasks:
+    - name: Check if the LVM volume group exists
+      ansible.builtin.command:
+        cmd: vgs {{ lvm.vg_server }}
+      register: snapshot_vg_check
+      changed_when: false
+      failed_when: false
+
+    - name: Set disk layout facts
+      ansible.builtin.set_fact:
+        snapshot_use_lvm: "{{ snapshot_vg_check.rc == 0 }}"
+        snapshot_lv_path: "/dev/{{ lvm.vg_server }}/{{ snapshot_lv_name }}"
+        snapshot_image_path: "{{ snapshot_dir }}/{{ snapshot_guest_name }}.qcow2"
+
+    - name: Read the LVM snapshot attributes
+      ansible.builtin.command:
+        cmd: >-
+          lvs --noheadings --options lv_attr,origin --separator=,
+          {{ snapshot_lv_path }}
+      register: snapshot_lv_info
+      changed_when: false
+      failed_when: false
+      when: snapshot_use_lvm
+
+    - name: Check for an image snapshot
+      ansible.builtin.stat:
+        path: "{{ snapshot_image_path }}"
+      register: snapshot_image_check
+      when: not snapshot_use_lvm
+
+    - name: Set snapshot identity facts
+      ansible.builtin.set_fact:
+        snapshot_lv_exists: "{{ snapshot_use_lvm and snapshot_lv_info.rc == 0 }}"
+        snapshot_lv_attr: >-
+          {{ (snapshot_lv_info.stdout | default('') | trim).split(',')[0]
+             | default('') }}
+        snapshot_lv_origin: >-
+          {{ ((snapshot_lv_info.stdout | default('') | trim).split(',') + [''])[1]
+             | trim }}
+
+    # A snapshot volume reports 's' as the first attribute character and names
+    # its origin. Refuse anything else, so a mistyped name can never remove the
+    # live guest volume.
+    - name: Fail unless the volume is a snapshot of {{ snapshot_guest_name }}
+      ansible.builtin.fail:
+        msg: >-
+          {{ snapshot_lv_path }} is not a snapshot of {{ snapshot_guest_name }}
+          (attributes '{{ snapshot_lv_attr }}', origin
+          '{{ snapshot_lv_origin }}'). Refusing to remove it.
+      when:
+        - snapshot_lv_exists
+        - not (snapshot_lv_attr.startswith('s')
+               and snapshot_lv_origin == snapshot_guest_name)
+
+    - name: Report that there is no snapshot to delete
+      ansible.builtin.debug:
+        msg: >-
+          No snapshot of {{ snapshot_guest_name }} found on this host, nothing
+          to delete.
+      when:
+        - not snapshot_lv_exists
+        - snapshot_use_lvm or not snapshot_image_check.stat.exists
+
+    - name: Remove the LVM snapshot
+      ansible.builtin.command:
+        cmd: lvremove -f {{ snapshot_lv_path }}
+      when: snapshot_lv_exists
+      changed_when: true
+
+    - name: Remove the image snapshot
+      ansible.builtin.file:
+        path: "{{ snapshot_image_path }}"
+        state: absent
+      when: not snapshot_use_lvm
+
+    - name: Remove the saved domain definition and archives
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ snapshot_dir }}/{{ snapshot_guest_name }}.xml"
+        - "{{ snapshot_dir }}/site-conf.tar.gz"
+        - "{{ snapshot_dir }}/site-manager-data.tar.gz"
+        - "{{ snapshot_dir }}/manifest.yml"
+      when: snapshot_delete_archives | bool
+
+    - name: Report the deletion
+      ansible.builtin.debug:
+        msg: >-
+          Removed the {{ snapshot_guest_name }} snapshot
+          ({{ snapshot_lv_path if snapshot_use_lvm else snapshot_image_path }}).
+          {{ 'Archives kept in ' ~ snapshot_dir ~ '.'
+             if not (snapshot_delete_archives | bool) else '' }}
+      when: snapshot_lv_exists or not snapshot_use_lvm

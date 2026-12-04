@@ -1,0 +1,170 @@
+---
+- name: Resolve project root directory
+  ansible.builtin.set_fact:
+    vpn_project_root: "{{ project_root }}"
+  delegate_to: localhost
+
+- name: Create local download directory for VPN PKI
+  ansible.builtin.file:
+    path: "{{ vpn_project_root }}/{{ vpn_pki_local_dir }}"
+    state: directory
+    mode: "0755"
+  become: false
+  delegate_to: localhost
+
+- name: Check for easy-rsa v3 PKI directory on main
+  ansible.builtin.stat:
+    path: "{{ vpn_pki_remote_dir_v3 }}"
+  register: vpn_pki_v3_stat
+  become: false
+  delegate_to: "{{ main_server }}"
+
+- name: Resolve remote PKI layout (easy-rsa v2 vs v3)
+  ansible.builtin.set_fact:
+    vpn_pki_is_v3: "{{ vpn_pki_v3_stat.stat.exists }}"
+    vpn_pki_remote_dir: "{{ vpn_pki_remote_dir_v3 if vpn_pki_v3_stat.stat.exists else vpn_pki_remote_dir_v2 }}"
+    vpn_pki_issued_subdir: "{{ 'issued/' if vpn_pki_v3_stat.stat.exists else '' }}"
+    vpn_pki_private_subdir: "{{ 'private/' if vpn_pki_v3_stat.stat.exists else '' }}"
+
+- name: Download OpenVPN PKI certificates and keys from main
+  ansible.builtin.command:
+    chdir: "{{ inventory_dir }}/../.."
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ vpn_project_root }}/{{ vpn_ssh_config }}"
+      --include='*/'
+      --include='*.crt'
+      --include='*.key'
+      --exclude='*'
+      --delete-excluded
+      --prune-empty-dirs
+      {{ main_server }}:{{ vpn_pki_remote_dir }}
+      {{ vpn_project_root }}/{{ vpn_pki_local_dir }}/
+  become: false
+  delegate_to: localhost
+  changed_when: true
+
+# configure_vpn_client + upload_vpn_pki
+
+- name: Assert local PKI download directory exists
+  ansible.builtin.fail:
+    msg: "Download openvpn pki first with the download_vpn_pki tag"
+  when: not (vpn_project_root + '/' + vpn_pki_local_dir) is directory
+  delegate_to: localhost
+
+- name: Check if VPN certificate exists for site_name
+  ansible.builtin.stat:
+    path: "{{ vpn_project_root }}/{{ vpn_pki_local_dir }}/{{ vpn_pki_issued_subdir }}{{ site_name }}.crt"
+  register: vpn_cert_site_name
+  delegate_to: localhost
+
+- name: Check if VPN certificate exists for site_name.dns.domain
+  ansible.builtin.stat:
+    path: "{{ vpn_project_root }}/{{ vpn_pki_local_dir }}/{{ vpn_pki_issued_subdir }}{{ site_name }}.{{ dns.domain }}.crt"
+  register: vpn_cert_fqdn
+  delegate_to: localhost
+
+- name: Fail if a new VPN client is needed but main still uses legacy easy-rsa v2
+  ansible.builtin.fail:
+    msg: >-
+      No certificate found for {{ site_name }} and {{ main_server }} still uses
+      the legacy easy-rsa v2 layout ({{ vpn_pki_remote_dir }}). Automatic client
+      creation only supports easy-rsa v3; issue the certificate manually on
+      {{ main_server }} first, then re-run this playbook.
+  when:
+    - not vpn_cert_site_name.stat.exists
+    - not vpn_cert_fqdn.stat.exists
+    - not vpn_pki_is_v3
+
+- name: Add VPN client on main
+  ansible.builtin.include_role:
+    name: common/add_vpn_client
+  vars:
+    vpn_client_name: "{{ site_name }}"
+    vpn_client_brservers_subnet: "{{ host.brservers_subnet }}"
+    vpn_client_brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+    vpn_client_target: "{{ main_server }}"
+  when:
+    - not vpn_cert_site_name.stat.exists
+    - not vpn_cert_fqdn.stat.exists
+    - vpn_pki_is_v3
+
+- name: Re-download OpenVPN PKI after creating new client certificate
+  ansible.builtin.command:
+    chdir: "{{ inventory_dir }}/../.."
+    cmd: >-
+      rsync -azvh
+      -e "ssh -F {{ vpn_project_root }}/{{ vpn_ssh_config }}"
+      --include='*/'
+      --include='*.crt'
+      --include='*.key'
+      --exclude='*'
+      --delete-excluded
+      --prune-empty-dirs
+      {{ main_server }}:{{ vpn_pki_remote_dir }}
+      {{ vpn_project_root }}/{{ vpn_pki_local_dir }}/
+  become: false
+  delegate_to: localhost
+  changed_when: true
+  when: not vpn_cert_site_name.stat.exists and not vpn_cert_fqdn.stat.exists
+
+- name: Resolve VPN certificate name
+  ansible.builtin.set_fact:
+    vpn_cert_name: >-
+      {{ (site_name ~ '.' ~ dns.domain)
+         if (vpn_cert_fqdn.stat.exists and not vpn_cert_site_name.stat.exists)
+         else site_name }}
+  delegate_to: localhost
+
+- name: Install openvpn package
+  ansible.builtin.package:
+    name: openvpn
+    state: present
+
+- name: Enable openvpn autostart
+  ansible.builtin.lineinfile:
+    path: /etc/default/openvpn
+    regexp: '^#?AUTOSTART='
+    line: 'AUTOSTART="all"'
+
+- name: Create openvpn log directory
+  ansible.builtin.file:
+    path: /var/log/openvpn
+    state: directory
+    mode: "0755"
+
+- name: Deploy openvpn client configuration
+  ansible.builtin.template:
+    src: openvpn_client.conf.j2
+    dest: /etc/openvpn/client.conf
+    mode: "0644"
+  vars:
+    main_host: "{{ hostvars[main_server]['host']['ipaddr'] }}"
+  notify: Restart openvpn
+
+- name: Upload CA certificate
+  ansible.builtin.copy:
+    src: "{{ vpn_project_root }}/{{ vpn_pki_local_dir }}/ca.crt"
+    dest: /etc/openvpn/ca.crt
+    mode: "0644"
+  notify: Restart openvpn
+
+- name: Upload client certificate
+  ansible.builtin.copy:
+    src: "{{ vpn_project_root }}/{{ vpn_pki_local_dir }}/{{ vpn_pki_issued_subdir }}{{ vpn_cert_name }}.crt"
+    dest: /etc/openvpn/{{ vpn_cert_name }}.crt
+    mode: "0644"
+  notify: Restart openvpn
+
+- name: Upload client key
+  ansible.builtin.copy:
+    src: "{{ vpn_project_root }}/{{ vpn_pki_local_dir }}/{{ vpn_pki_private_subdir }}{{ vpn_cert_name }}.key"
+    dest: /etc/openvpn/{{ vpn_cert_name }}.key
+    mode: "0600"
+  notify: Restart openvpn
+
+- name: Enable and start openvpn client instance
+  ansible.builtin.systemd:
+    name: openvpn@client
+    enabled: true
+    state: started

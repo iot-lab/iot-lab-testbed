@@ -1,0 +1,37 @@
+---
+# Compose file of the main server (local-main) or of the site (local-site):
+# docker-compose.<local_compose_kind>.yml.j2
+local_compose_kind: "{{ 'main' if inventory_hostname in groups['main_host'] else 'site' }}"
+# Pull the missing images only: the site-command image is built on this
+# machine, not in a registry. Update the published images with
+# docker compose pull (doc/LOCAL_TESTBED.md).
+local_compose_pull: missing
+
+# Images: same defaults as roles/main/configure_docker and
+# roles/site/host/configure_docker
+bind_version: "9.16.6-r0"
+ldap_version: latest
+oar_version: latest
+tm_image: fitiotlab/iot-lab-testbed-manager
+tm_version: latest
+tm_workers: 4
+tm_worker_healthcheck_timeout: 30
+docker_sm_version: latest
+docker_dhcp_version: latest
+docker_tftp_version: latest
+docker_nfs_version: latest
+docker_cron_version: latest
+
+# Nodes network addresses: same as roles/site/host/configure_docker
+brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+brnodes_srv_subnet: "{{ brnodes_subnet | int + 7 }}"
+brnodes_srvtftp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.195"
+brnodes_srvnfs_ipaddr: "172.16.{{ brnodes_srv_subnet }}.196"
+brnodes_a8_srvtftp_ipaddr: "10.0.{{ brnodes_srv_subnet }}.195"
+docker_brnodes_srveh_ipaddr: "172.16.{{ brnodes_srv_subnet }}.193"
+docker_brnodes_srvdhcp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.194"
+
+# Site manager container user and ssh home: same as
+# roles/site/host/configure_site_manager
+configure_sm_uid: "1000"
+configure_sm_user_ssh: senslabeh

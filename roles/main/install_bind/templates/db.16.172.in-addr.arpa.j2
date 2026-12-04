@@ -1,0 +1,25 @@
+;
+$TTL    60
+@       IN      SOA     {{ site_name }}.{{ dns.domain }}. root.{{ site_name }}.{{ dns.domain }}. (
+                              2         ; Serial
+                             60         ; Refresh
+                             60         ; Retry
+                             60         ; Expire
+                             60 )       ; Negative Cache TTL
+;
+       IN      NS      {{ site_name }}.{{ dns.domain }}.
+
+{% for site in dns_sites %}
+{%- if site.brnodes_subnet is defined -%}
+{%- set subnet = site.brnodes_subnet | int -%}
+{%- set domain = site.site_name + '.' + dns.domain -%}
+$GENERATE 1-255 $.{{ subnet }} PTR wsn430-$.{{ domain }}.
+$GENERATE 256-511 ${-256}.{{ subnet + 1 }} PTR wsn430-$.{{ domain }}.
+$GENERATE 1-255 $.{{ subnet + 2 }} PTR m3-$.{{ domain }}.
+$GENERATE 256-511 ${-256}.{{ subnet + 3 }} PTR m3-$.{{ domain }}.
+$GENERATE 1-255 $.{{ subnet + 4 }} PTR a8-$.{{ domain }}.
+$GENERATE 256-511 ${-256}.{{ subnet + 5 }} PTR a8-$.{{ domain }}.
+$GENERATE 1-255 $.{{ subnet + 6 }} PTR custom-$.{{ domain }}.
+$GENERATE 256-511 ${-256}.{{ subnet + 7 }} PTR custom-$.{{ domain }}.
+{% endif %}
+{% endfor %}

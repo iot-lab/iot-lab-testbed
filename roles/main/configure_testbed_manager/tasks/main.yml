@@ -1,0 +1,78 @@
+---
+- name: Create experiments directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/testbed-manager/experiments"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+
+# Measures of the radio links, uploaded by the radio campaigns of the sites
+# (iot-lab-radio): read by the radio routes of the API
+- name: Create radio measures directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/testbed-manager/radio"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+
+- name: Create testbed-manager conf directory
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/testbed-manager/conf"
+    state: directory
+    mode: "0755"
+
+# config.properties is still used by the legacy Java container
+# (testbed-manager-old, /rest API)
+- name: Deploy config.properties
+  ansible.builtin.template:
+    src: config.properties.j2
+    dest: "{{ conf_root_path }}/testbed-manager/conf/config.properties"
+  vars:
+    people_dn: "{{ ldap.people_dn }}"
+    group_dn: "{{ ldap.group_dn }}"
+    group_batch_name: "{{ ldap.group_batch_name }}"
+    user_web_dn: "{{ ldap.service_dn }}"
+    user_web_password: "{{ ldap.web_passwd }}"
+    user_quota: "/dev/vdb:2000000:2500000:0:0"
+    user_uid_gid: "{{ ldap.users_uid_gid }}"
+    email_admin: "{{ mail.admin }}"
+    smtp_host: "{{ mail.smtp_host }}"
+    smtp_port: "{{ mail.smtp_port }}"
+    oar_ro_passwd: "{{ oar.oar_ro_passwd }}"
+    experiments_path: /iotlab/experiments/
+    home_users_path: /senslab/users/
+    profiles_path: /profiles
+    tmp_path: /tmp
+    robots_circuits_path: /robots_circuits
+    robots_mobilities_circuits_path: /mobilities/circuits
+    robots_mobilities_models_path: /mobilities/models
+    robots_maps_path: /maps
+    robots_path: /robots
+    firmwares_path: /firmwares
+
+- name: Deploy testbed-manager.env
+  ansible.builtin.template:
+    src: testbed-manager.env.j2
+    dest: "{{ conf_root_path }}/testbed-manager/conf/testbed-manager.env"
+    mode: "0600"
+  vars:
+    people_dn: "{{ ldap.people_dn }}"
+    group_dn: "{{ ldap.group_dn }}"
+    group_batch_name: "{{ ldap.group_batch_name }}"
+    user_web_dn: "{{ ldap.service_dn }}"
+    user_web_password: "{{ ldap.web_passwd }}"
+    user_quota: "/dev/vdb:2000000:2500000:0:0"
+    user_uid_gid: "{{ ldap.users_uid_gid }}"
+    email_admin: "{{ mail.admin }}"
+    smtp_host: "{{ mail.smtp_host }}"
+    smtp_port: "{{ mail.smtp_port }}"
+    oar_ro_passwd: "{{ oar.oar_ro_passwd }}"
+    experiments_path: /iotlab/experiments
+    home_users_path: /senslab/users/
+    # Relative to experiments_path (pathlib joins them, a leading slash
+    # would discard the experiments home)
+    profiles_path: profiles
+    firmwares_path: firmwares
+    firmware_max_size_mb: 16

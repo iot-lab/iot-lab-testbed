@@ -1,0 +1,13 @@
+---
+- name: Configure NTP server in timesyncd.conf
+  ansible.builtin.lineinfile:
+    path: /etc/systemd/timesyncd.conf
+    regexp: '^NTP='
+    line: "NTP={{ ntp.server }}"
+    insertafter: '^\[Time\]'
+    state: present
+
+- name: Restart systemd-timesyncd
+  ansible.builtin.service:
+    name: systemd-timesyncd
+    state: restarted

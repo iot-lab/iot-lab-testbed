@@ -1,0 +1,198 @@
+---
+# Take a rollback point for the srvssh frontend guest and the site
+# configuration, typically right before a distrib migration or any other
+# destructive run of install_frontend.
+#
+# The guest is shut down first so the image is consistent, then restarted
+# unless snapshot_restart_guest is false.
+#
+# User home directories ({{ data_root_path }}/users) are NOT part of the
+# snapshot: they live on the site host, are served to the frontend over NFS,
+# and are untouched by a frontend rebuild.
+- hosts: sites
+  gather_facts: true
+  vars:
+    snapshot_guest_name: srvssh
+    snapshot_dir: "/{{ iotlab_partition_name }}/backup/frontend"
+    snapshot_lv_name: "{{ snapshot_guest_name }}-snapshot"
+    snapshot_shutdown_retries: 30
+    snapshot_restart_guest: true
+    snapshot_force: false
+
+  tasks:
+    - name: Check that {{ snapshot_guest_name }} is defined
+      ansible.builtin.command:
+        cmd: virsh domstate {{ snapshot_guest_name }}
+      register: snapshot_domstate
+      changed_when: false
+
+    - name: Check if the LVM volume group exists
+      ansible.builtin.command:
+        cmd: vgs {{ lvm.vg_server }}
+      register: snapshot_vg_check
+      changed_when: false
+      failed_when: false
+
+    - name: Set disk layout facts
+      ansible.builtin.set_fact:
+        snapshot_use_lvm: "{{ snapshot_vg_check.rc == 0 }}"
+        snapshot_disk_path: >-
+          {{ '/dev/' ~ lvm.vg_server ~ '/' ~ snapshot_guest_name
+             if snapshot_vg_check.rc == 0
+             else data_root_path ~ '/kvm/' ~ snapshot_guest_name ~ '.qcow2' }}
+        snapshot_lv_path: "/dev/{{ lvm.vg_server }}/{{ snapshot_lv_name }}"
+        snapshot_image_path: "{{ snapshot_dir }}/{{ snapshot_guest_name }}.qcow2"
+
+    - name: Check for an existing LVM snapshot
+      ansible.builtin.command:
+        cmd: lvdisplay {{ snapshot_lv_path }}
+      register: snapshot_lv_check
+      changed_when: false
+      failed_when: false
+      when: snapshot_use_lvm
+
+    - name: Check for an existing image snapshot
+      ansible.builtin.stat:
+        path: "{{ snapshot_image_path }}"
+      register: snapshot_image_check
+      when: not snapshot_use_lvm
+
+    - name: Fail when a snapshot already exists
+      ansible.builtin.fail:
+        msg: >-
+          A snapshot of {{ snapshot_guest_name }} already exists. Restore it
+          with snapshot_restore.yml, or overwrite it by re-running with
+          -e snapshot_force=true.
+      when:
+        - not snapshot_force
+        - (snapshot_use_lvm and snapshot_lv_check.rc == 0)
+          or (not snapshot_use_lvm and snapshot_image_check.stat.exists)
+
+    - name: Create the snapshot directory
+      ansible.builtin.file:
+        path: "{{ snapshot_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Shut down {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: virsh shutdown {{ snapshot_guest_name }}
+      when: snapshot_domstate.stdout == "running"
+      changed_when: true
+
+    - name: Wait for {{ snapshot_guest_name }} to be shut off
+      ansible.builtin.command:
+        cmd: virsh domstate {{ snapshot_guest_name }}
+      register: snapshot_shutdown_state
+      until: snapshot_shutdown_state.stdout != "running"
+      retries: "{{ snapshot_shutdown_retries }}"
+      delay: 5
+      changed_when: false
+      failed_when: false
+
+    - name: Force {{ snapshot_guest_name }} off after a failed clean shutdown
+      ansible.builtin.command:
+        cmd: virsh destroy {{ snapshot_guest_name }}
+      when: snapshot_shutdown_state.stdout == "running"
+      changed_when: true
+
+    - name: Save the libvirt domain definition
+      ansible.builtin.shell:
+        cmd: >-
+          virsh dumpxml {{ snapshot_guest_name }}
+          > {{ snapshot_dir }}/{{ snapshot_guest_name }}.xml
+      changed_when: true
+
+    - name: Remove the previous LVM snapshot
+      ansible.builtin.command:
+        cmd: lvremove -f {{ snapshot_lv_path }}
+      when: snapshot_use_lvm and snapshot_lv_check.rc == 0
+      changed_when: true
+
+    # Read the real size rather than assuming lvm.lv_guest_size: a site whose
+    # guest volume was created at another size would otherwise get a snapshot
+    # too small to hold the rewrite below.
+    - name: Read the size of the {{ snapshot_guest_name }} volume
+      ansible.builtin.command:
+        cmd: >-
+          lvs --noheadings --nosuffix --units b --options lv_size
+          {{ snapshot_disk_path }}
+      register: snapshot_origin_size
+      changed_when: false
+      when: snapshot_use_lvm
+
+    # Sized like the origin: install_frontend rewrites the whole disk, and a
+    # snapshot that runs out of copy-on-write space becomes unusable.
+    - name: Create the LVM snapshot of {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: >-
+          lvcreate --snapshot --name {{ snapshot_lv_name }}
+          --size {{ snapshot_origin_size.stdout | trim }}b
+          {{ snapshot_disk_path }}
+      when: snapshot_use_lvm
+      changed_when: true
+
+    - name: Copy the qcow2 image of {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: >-
+          cp --sparse=always {{ snapshot_disk_path }} {{ snapshot_image_path }}
+      when: not snapshot_use_lvm
+      changed_when: true
+
+    # A site whose services are still KVM guests has no /iotlab tree. Skip the
+    # archives there rather than fail: the guest disk and the domain definition
+    # taken above are what a rollback actually needs, and failing here would
+    # leave the guest shut down, with its SSH host keys unreachable to the
+    # rebuild that follows.
+    - name: Check for the site configuration directories
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ conf_root_path }}"
+        - "{{ data_root_path }}/site-manager"
+      register: snapshot_conf_stat
+
+    - name: Archive the site configuration
+      community.general.archive:
+        path: "{{ conf_root_path }}"
+        dest: "{{ snapshot_dir }}/site-conf.tar.gz"
+        format: gz
+        mode: "0600"
+      when: snapshot_conf_stat.results[0].stat.exists
+
+    - name: Archive the site-manager data
+      community.general.archive:
+        path: "{{ data_root_path }}/site-manager"
+        dest: "{{ snapshot_dir }}/site-manager-data.tar.gz"
+        format: gz
+        mode: "0600"
+      when: snapshot_conf_stat.results[1].stat.exists
+
+    - name: Write the snapshot manifest
+      ansible.builtin.copy:
+        content: |
+          site: {{ site_name }}
+          guest: {{ snapshot_guest_name }}
+          guest_distrib: {{ kvm.guest_distrib }}
+          date: {{ ansible_facts['date_time']['iso8601'] }}
+          disk: {{ snapshot_lv_path if snapshot_use_lvm else snapshot_image_path }}
+        dest: "{{ snapshot_dir }}/manifest.yml"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Start {{ snapshot_guest_name }}
+      ansible.builtin.command:
+        cmd: virsh start {{ snapshot_guest_name }}
+      when: snapshot_restart_guest
+      changed_when: true
+
+    - name: Report the snapshot content
+      ansible.builtin.debug:
+        msg:
+          - "guest disk    = {{ snapshot_lv_path if snapshot_use_lvm else snapshot_image_path }}"
+          - "domain xml    = {{ snapshot_dir }}/{{ snapshot_guest_name }}.xml"
+          - "site conf     = {{ snapshot_dir }}/site-conf.tar.gz"
+          - "site-manager  = {{ snapshot_dir }}/site-manager-data.tar.gz"

@@ -1,0 +1,7 @@
+The following SSL files must be provided manually before running the playbook:
+
+  ssl-iot-lab.crt  → deployed to {{ main.conf_root_path }}/ssl/certs/ssl-iot-lab.crt
+  ssl-iot-lab.key  → deployed to {{ main.conf_root_path }}/ssl/private/ssl-iot-lab.key
+  cacert.pem       → deployed to {{ main.conf_root_path }}/ssl/certs/cacert.pem
+
+These are dummy/self-signed certs to bootstrap Apache before ACME issues real ones.

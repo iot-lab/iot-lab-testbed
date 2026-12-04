@@ -1,0 +1,22 @@
+---
+# role_path is roles/site/host/install_site_command, so four levels up is the
+# repository root regardless of how the playbook or inventory is invoked.
+- name: Resolve project root
+  ansible.builtin.set_fact:
+    install_site_command_project_root: "{{ lookup('pipe', 'realpath ' + role_path + '/../../../..') }}"
+  delegate_to: localhost
+
+- name: Install iotlab-site-command on site host
+  ansible.builtin.copy:
+    src: "{{ install_site_command_project_root }}/tools/site_command/iotlab_site_command.py"
+    dest: "{{ install_site_command_script }}"
+    mode: "0755"
+
+# One key, one forced command: the dispatcher runs the power and user image
+# commands, nothing else
+- name: Authorize the site manager key for the site commands only
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ ssh_sm_public_key | trim }}"
+    key_options: 'restrict,command="{{ install_site_command_script }}"'
+    state: present

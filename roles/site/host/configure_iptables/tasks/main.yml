@@ -1,0 +1,39 @@
+---
+
+- name: Configure iptables variables
+  set_fact:
+    srvoar: "{{ hostvars[main_server]['services']['srvoar_api'] }}"
+    srvldap: "{{ hostvars[main_server]['services']['srvldap'] }}"
+    srvdns: "{{ hostvars[main_server]['services']['srvdns'] }}"
+    srvtm: "{{ hostvars[main_server]['services']['srvtm'] }}"
+    srvwww: "{{ hostvars[main_server]['services']['srvwww'] }}"
+
+- name: Set iptables template name based on interface configuration
+  set_fact:
+    iptables_template: "{{ 'iptables_trunk' if host.iface == (host.iface_br | default('')) else 'iptables' }}"
+    ip6tables_template: "{{ 'ip6tables_trunk' if host.iface == (host.iface_br | default('')) else 'ip6tables' }}"
+
+- name: Upload iptables configuration template
+  ansible.builtin.template:
+    src: "{{ iptables_template }}.j2"
+    dest: "/etc/network/iptables"
+    mode: "0644"
+
+- name: Upload ip6tables configuration template
+  ansible.builtin.template:
+    src: "{{ ip6tables_template }}.j2"
+    dest: "/etc/network/ip6tables"
+    mode: "0644"
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool
+
+- name: Ensure init.d script for iptables is uploaded
+  ansible.builtin.template:
+    src: "initd_iptables"
+    dest: "/etc/init.d/iptables"
+    mode: "0755"
+
+- name: Enable and restart iptables service
+  ansible.builtin.systemd:
+    name: iptables
+    enabled: yes
+    state: restarted

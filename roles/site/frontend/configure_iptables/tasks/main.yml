@@ -1,0 +1,60 @@
+---
+- name: Detect ethernet interfaces
+  ansible.builtin.shell:
+    cmd: ip link show | grep mode | sed 's/://g' | awk '{print $2}' | grep -E '^(en|et)' | head -2
+  register: ethernet_ifaces
+  changed_when: false
+
+- name: Set interface facts
+  ansible.builtin.set_fact:
+    network_iface: "{{ ethernet_ifaces.stdout_lines[0] }}"
+    network_iface_br: "{{ ethernet_ifaces.stdout_lines[1] }}"
+
+- name: Upload iptables rules
+  ansible.builtin.template:
+    src: iptables.j2
+    dest: /etc/network/iptables
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Upload ip6tables rules
+  ansible.builtin.template:
+    src: ip6tables.j2
+    dest: /etc/network/ip6tables
+    owner: root
+    group: root
+    mode: '0644'
+  when: ipv6 is defined and ipv6_enabled | default(true) | bool
+
+- name: Copy iptables init script
+  ansible.builtin.copy:
+    src: initd_iptables
+    dest: /etc/init.d/iptables
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Deploy systemd unit for iptables
+  ansible.builtin.copy:
+    src: iptables.service
+    dest: /etc/systemd/system/iptables.service
+    owner: root
+    group: root
+    mode: '0644'
+  when: kvm.guest_distrib != 'buster'
+
+- name: Enable and restart iptables service (systemd)
+  ansible.builtin.systemd:
+    name: iptables
+    enabled: true
+    state: restarted
+    daemon_reload: true
+  when: kvm.guest_distrib != 'buster'
+
+- name: Enable and restart iptables service (sysvinit)
+  ansible.builtin.service:
+    name: iptables
+    enabled: true
+    state: restarted
+  when: kvm.guest_distrib == 'buster'

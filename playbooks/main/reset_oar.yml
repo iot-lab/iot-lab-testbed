@@ -1,0 +1,38 @@
+---
+# Destructive: wipes OAR postgres data and reinitialises from scratch.
+# Must be run explicitly with --tags reset_oar to prevent accidental execution.
+- hosts: main_host
+  gather_facts: false
+  tasks:
+    - name: Stop OAR containers
+      community.docker.docker_compose_v2:
+        project_src: "{{ main.partition }}"
+        services:
+          - oar-server
+          - oar-frontend
+          - oar-api
+          - oar-postgres
+        state: stopped
+
+    - name: Remove OAR postgres data directory
+      ansible.builtin.file:
+        path: "{{ main.data_root_path }}/oar-postgres/pgdata"
+        state: absent
+
+    - name: Recreate OAR postgres data directory
+      ansible.builtin.file:
+        path: "{{ main.data_root_path }}/oar-postgres/pgdata"
+        state: directory
+        mode: "0700"
+
+    - name: Start OAR containers
+      community.docker.docker_compose_v2:
+        project_src: "{{ main.partition }}"
+        services:
+          - oar-postgres
+          - oar-server
+          - oar-frontend
+          - oar-api
+        pull: always
+        state: present
+      tags: [reset_oar]

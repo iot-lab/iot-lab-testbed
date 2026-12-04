@@ -1,0 +1,158 @@
+---
+- name: Calculate dynamic network variables
+  set_fact:
+    brservers_ipaddr: "192.168.{{ host.brservers_subnet }}.254"
+    brservers_network: "192.168.{{ host.brservers_subnet }}.0"
+
+- name: Check ssh keys are defined
+  ansible.builtin.assert:
+    that:
+      - ssh_sm_public_key | length > 0
+    fail_msg: "ssh_sm_public_key must be set (check env/common/files/ssh_sm_id_rsa.pub)"
+
+- name: Load nfs kernel modules
+  ansible.builtin.command: modprobe {{ item }}
+  loop:
+    - nfs
+    - nfsd
+  changed_when: false
+
+- name: Persist nfs kernel modules in /etc/modules
+  ansible.builtin.lineinfile:
+    path: /etc/modules
+    line: "{{ item }}"
+    state: present
+  loop:
+    - nfs
+    - nfsd
+
+- name: Create nfs directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ nfs_data_users_path }}"
+    - "{{ nfs_data_oci_path }}"
+    - "{{ nfs_data_nbd_path }}"
+    - "{{ nfs_conf_path }}"
+    - "{{ nfs_conf_path }}/exports.d"
+    - "{{ nfs_conf_path }}/ssh"
+
+# A file mounted by the nfs container but missing on the host when the
+# container starts is created by Docker as an empty directory (first start
+# of a newer nfs image before this role ran). The templates below would
+# then write inside it: remove such directories first.
+- name: Check the files mounted by the nfs container
+  ansible.builtin.stat:
+    path: "{{ nfs_conf_path }}/{{ item }}"
+  loop:
+    - ldap.conf
+    - libnss-ldap.conf
+    - nslcd.conf
+    - nfs-kernel-server
+    - nfs-common
+    - nbd-server.config
+    - exports
+    - hosts.deny
+    - hosts.allow
+  register: configure_nfs_mounted_files
+
+- name: Remove the directories Docker created in place of these files
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ configure_nfs_mounted_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.isdir | default(false)
+
+- name: Deploy ldap.conf
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/ldap.conf.j2"
+    dest: "{{ nfs_conf_path }}/ldap.conf"
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+
+- name: Deploy libnss-ldap.conf
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/libnss-ldap.conf.j2"
+    dest: "{{ nfs_conf_path }}/libnss-ldap.conf"
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+
+# nslcd (libnss-ldapd) of the trixie nfs image, libnss-ldap.conf above for
+# the buster one
+- name: Deploy nslcd.conf
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/nslcd.conf.j2"
+    dest: "{{ nfs_conf_path }}/nslcd.conf"
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    srvldap_ipaddr: "{{ hostvars[main_server]['services']['srvldap'] }}"
+
+- name: Deploy authorized_keys
+  ansible.builtin.copy:
+    content: "{{ ssh_sm_public_key | trim }}\n"
+    dest: "{{ nfs_conf_path }}/ssh/authorized_keys"
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Deploy nfs-kernel-server config
+  ansible.builtin.copy:
+    src: nfs-kernel-server
+    dest: "{{ nfs_conf_path }}/nfs-kernel-server"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy nfs-common config
+  ansible.builtin.copy:
+    src: nfs-common
+    dest: "{{ nfs_conf_path }}/nfs-common"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy the nbd-server configuration
+  ansible.builtin.template:
+    src: nbd-server.config.j2
+    dest: "{{ nfs_conf_path }}/nbd-server.config"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy exports
+  ansible.builtin.template:
+    src: exports.j2
+    dest: "{{ nfs_conf_path }}/exports"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy hosts.deny
+  ansible.builtin.template:
+    src: hosts.deny.j2
+    dest: "{{ nfs_conf_path }}/hosts.deny"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy hosts.allow
+  ansible.builtin.template:
+    src: hosts.allow.j2
+    dest: "{{ nfs_conf_path }}/hosts.allow"
+    owner: root
+    group: root
+    mode: '0644'

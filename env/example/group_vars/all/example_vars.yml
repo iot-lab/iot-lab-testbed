@@ -1,0 +1,86 @@
+---
+# Example deployment on several hosts: a main host (main-host) and one site
+# (site1: site1-host and its SSH frontend site1-srvssh, nodes m3-1 to m3-3
+# and the Raspberry Pi 4 gateway rpi-pico-1). Copy env/example and conf/example
+# to start an inventory of your own. Overrides of the common variables
+# (common_vars, env/common/group_vars/all/global_vars).
+#
+# No vault here: the secrets are CHANGE_ME placeholders. In a real
+# deployment, move them to an Ansible vault (ansible-vault create
+# env/<name>/group_vars/all/secrets.yml) and remove them from this file.
+
+platform: example
+project_root: "{{ ansible_config_file | dirname | dirname | dirname }}"
+
+dns:
+  domain: example.org
+
+# SSH configuration of the commands run on the controller (rsync, scp to the
+# hosts), conf/example/ansible.cfg uses the same
+iotlab_ssh_config: conf/example/ssh_config
+
+# Keys of the testbed: the files listed in env/example/files/site_keys/README.md,
+# to create there (never commit them)
+site_keys_dir: "{{ project_root }}/env/example/files/site_keys"
+# admin_authorized_keys of the hosts and of the frontend
+shared_files: "{{ site_keys_dir }}"
+
+# The web portal defines the build scripts build:dev and build:prod, not one
+# per platform
+testbed_webportal_build_mode: prod
+
+# Public key of the site manager: put it in ssh_sm_id_rsa.pub (its private
+# key is ssh_sm_private_key below)
+ssh_sm_public_key: "{{ lookup('ansible.builtin.file', site_keys_dir ~ '/ssh_sm_id_rsa.pub') }}"
+# Keys of the gateway images and of the open Linux nodes
+rootfs_images_root_authorized_keys: |
+  {{ lookup('ansible.builtin.file', site_keys_dir ~ '/admin_authorized_keys') }}
+  {{ lookup('ansible.builtin.file', site_keys_dir ~ '/servers_authorized_keys') }}
+rootfs_images_nodes_public_key: "{{ lookup('ansible.builtin.file', site_keys_dir ~ '/ssh_nodes_id_rsa.pub') }}"
+rootfs_images_sshd_keys_archive: "{{ site_keys_dir }}/sshd_gateway_keys.tar.gz.vault"
+release_experiment_authorized_keys: |
+  {{ lookup('ansible.builtin.file', site_keys_dir ~ '/admin_authorized_keys') }}
+  {{ lookup('ansible.builtin.file', site_keys_dir ~ '/servers_authorized_keys') }}
+
+# Secrets (CHANGE_ME placeholders, see above)
+
+# Private keys, multi-line values:
+#   ssh_sm_private_key: |
+#     -----BEGIN OPENSSH PRIVATE KEY-----
+#     ...
+# Private key of the site manager (pair of ssh_sm_id_rsa.pub)
+ssh_sm_private_key: CHANGE_ME
+# Private key of the nodes (pair of ssh_nodes_id_rsa.pub)
+ssh_nodes_private_key: CHANGE_ME
+# Key pair of the web shell of the sites (websocket service): its public key
+# goes in the authorized_keys of the experiment nodes
+# (ssh-keygen -t ed25519 -C websocket-shell)
+websocket_shell_private_key: CHANGE_ME
+websocket_shell_public_key: CHANGE_ME
+# The OAR key pair of the main host is generated on its first deployment; to
+# pin a known pair, set ssh_oar_private_key here.
+
+# Streaming of the measures (testbed manager, streaming proxy): any random
+# string for the token, a Fernet key for the secret key
+# (python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')
+streaming_admin_token: CHANGE_ME
+streaming_secret_key: CHANGE_ME
+
+# Accounts of the PoE switch of the sites (node power), the key of
+# host.switch_type of the site: cisco (and sg350), juniper or tplink
+switch:
+  cisco_user: CHANGE_ME
+  cisco_pwd: CHANGE_ME
+  juniper_pwd: CHANGE_ME
+  tplink_pwd: CHANGE_ME
+
+# Passwords with a DUMMY_ default in common_vars
+kvm:
+  guest_passwd: CHANGE_ME
+oar:
+  oar_passwd: CHANGE_ME
+  oar_ro_passwd: CHANGE_ME
+ldap:
+  admin_passwd: CHANGE_ME
+  webportal_passwd: CHANGE_ME
+  web_passwd: CHANGE_ME

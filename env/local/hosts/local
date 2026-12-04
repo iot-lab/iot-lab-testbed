@@ -1,0 +1,19 @@
+# Local testbed (doc/LOCAL_TESTBED.md): the main server and the site host
+# are this machine. Two inventory hosts keep their variables apart (both
+# have a site_name, services, a compose file). The nodes are added by
+# playbooks/local/setup.yml from conf/local/local.yml.
+[main_host]
+local-main
+
+[local_host]
+local-site
+
+[local:children]
+local_host
+
+[sites:children]
+local_host
+
+[all:vars]
+ansible_connection=local
+ansible_python_interpreter="{{ ansible_playbook_python }}"

@@ -1,0 +1,18 @@
+---
+bind_version: "9.16.6-r0"
+ldap_version: latest
+oar_version: latest
+# Same image name for the Java (1.0) and FastAPI (2.0.0 and later)
+# versions, as the site manager: pin tm_version per environment
+tm_image: fitiotlab/iot-lab-testbed-manager
+tm_version: latest
+# Number of uvicorn worker processes of the testbed-manager
+tm_workers: 4
+# Seconds a worker may stay unresponsive before the uvicorn supervisor kills
+# and respawns it (uvicorn default: 5, too short when a fresh worker has to
+# import the application on a loaded host)
+tm_worker_healthcheck_timeout: 30
+www_version: latest
+prometheus_version: latest
+cadvisor_version: latest
+nginx_version: latest

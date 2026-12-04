@@ -1,0 +1,108 @@
+---
+- name: Remove local testbed-webportal clone directory
+  ansible.builtin.file:
+    path: "{{ testbed_webportal_local_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+- name: Clone testbed-webportal repository
+  ansible.builtin.git:
+    repo: "{{ testbed_webportal_url }}"
+    dest: "{{ testbed_webportal_local_dir }}"
+  delegate_to: localhost
+  become: false
+
+- name: Resolve latest git tag
+  ansible.builtin.shell:
+    cmd: git tag | sort -V | tail -1
+    chdir: "{{ testbed_webportal_local_dir }}"
+  register: testbed_webportal_latest_tag
+  changed_when: false
+  delegate_to: localhost
+  become: false
+  when: testbed_webportal_version in ['last', 'master']
+
+- name: Set resolved version fact
+  ansible.builtin.set_fact:
+    testbed_webportal_resolved_version: >-
+      {{ testbed_webportal_latest_tag.stdout
+         if testbed_webportal_version in ['last', 'master']
+         else testbed_webportal_version }}
+  when: testbed_webportal_version | length > 0
+
+- name: Checkout requested version
+  ansible.builtin.command:
+    cmd: "git checkout {{ testbed_webportal_resolved_version }}"
+    chdir: "{{ testbed_webportal_local_dir }}"
+  changed_when: true
+  delegate_to: localhost
+  become: false
+  when: testbed_webportal_version | length > 0
+
+# The lookup reads the clone on localhost, where the build runs
+- name: Set the Node.js version of the build
+  ansible.builtin.set_fact:
+    testbed_webportal_build_node_version: >-
+      {{ testbed_webportal_node_version
+         or (lookup('ansible.builtin.file', testbed_webportal_local_dir ~ '/.nvmrc', errors='ignore')
+             | default('', true) | trim)
+         or testbed_webportal_default_node_version }}
+
+- name: Build testbed-webportal with Docker
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --user
+      - "{{ lookup('pipe', 'id -u') }}:{{ lookup('pipe', 'id -g') }}"
+      - --volume
+      - "{{ testbed_webportal_local_dir }}:/usr/src/testbed-webportal"
+      - -e
+      - "VUE_APP_IOTLAB_HOST={{ www_server }}"
+      - "node:{{ testbed_webportal_build_node_version }}"
+      - /bin/bash
+      - -c
+      - "cd /usr/src/testbed-webportal && npm install && npm run build:{{ testbed_webportal_build_mode }}"
+  changed_when: true
+  delegate_to: localhost
+  become: false
+
+# The directory is bind mounted in the www container: it must stay the same
+# directory, only its content is replaced (a new directory would not be seen
+# by the container, Apache would answer 403 until it restarts)
+- name: Create testbed-webportal deployment directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/www/testbed-webportal"
+    state: directory
+    mode: "0755"
+
+- name: Remove the previous testbed-webportal files
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ data_root_path }}/www/testbed-webportal"
+      - -mindepth
+      - "1"
+      - -delete
+  changed_when: true
+
+- name: Deploy built testbed-webportal files
+  ansible.builtin.copy:
+    src: "{{ testbed_webportal_local_dir }}/dist/"
+    dest: "{{ data_root_path }}/www/testbed-webportal/"
+    mode: preserve
+
+- name: Deploy .htaccess
+  ansible.builtin.copy:
+    src: htaccess
+    dest: "{{ data_root_path }}/www/testbed-webportal/.htaccess"
+    mode: "0644"
+
+- name: Remove local testbed-webportal clone directory after deploy
+  ansible.builtin.file:
+    path: "{{ testbed_webportal_local_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false

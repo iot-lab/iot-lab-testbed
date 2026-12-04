@@ -1,0 +1,71 @@
+---
+# yocto_distros, yocto_distro_targets, yocto_target_distros,
+# yocto_build_version, yocto_ssh_config and yocto_local_dir are defined in
+# env/common/group_vars/all/yocto_vars.yml. yocto_target_distros (which
+# distro to deploy for each target) can be overridden per site, e.g. in
+# env/<env>/group_vars/<site>.yml -- dict vars are merged
+# (hash_behaviour = merge), so a site only needs to redefine the targets
+# it wants to change.
+yocto_data_images_dir: "/{{ iotlab_partition_name }}/data/images"
+yocto_data_tftp_dir: "/{{ iotlab_partition_name }}/data/tftpd"
+
+# udev_archi_rules (serial udev rules of the gateway images) is defined in
+# env/common/group_vars/all/gateway_rootfs_vars.yml, shared with
+# deploy_rootfs_images.
+
+# Per-target metadata specific to the site image deployment layout.
+# jlink_archive: key of gateway_rootfs_jlink_archives giving the Segger
+# J-Link software of the target (same architecture as its gateway image).
+# Merged with the base yocto_targets (img_dir/kernel_dirs) defined in
+# env/common/group_vars/all/yocto_vars.yml (hash_behaviour = merge).
+yocto_targets:
+  a8:
+    gw_images_all: gateway_images_all
+    gw_img: gateway_image
+    gw_img_link: iotlab-image-gateway-var-som-am35.tar.gz
+    gw_img_pattern: "iotlab-image-gateway-var-som-am35*.tar.gz"
+    open_images_dir: open_a8_images
+    open_img_pattern: "iotlab-image-open-a8*"
+    kernel_path: ""
+    jlink_archive: debian-armhf
+  rpi2:
+    gw_images_all: gateway_images_rpi2_all
+    gw_img: gateway_image_rpi2
+    gw_img_link: iotlab-image-gateway-rpi2-raspberrypi2.tar.gz
+    gw_img_pattern: "iotlab-image-gateway-rpi2-raspberrypi2*.tar.gz"
+    open_images_dir: open_rpi2_images
+    open_img_pattern: "iotlab-image-rpi2-raspberrypi2*"
+    kernel_path: rpi2
+    jlink_archive: debian-armhf
+  rpi3:
+    gw_images_all: gateway_images_rpi3_all
+    gw_img: gateway_image_rpi3
+    gw_img_link: iotlab-image-gateway-rpi3-raspberrypi3.tar.gz
+    gw_img_pattern: "iotlab-image-gateway-rpi3-raspberrypi3*.tar.gz"
+    open_images_dir: open_rpi3_images
+    open_img_pattern: "iotlab-image-rpi3-raspberrypi3*"
+    kernel_path: rpi3
+    jlink_archive: debian-armhf
+  rpi4:
+    gw_images_all: gateway_images_rpi4_all
+    gw_img: gateway_image_rpi4
+    gw_img_link: iotlab-image-gateway-rpi4-raspberrypi4.tar.gz
+    gw_img_pattern: "iotlab-image-gateway-rpi4-raspberrypi4*.tar.gz"
+    open_images_dir: open_rpi4_images
+    open_img_pattern: "iotlab-image-rpi4-raspberrypi4*"
+    kernel_path: rpi4
+    jlink_archive: debian-armhf
+  rpi5:
+    gw_images_all: gateway_images_rpi5_all
+    gw_img: gateway_image_rpi5
+    gw_img_link: iotlab-image-gateway-rpi5-raspberrypi5.tar.gz
+    gw_img_pattern: "iotlab-image-gateway-rpi5-raspberrypi5*.tar.gz"
+    open_images_dir: open_rpi5_images
+    open_img_pattern: "iotlab-image-rpi5-raspberrypi5*"
+    kernel_path: rpi5
+    jlink_archive: debian-arm64
+
+# Directory of the site keys of the testbed (servers_authorized_keys,
+# ssh_nodes_id_rsa.pub, sshd_gateway_keys.tar.gz.vault), in the private
+# inventory area.
+upload_yocto_site_keys_dir: "{{ site_keys_dir }}"

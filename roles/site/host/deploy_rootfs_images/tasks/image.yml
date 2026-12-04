@@ -1,0 +1,173 @@
+---
+# Deploy one image (rootfs_images_item: kind, flavour, platform, tag, and
+# image for the open Linux images: one image per type), in the
+# directories of its kind (rootfs_images_kinds):
+# <kind dir>/<flavour>/<version>/       root filesystem
+# <tftp kind dir>/<flavour>/<version>/  boot files (/boot/iotlab of the image)
+# <kind dir>/<flavour>/<tag>, <tftp kind dir>/<flavour>/<tag> -> <version>
+# A version directory is never modified once complete: gateways may be
+# running from it, it is the lower layer of the open Linux nodes in an
+# experiment.
+
+- name: Set the image kind and reference
+  ansible.builtin.set_fact:
+    rootfs_images_kind: "{{ rootfs_images_kinds[rootfs_images_item.kind] }}"
+    rootfs_images_ref: >-
+      {{ rootfs_images_item.image | default(rootfs_images_kinds[rootfs_images_item.kind].image)
+      }}:{{ rootfs_images_item.tag }}
+
+- name: Pull the image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - pull
+      - --platform
+      - "{{ rootfs_images_item.platform }}"
+      - "{{ rootfs_images_ref }}"
+  register: rootfs_images_pull
+  changed_when: "'Downloaded newer image' in rootfs_images_pull.stdout"
+
+- name: Inspect the image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ rootfs_images_ref }}"
+  register: rootfs_images_inspect
+  changed_when: false
+
+- name: Set the image version
+  ansible.builtin.set_fact:
+    rootfs_images_info: "{{ (rootfs_images_inspect.stdout | from_json)[0] }}"
+    rootfs_images_version: "{{ ((rootfs_images_inspect.stdout | from_json)[0].Id).split(':')[-1][:12] }}"
+
+- name: Set the version directories
+  ansible.builtin.set_fact:
+    rootfs_images_version_dir: "{{ rootfs_images_kind.dir }}/{{ rootfs_images_item.flavour }}/{{ rootfs_images_version }}"
+    rootfs_images_tftp_version_dir: "{{ rootfs_images_kind.tftp_dir }}/{{ rootfs_images_item.flavour }}/{{ rootfs_images_version }}"
+
+- name: Check the image platform
+  ansible.builtin.assert:
+    that:
+      - rootfs_images_info.Os == rootfs_images_item.platform.split('/')[0]
+      - rootfs_images_info.Architecture == rootfs_images_item.platform.split('/')[1]
+    fail_msg: >-
+      {{ rootfs_images_ref }} is {{ rootfs_images_info.Os }}/{{ rootfs_images_info.Architecture }},
+      expected {{ rootfs_images_item.platform }}
+    quiet: true
+
+- name: Check if the version is already deployed
+  ansible.builtin.stat:
+    path: "{{ rootfs_images_version_dir }}/.complete"
+  register: rootfs_images_complete
+
+- name: Unpack the image
+  when: not rootfs_images_complete.stat.exists
+  block:
+    # The container is only created to export its filesystem, never started
+    - name: Export the image filesystem
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          tmp="{{ rootfs_images_version_dir }}.tmp"
+          rm -rf "$tmp"
+          mkdir -p "$tmp"
+          cid=$(docker create --platform "{{ rootfs_images_item.platform }}" "{{ rootfs_images_ref }}" /bin/true)
+          trap 'docker rm -f "$cid" > /dev/null' EXIT
+          docker export "$cid" | tar -C "$tmp" -xpf - --numeric-owner --xattrs --xattrs-include='*'
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remove the files of the container export
+      ansible.builtin.include_tasks: export_fixup.yml
+      vars:
+        rootfs_images_root: "{{ rootfs_images_version_dir }}.tmp"
+
+    - name: Add the site configuration to the root filesystem
+      ansible.builtin.include_tasks: site_layer.yml
+      vars:
+        rootfs_images_root: "{{ rootfs_images_version_dir }}.tmp"
+      when: rootfs_images_kind.site_layer | bool
+
+    # Version of iot-lab-linux-base the image is built on (kernels and
+    # tools), when the image has the label
+    - name: Record the base version of the image
+      ansible.builtin.copy:
+        content: "{{ rootfs_images_info.Config.Labels['org.iot-lab.linux-base.version'] }}\n"
+        dest: "{{ rootfs_images_version_dir }}.tmp/.base-version"
+        mode: "0644"
+      when: "'org.iot-lab.linux-base.version' in (rootfs_images_info.Config.Labels | default({}, true))"
+
+    - name: Mark the root filesystem complete
+      ansible.builtin.copy:
+        content: "{{ rootfs_images_ref }} {{ rootfs_images_info.Id }}\n"
+        dest: "{{ rootfs_images_version_dir }}.tmp/.complete"
+        mode: "0644"
+
+    - name: Install the root filesystem version
+      ansible.builtin.command:
+        argv:
+          - mv
+          - "{{ rootfs_images_version_dir }}.tmp"
+          - "{{ rootfs_images_version_dir }}"
+      changed_when: true
+
+- name: Check if the boot files are deployed
+  ansible.builtin.stat:
+    path: "{{ rootfs_images_tftp_version_dir }}"
+  register: rootfs_images_tftp_version
+
+- name: Copy the boot files to the TFTP directory
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      tmp="{{ rootfs_images_tftp_version_dir }}.tmp"
+      rm -rf "$tmp"
+      cp -a "{{ rootfs_images_version_dir }}/boot/iotlab" "$tmp"
+      mv "$tmp" "{{ rootfs_images_tftp_version_dir }}"
+    executable: /bin/bash
+  when: not rootfs_images_tftp_version.stat.exists
+  changed_when: true
+
+# The image has the boot files of every board type of its platform, except
+# the A8 kernels when its base image (iot-lab-open-linux) was built without
+# them (IOTLAB_YOCTO_DIR)
+- name: List the kernels of the nodes using this image (<type>/<kernel>)
+  ansible.builtin.set_fact:
+    rootfs_images_image_kernels: >-
+      {%- set result = [] -%}
+      {%- set nodes = gateway_rootfs_nodes if rootfs_images_item.kind == 'gateway' else open_linux_rootfs_nodes -%}
+      {%- for node in nodes
+          if node.flavour == rootfs_images_item.flavour and node.tag == rootfs_images_item.tag -%}
+        {%- set _ = result.append(node.target ~ '/' ~ node.kernel) -%}
+      {%- endfor -%}
+      {{ result | unique | list }}
+
+- name: Check the kernels of the nodes using this image
+  ansible.builtin.stat:
+    path: "{{ rootfs_images_tftp_version_dir }}/{{ item }}"
+  loop: "{{ rootfs_images_image_kernels }}"
+  register: rootfs_images_kernels
+
+- name: Fail if a kernel is missing
+  ansible.builtin.fail:
+    msg: >-
+      {{ rootfs_images_ref }} ({{ rootfs_images_item.platform }}) has no
+      {{ item.item }} kernel ({{ item.invocation.module_args.path }}): build
+      the image on a base image with this kernel (A8: iot-lab-open-linux
+      IOTLAB_YOCTO_DIR) or select another tag for these nodes.
+  loop: "{{ rootfs_images_kernels.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists
+
+- name: Point the tag to the version
+  ansible.builtin.file:
+    src: "{{ rootfs_images_version }}"
+    dest: "{{ item }}/{{ rootfs_images_item.flavour }}/{{ rootfs_images_item.tag }}"
+    state: link
+    force: true
+  loop:
+    - "{{ rootfs_images_kind.dir }}"
+    - "{{ rootfs_images_kind.tftp_dir }}"

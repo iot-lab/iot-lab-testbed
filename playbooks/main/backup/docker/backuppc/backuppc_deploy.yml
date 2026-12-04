@@ -1,0 +1,38 @@
+---
+- hosts: main_host
+  become: yes
+  user: root
+  
+  tasks:
+
+    - name: Create backup dir
+      ansible.builtin.file:
+        path: /iotlab/backup
+        owner: root
+        group: root
+        state: directory
+        mode: '0700'
+
+    - name: Create backup data dir
+      ansible.builtin.file:
+        path: /iotlab/backup/data
+        owner: root
+        group: root
+        state: directory
+        mode: '0700'
+
+    - name: Create backup scripts dir
+      ansible.builtin.file:
+        path: /iotlab/backup/scripts
+        owner: root
+        group: root
+        state: directory
+        mode: '0700'
+
+    - name: Copy backup script
+      ansible.builtin.copy:
+        src: files/iotlab/backup/scripts/pre_backup.sh
+        dest: /iotlab/backup/scripts/pre_backup.sh
+        owner: root
+        group: root
+        mode: '0700'

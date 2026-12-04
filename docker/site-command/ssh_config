@@ -1,0 +1,5 @@
+# Switches of the PoE power commands: their host key is accepted at the
+# first connection, then checked (known hosts kept in the state volume)
+Host *
+    StrictHostKeyChecking accept-new
+    UserKnownHostsFile /var/lib/site-command/ssh/known_hosts

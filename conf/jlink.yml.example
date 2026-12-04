@@ -1,0 +1,10 @@
+# Segger J-Link software added to the gateway images when they are unpacked
+# on a site (doc/GATEWAY_ROOTFS.md, Segger J-Link software): the archives
+# downloaded from Segger on this machine, per flavour. Copy this file to
+# conf/jlink.yml (not versioned) and give it to the deployment:
+#
+#   ansible-playbook playbooks/site/deploy_rootfs_images.yml -e target_site=<site> -e @conf/jlink.yml
+#   ansible-playbook playbooks/site/setup_host.yml -l <site>-host --tags upload_yocto -e @conf/jlink.yml
+gateway_rootfs_jlink_archives:
+  debian-armhf: /path/to/JLink_Linux_Vxxx_arm.tgz
+  debian-arm64: /path/to/JLink_Linux_Vxxx_arm64.tgz

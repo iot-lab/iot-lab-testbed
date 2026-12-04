@@ -1,0 +1,3 @@
+data_root: "/{{ iotlab_partition_name }}/data/docker"
+use_iptables: false
+use_ip6tables: false

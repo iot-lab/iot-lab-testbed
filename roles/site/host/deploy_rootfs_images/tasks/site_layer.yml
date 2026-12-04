@@ -1,0 +1,68 @@
+---
+# Site configuration added to an unpacked gateway image
+# (rootfs_images_root): the image itself has no host keys and no authorized
+# keys. Same content as the one upload_yocto adds to the Yocto images. Never
+# used for the open Linux images: they come from users (later), and the
+# paths below would follow their symbolic links on the site host.
+
+- name: Create the root and www-data ssh directories
+  ansible.builtin.file:
+    path: "{{ rootfs_images_root }}/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0700"
+  loop:
+    - {path: root/.ssh, owner: "0"}
+    # www-data is uid/gid 33 in Debian
+    - {path: var/www/.ssh, owner: "33"}
+
+- name: Deploy the authorized keys of root
+  ansible.builtin.copy:
+    content: "{{ rootfs_images_root_authorized_keys }}"
+    dest: "{{ rootfs_images_root }}/root/.ssh/authorized_keys"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Deploy the nodes ssh key (root and www-data)
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ rootfs_images_root }}/{{ item.dest }}"
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {dest: root/.ssh/id_rsa, owner: "0", mode: "0600", content: "{{ ssh_nodes_private_key }}"}
+    - {dest: root/.ssh/id_rsa.pub, owner: "0", mode: "0644",
+       content: "{{ rootfs_images_nodes_public_key | trim }}\n"}
+    - {dest: var/www/.ssh/id_rsa, owner: "33", mode: "0600", content: "{{ ssh_nodes_private_key }}"}
+    - {dest: var/www/.ssh/id_rsa.pub, owner: "33", mode: "0644",
+       content: "{{ rootfs_images_nodes_public_key | trim }}\n"}
+  loop_control:
+    label: "{{ item.dest }}"
+  no_log: true
+
+# Same host keys on every gateway, so that their ssh fingerprints don't
+# change at each reboot (the images have no host keys)
+- name: Deploy the gateway sshd host keys
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cp /tmp/rootfs_images_sshd_keys/sshd_gateway_keys/ssh_host_* "{{ rootfs_images_root }}/etc/ssh/"
+      chown root:root "{{ rootfs_images_root }}"/etc/ssh/ssh_host_*
+      chmod 600 "{{ rootfs_images_root }}"/etc/ssh/ssh_host_*
+      chmod 644 "{{ rootfs_images_root }}"/etc/ssh/ssh_host_*.pub
+    executable: /bin/bash
+  changed_when: true
+
+- name: Deploy the udev serial rules of the site
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/iotlab_serial_udev.rules.j2"
+    dest: "{{ rootfs_images_root }}/etc/udev/rules.d/iotlab-serial.rules"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add the J-Link software of the site
+  ansible.builtin.include_tasks: jlink.yml
