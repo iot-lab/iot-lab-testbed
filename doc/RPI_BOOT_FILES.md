@@ -19,8 +19,16 @@ the root filesystem images ([GATEWAY_ROOTFS.md](GATEWAY_ROOTFS.md)).
 | `files/boot-sd-rpi4/` | Raspberry Pi 4: `bootcode.bin`, `start4x.elf`, `fixup4x.dat`, `config.txt`, `u-boot.bin`, `bcm2711-rpi-4-b.dtb` |
 | `files/bootscr/` | U-Boot scripts: `boot.source.rootfs` and `boot.scr.rootfs` (first stage, installed on every gateway), `boot.scr.rpi2b`, `rpi3b`, `rpi3bplus` (Yocto scripts of the model), and the sources `boot.source.rpi2`, `rpi3`, `rpi3-plus`, `rpi4` |
 
-`update_uboot.yml` of `rpi_gateway` installs `boot-sd` and the script on the
-Raspberry Pi 2 and 3 gateways; it does not touch the Raspberry Pi 4 gateways.
+`update_uboot.yml` of `rpi_gateway` installs the directory of the model
+(`rpi_boot_dirs` in the defaults: `boot-sd` for `rpi2b`, `rpi3b`, `rpi3bplus`,
+`boot-sd-rpi4` for `rpi4` and `rpi4b`, the two spellings of the Raspberry Pi 4
+in the inventories) and `boot.scr` on the SD card of the gateway, with
+`delete: true`: the files of the SD card that are not in the directory are
+removed (the card only holds the boot files, so moving a gateway from the 3
+files to the 4 ones is fine). The Raspberry Pi 4 gets the generic first stage
+script only (`boot.scr.rootfs`, no script of its model: the tasks fail with
+`rpi_gateway_model_script=true`). `check_rpi.yml` checks the firmware files of
+the directory and the script.
 `playbooks/local/sdcard.yml` writes an SD card image from `boot-sd` (Raspberry
 Pi 2 and 3) or `boot-sd-rpi4` (Raspberry Pi 4) for the local testbed
 ([LOCAL_TESTBED.md](LOCAL_TESTBED.md)).
@@ -57,7 +65,7 @@ device tree and the kernel of the model over TFTP (`<model>/<dtb>`,
   (`fdt apply`), and the B+ source sets `lan78xx.macaddr` where the compiled
   B+ script sets `smsc95xx.macaddr`. The compiled scripts are the ones in use.
 - `boot.source.rpi4` has no compiled counterpart in the role: the Raspberry
-  Pi 4 gateways are not managed by `update_uboot.yml`.
+  Pi 4 gateways boot with the generic first stage script.
 
 The generic first stage script of the role, `boot.source.rootfs`, replaces
 them on the gateways booting root filesystem images

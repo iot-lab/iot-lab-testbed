@@ -4,6 +4,16 @@
     msg: "{{ inventory_hostname }} has gw_detail='{{ gw_detail }}', expected one of {{ rpi_models.keys() | list }}"
   when: gw_detail not in rpi_models
 
+- name: Check the script of the model of the gateway exists
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }} ({{ gw_detail }}) has no boot.scr of its model,
+      only the generic first stage script (boot.scr.rootfs): do not set
+      rpi_gateway_model_script=true for a Raspberry Pi 4
+  when:
+    - not rpi_gateway_generic_script | bool
+    - gw_detail in rpi_generic_script_only
+
 - name: Mount SD-card
   ansible.posix.mount:
     src: /dev/mmcblk0p1
@@ -13,9 +23,9 @@
     opts: defaults,sync,noauto
   become: true
 
-- name: Upload uboot common files
+- name: Upload the boot files of {{ rpi_boot_dirs[gw_detail] }}
   ansible.posix.synchronize:
-    src: boot-sd/
+    src: "{{ rpi_boot_dirs[gw_detail] }}/"
     dest: /media/card
     mode: push
     delete: true

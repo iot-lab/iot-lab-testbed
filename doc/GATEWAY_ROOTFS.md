@@ -328,6 +328,10 @@ ansible-playbook playbooks/nodes/uboot/rpi/update_uboot_rpi.yml -l <node fqdn>
 ansible-playbook playbooks/nodes/uboot/rpi/check_rpi.yml -l <node fqdn>
 ```
 
+The Raspberry Pi 4 (`gw_detail: rpi4` or `rpi4b`) gets the boot files of
+`files/boot-sd-rpi4` and only the generic script, see
+[RPI_BOOT_FILES.md](RPI_BOOT_FILES.md).
+
 `rpi_gateway` installs `boot.scr.rootfs` on every gateway, Yocto or image:
 afterwards the gateway switches without touching its SD card. This runs on
 the gateway, so before rebooting it on the image. `-e

@@ -4,6 +4,16 @@
     msg: "{{ inventory_hostname }} has gw_detail='{{ gw_detail }}', expected one of {{ rpi_models.keys() | list }}"
   when: gw_detail not in rpi_models
 
+- name: Check the script of the model of the gateway exists
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }} ({{ gw_detail }}) has no boot.scr of its model,
+      only the generic first stage script (boot.scr.rootfs): do not set
+      rpi_gateway_model_script=true for a Raspberry Pi 4
+  when:
+    - not rpi_gateway_generic_script | bool
+    - gw_detail in rpi_generic_script_only
+
 - name: Read hardware model from devicetree
   ansible.builtin.shell:
     cmd: cat /sys/firmware/devicetree/base/model | tr -d '\0'
@@ -28,6 +38,21 @@
     state: mounted
     opts: defaults,sync,noauto
   become: true
+
+- name: Read the files of the SD card
+  ansible.builtin.command:
+    cmd: find /media/card -maxdepth 1 -type f -printf '%f\n'
+  register: sd_files
+  changed_when: false
+
+- name: Assert the boot files of the model are on the SD card
+  ansible.builtin.assert:
+    that: rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: missing on the SD card
+      {{ rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) }}
+      (files/{{ rpi_boot_dirs[gw_detail] }})
+    success_msg: "{{ inventory_hostname }}: boot files of {{ rpi_boot_dirs[gw_detail] }} on the SD card"
 
 - name: Read boot.scr content
   ansible.builtin.shell:

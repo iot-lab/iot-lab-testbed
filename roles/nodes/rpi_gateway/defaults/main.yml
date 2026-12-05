@@ -4,6 +4,37 @@ rpi_models:
   rpi3b: 'Raspberry Pi 3 Model B'
   rpi3bplus: 'Raspberry Pi 3 Model B+'
   rpi4b: 'Raspberry Pi 4 Model B Rev 1.2'
+  # gw_detail of the Raspberry Pi 4 in the inventories (nodes-properties.yml)
+  rpi4: 'Raspberry Pi 4 Model B Rev 1.2'
+
+# Directory of files/ holding the SD card boot files of every gw_detail
+# (doc/RPI_BOOT_FILES.md)
+rpi_boot_dirs:
+  rpi2b: boot-sd
+  rpi3b: boot-sd
+  rpi3bplus: boot-sd
+  rpi4b: boot-sd-rpi4
+  rpi4: boot-sd-rpi4
+
+# Firmware files the SD card must hold, by boot directory (check.yml)
+rpi_boot_firmware_files:
+  boot-sd:
+    - bootcode.bin
+    - start_x.elf
+    - fixup_x.dat
+    - u-boot.bin
+  boot-sd-rpi4:
+    - bootcode.bin
+    - start4x.elf
+    - fixup4x.dat
+    - u-boot.bin
+    - bcm2711-rpi-4-b.dtb
+
+# gw_detail of the Raspberry Pi 4: no script of their model (their only
+# script is the generic first stage), see rpi_gateway_generic_script
+rpi_generic_script_only:
+  - rpi4
+  - rpi4b
 
 rpi_boot_assertions:
   rpi2b:
@@ -32,7 +63,8 @@ rpi_gateway_rootfs: >-
 # Every gateway gets the generic first stage script: the Yocto gateways too,
 # their second stage comes from the TFTP directory of their type
 # (upload_yocto, setup_nodes). true: the Yocto gateways get the script of their
-# model instead (rpi_boot_assertions, files/bootscr/boot.scr.<gw_detail>), the
+# model instead (rpi_boot_assertions, files/bootscr/boot.scr.<gw_detail>; not for the
+# Raspberry Pi 4, rpi_generic_script_only), the
 # boot of the sites before the second stage of the Yocto images (rollback).
 rpi_gateway_model_script: false
 rpi_gateway_generic_script: "{{ rpi_gateway_rootfs | bool or not rpi_gateway_model_script | bool }}"
