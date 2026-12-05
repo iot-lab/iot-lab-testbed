@@ -325,6 +325,12 @@ generic first stage), before its first boot on an image:
 
 ```bash
 ansible-playbook playbooks/nodes/uboot/rpi/update_uboot_rpi.yml -l <node fqdn>
+```
+
+`update_uboot_rpi.yml` writes the card, then checks it. `check_rpi.yml`
+only checks (it mounts the card and writes nothing):
+
+```bash
 ansible-playbook playbooks/nodes/uboot/rpi/check_rpi.yml -l <node fqdn>
 ```
 

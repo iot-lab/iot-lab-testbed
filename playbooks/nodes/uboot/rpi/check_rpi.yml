@@ -1,9 +1,13 @@
+# Check the SD card of the Raspberry Pi gateways (model, boot files,
+# boot.scr), read only: the card is mounted and unmounted, nothing written
 - hosts: nodes
   user: root
   gather_facts: false
   any_errors_fatal: false
   vars:
     gw_detail: "{{ hostvars[ansible_host]['node_properties']['gw_detail'] }}"
-  roles:
-    - role: nodes/rpi_gateway
-      tags: check
+  tasks:
+    - name: Check the SD card
+      ansible.builtin.include_role:
+        name: nodes/rpi_gateway
+        tasks_from: check

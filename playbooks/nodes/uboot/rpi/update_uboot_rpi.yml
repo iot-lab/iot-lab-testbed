@@ -1,3 +1,5 @@
+# Write the boot files and boot.scr on the SD card of the Raspberry Pi
+# gateways, then check the result (check_rpi.yml)
 - hosts: nodes
   user: root
   gather_facts: false
@@ -5,6 +7,13 @@
   strategy: free
   vars:
     gw_detail: "{{ hostvars[ansible_host]['node_properties']['gw_detail'] }}"
-  roles:
-    - role: nodes/rpi_gateway
-      tags: update
+  tasks:
+    - name: Update the SD card
+      ansible.builtin.include_role:
+        name: nodes/rpi_gateway
+        tasks_from: update_uboot
+
+    - name: Check the SD card
+      ansible.builtin.include_role:
+        name: nodes/rpi_gateway
+        tasks_from: check
