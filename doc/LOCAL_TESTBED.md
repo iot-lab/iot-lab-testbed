@@ -108,11 +108,9 @@ partition: firmware, `config.txt`, `u-boot.bin`, and
 which loads `<node address>/boot.scr` from the TFTP server) and prints
 the `dd` command; it never writes to a device. Needs `mkfs.fat`
 (dosfstools), `mcopy` (mtools) and `sfdisk`, no root. Boot files:
-`roles/nodes/rpi_gateway/files/boot-sd` (Raspberry Pi 2 and 3, the ones of
-the testbed), `../iot-lab-uboot-rpi/boot-sd-rpi4` with its `u-boot.bin`
-built as in the README of
-[iot-lab-uboot-rpi](https://github.com/iot-lab/iot-lab-uboot-rpi)
-(Raspberry Pi 4), or
+`roles/nodes/rpi_gateway/files/boot-sd` (Raspberry Pi 2 and 3) and
+`roles/nodes/rpi_gateway/files/boot-sd-rpi4` (Raspberry Pi 4), the ones of
+the testbed ([RPI_BOOT_FILES.md](RPI_BOOT_FILES.md)), or
 `-e sdcard_boot_dir=<directory>`.
 
 ### PoE switch

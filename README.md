@@ -248,6 +248,7 @@ the license text is in [LICENSES/](LICENSES/Apache-2.0.txt).
 | [doc/RESOURCES_NETWORK_SITE.md](doc/RESOURCES_NETWORK_SITE.md) | Testbed resources network addressing |
 | [doc/SWITCH.md](doc/SWITCH.md) | Starting, stopping and rebooting nodes (PoE) |
 | [doc/GATEWAY_ROOTFS.md](doc/GATEWAY_ROOTFS.md) | Gateway root filesystem images |
+| [doc/RPI_BOOT_FILES.md](doc/RPI_BOOT_FILES.md) | SD card boot files of the Raspberry Pi gateways, build of U-Boot |
 | [doc/OPEN_LINUX_ROOTFS.md](doc/OPEN_LINUX_ROOTFS.md) | Open Linux root filesystem images, nodes without gateway |
 | [doc/STREAMING.md](doc/STREAMING.md) | Streaming of the measures |
 | [doc/WEB_SHELL.md](doc/WEB_SHELL.md) | Web shell of the open Linux nodes |

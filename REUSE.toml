@@ -7,3 +7,39 @@ path = "**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Inria"
 SPDX-License-Identifier = "Apache-2.0"
+
+# Boot files of the Raspberry Pi gateways (SD card of the Raspberry Pi 2, 3
+# and 4): binaries distributed as they are, each under the license of its
+# upstream project (doc/RPI_BOOT_FILES.md).
+
+# VideoCore firmware of the Raspberry Pi, text of LICENCE.broadcom
+[[annotations]]
+path = [
+    "roles/nodes/rpi_gateway/files/boot-sd/bootcode.bin",
+    "roles/nodes/rpi_gateway/files/boot-sd/fixup*.dat",
+    "roles/nodes/rpi_gateway/files/boot-sd/start*.elf",
+    "roles/nodes/rpi_gateway/files/boot-sd-rpi4/bootcode.bin",
+    "roles/nodes/rpi_gateway/files/boot-sd-rpi4/fixup*.dat",
+    "roles/nodes/rpi_gateway/files/boot-sd-rpi4/start*.elf",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2006 Broadcom Corporation", "2015 Raspberry Pi (Trading) Ltd"]
+SPDX-License-Identifier = "LicenseRef-Broadcom-RPi"
+
+# U-Boot builds
+[[annotations]]
+path = [
+    "roles/nodes/rpi_gateway/files/boot-sd/u-boot.bin",
+    "roles/nodes/rpi_gateway/files/boot-sd-rpi4/u-boot.bin",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "The U-Boot contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# Device tree of the Raspberry Pi 4 built from the Linux kernel sources
+# (SPDX-License-Identifier: GPL-2.0 in bcm2711-rpi-4-b.dts)
+[[annotations]]
+path = "roles/nodes/rpi_gateway/files/boot-sd-rpi4/bcm2711-rpi-4-b.dtb"
+precedence = "closest"
+SPDX-FileCopyrightText = "The Linux kernel contributors"
+SPDX-License-Identifier = "GPL-2.0-only"

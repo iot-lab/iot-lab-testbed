@@ -1,0 +1,22 @@
+# Enable UART
+enable_uart=1
+# NOTE: no dtoverlay=pi3-miniuart-bt here on purpose -- it needs the local
+# .dtb (see below) to apply onto, and even with one present, leaving it out
+# is simplest: the console already lands on the default mini-UART
+# (GPIO14/15) whose clock enable_uart=1 stabilizes, which is good enough for
+# a debug console (confirmed on RPi3/RPi3 B+; not yet hardware-tested on
+# RPi4, but same firmware family and same reasoning applies). Disable the
+# onboard Bluetooth chip outright instead (we don't use it, and its driver
+# otherwise logs harmless but noisy HCI reset timeouts at boot):
+dtoverlay=disable-bt
+# Enable camera/display firmware variant (selects start4x.elf/fixup4x.dat)
+start_x=1
+# Reserve enough GPU memory for the camera capture pipeline (raspicam/mjpg-streamer)
+gpu_mem=128
+
+# Load U-Boot instead of a Linux kernel image: U-Boot then fetches the real
+# kernel/dtb over TFTP and boots the rootfs over NFS (see boot.source.rpi4).
+kernel=u-boot.bin
+# Newer Raspberry Pi firmware refuses to load a non-kernel image unless told
+# to skip its sanity check.
+os_check=0
