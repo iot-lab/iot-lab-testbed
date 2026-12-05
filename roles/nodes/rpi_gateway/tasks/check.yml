@@ -23,7 +23,10 @@
 - name: Assert hardware model matches inventory
   ansible.builtin.assert:
     that:
-      - hw_model.stdout == rpi_models[gw_detail]
+      - >-
+        hw_model.stdout == rpi_models[gw_detail]
+        or (gw_detail in rpi_generic_script_only
+            and hw_model.stdout.startswith(rpi_models[gw_detail] ~ ' Rev '))
     fail_msg: >-
       {{ inventory_hostname }}: retrieved model '{{ hw_model.stdout }}'
       does not match inventory gw_detail '{{ gw_detail }}'

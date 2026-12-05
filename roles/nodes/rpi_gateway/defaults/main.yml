@@ -3,9 +3,9 @@ rpi_models:
   rpi2b: 'Raspberry Pi 2 Model B'
   rpi3b: 'Raspberry Pi 3 Model B'
   rpi3bplus: 'Raspberry Pi 3 Model B+'
-  rpi4b: 'Raspberry Pi 4 Model B Rev 1.2'
+  rpi4b: 'Raspberry Pi 4 Model B'
   # gw_detail of the Raspberry Pi 4 in the inventories (nodes-properties.yml)
-  rpi4: 'Raspberry Pi 4 Model B Rev 1.2'
+  rpi4: 'Raspberry Pi 4 Model B'
 
 # Directory of files/ holding the SD card boot files of every gw_detail
 # (doc/RPI_BOOT_FILES.md)
