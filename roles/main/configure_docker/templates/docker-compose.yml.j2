@@ -105,9 +105,8 @@ services:
       - "{{ tm_workers }}"
       - --timeout-worker-healthcheck
       - "{{ tm_worker_healthcheck_timeout }}"
+      # trusted proxies: FORWARDED_ALLOW_IPS of testbed-manager.env
       - --proxy-headers
-      - --forwarded-allow-ips
-      - "*"
     env_file:
       - {{ conf_root_path }}/testbed-manager/conf/testbed-manager.env
     volumes:

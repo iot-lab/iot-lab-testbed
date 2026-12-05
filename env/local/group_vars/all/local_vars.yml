@@ -112,6 +112,7 @@ oar:
 ssh_sm_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_sm') }}"
 ssh_sm_public_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_sm.pub') }}"
 ssh_nodes_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_nodes') }}"
+tm_jwt_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/jwt_private_key.pem') }}"
 
 # Gateway images: the local keys only, never the IoT-LAB admin and servers
 # keys of the repository

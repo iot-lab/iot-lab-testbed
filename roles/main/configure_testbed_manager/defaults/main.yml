@@ -1,0 +1,14 @@
+---
+# Signing key of the API tokens and of the session cookie: PEM of an EC P-256
+# private key, in the vault of the environment
+# (openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256).
+# Empty: tokens disabled, HTTP Basic only.
+tm_jwt_private_key: ""
+# Identifier of the key in the tokens (change it with the key)
+tm_jwt_key_id: "1"
+# Proxies trusted by the testbed manager for X-Forwarded-For and
+# X-Forwarded-Proto: the www container (Apache) of the main host. Without
+# it every request comes from the proxy (one rate limit for all the users)
+# and the scheme of the request is not known. No www container (local
+# testbed): only the loopback.
+tm_forwarded_allow_ips: "{{ (services | default({})).srvwww | default('127.0.0.1') }}"

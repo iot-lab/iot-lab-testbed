@@ -26,6 +26,13 @@ Restore a backup to the new main server (uploads data from your local machine):
 ansible-playbook playbooks/main/backup/docker/backup_restore.yml -l new-main-host
 ```
 
+The tokens of the users are files of the experiments directory
+(`<login>/.iotlab-tokens.json`, with a `.lock` sidecar). A restore of a
+backup brings back the tokens revoked since: after the restore, remove
+`*/.iotlab-tokens.json` and `*/.iotlab-tokens.json.lock` from the restored
+homes (`/iotlab/data/testbed-manager/experiments`); the users create their
+tokens again.
+
 ## Site Frontend Snapshot (srvssh)
 
 `playbooks/site/backup/snapshot_create.yml` takes a rollback point for a site

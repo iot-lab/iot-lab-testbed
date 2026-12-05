@@ -5,6 +5,12 @@ NameVirtualHost *:443
 		# Proxy for server REST (Restlet)
 		ProxyPass /rest http://testbed-manager-old:8080/rest
                 ProxyPassReverse /rest http://testbed-manager-old:8080/rest
+                # The API compares the Origin of a session request with its own
+                # scheme and host: keep the Host and tell the scheme
+                <Location /api>
+                        ProxyPreserveHost On
+                        RequestHeader set X-Forwarded-Proto "https"
+                </Location>
                 ProxyPass /api http://testbed-manager:8081/api
                 ProxyPassReverse /api http://testbed-manager:8081/api
                 # Proxy for legacy Wordpress

@@ -84,6 +84,21 @@ The keys of the testbed (administrators, site manager, nodes) are files of
 `site_keys_dir`: create them first, as described in
 [env/example/files/site_keys/README.md](../env/example/files/site_keys/README.md).
 
+## Token authentication of the API
+
+The testbed manager signs the API tokens and the session cookie of the web
+portal with `tm_jwt_private_key` (secret, in the vault of the environment):
+the PEM of an EC P-256 key, generated with
+`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`. Empty, the
+tokens are disabled and the API accepts HTTP Basic only. `tm_jwt_key_id`
+names the key (change it with the key). `tm_forwarded_allow_ips` (default:
+the address of the www container) is the proxy trusted for the client
+address and scheme; without it every request seems to come from Apache.
+
+The access log of the testbed manager records `<login> <scheme>` with scheme
+`basic`, `basic-token`, `bearer` or `cookie`: to count who still uses
+passwords, keep the non-401 lines only.
+
 ## Bootstrap SSH admin access
 
 Run the `bootstrap_admin_ssh` playbook against the new server. This playbook connects on port 22 (fresh install default), deploys the admin authorized keys, and reconfigures SSH to use port 2222.

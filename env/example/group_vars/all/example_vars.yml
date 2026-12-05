@@ -66,6 +66,11 @@ websocket_shell_public_key: CHANGE_ME
 streaming_admin_token: CHANGE_ME
 streaming_secret_key: CHANGE_ME
 
+# Signing key of the API tokens (testbed manager): PEM of an EC P-256 key,
+# empty to disable the tokens
+# (openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)
+tm_jwt_private_key: CHANGE_ME
+
 # Accounts of the PoE switch of the sites (node power), the key of
 # host.switch_type of the site: cisco (and sg350), juniper or tplink
 switch:
