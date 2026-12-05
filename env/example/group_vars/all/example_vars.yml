@@ -70,6 +70,8 @@ streaming_secret_key: CHANGE_ME
 # empty to disable the tokens
 # (openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)
 tm_jwt_private_key: CHANGE_ME
+# Identifier of the key in the tokens: change it with the key
+tm_jwt_key_id: "1"
 
 # Accounts of the PoE switch of the sites (node power), the key of
 # host.switch_type of the site: cisco (and sg350), juniper or tplink

@@ -99,6 +99,24 @@ The access log of the testbed manager records `<login> <scheme>` with scheme
 `basic`, `basic-token`, `bearer` or `cookie`: to count who still uses
 passwords, keep the non-401 lines only.
 
+A password changed through the testbed manager (`/api`) revokes the tokens
+and sessions of the user. A password changed elsewhere (the Java `/rest` API
+until its shutdown, the LDAP tools) does not: remove
+`<experiments>/<login>/.iotlab-tokens.json` by hand (experiments directory:
+`/iotlab/data/testbed-manager/experiments`).
+
+Deployment order of the token authentication:
+
+1. the signing key in the vault of the environment (`tm_jwt_private_key`),
+   then the testbed manager (its environment file and the headers of the
+   Apache proxy, role `configure_www`);
+2. the streaming proxy;
+3. the web portal, last: it logs in with the session cookie only and has no
+   fallback when the testbed manager has no key.
+
+A rollback of the testbed manager to a version without tokens means a
+rollback of the web portal too.
+
 ## Bootstrap SSH admin access
 
 Run the `bootstrap_admin_ssh` playbook against the new server. This playbook connects on port 22 (fresh install default), deploys the admin authorized keys, and reconfigures SSH to use port 2222.

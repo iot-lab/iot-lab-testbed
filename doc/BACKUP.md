@@ -33,6 +33,11 @@ backup brings back the tokens revoked since: after the restore, remove
 homes (`/iotlab/data/testbed-manager/experiments`); the users create their
 tokens again.
 
+A password changed outside the API of the testbed manager (the Java `/rest`
+API until its shutdown, the LDAP tools) does not revoke the tokens of the
+user: remove `<login>/.iotlab-tokens.json` of the experiments directory by
+hand (`/iotlab/data/testbed-manager/experiments/<login>/.iotlab-tokens.json`).
+
 ## Site Frontend Snapshot (srvssh)
 
 `playbooks/site/backup/snapshot_create.yml` takes a rollback point for a site
