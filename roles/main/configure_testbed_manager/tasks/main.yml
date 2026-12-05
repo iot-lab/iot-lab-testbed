@@ -57,6 +57,8 @@
     src: testbed-manager.env.j2
     dest: "{{ conf_root_path }}/testbed-manager/conf/testbed-manager.env"
     mode: "0600"
+    # the file holds secrets (signing key): never in a --diff
+    diff: false
   vars:
     people_dn: "{{ ldap.people_dn }}"
     group_dn: "{{ ldap.group_dn }}"
