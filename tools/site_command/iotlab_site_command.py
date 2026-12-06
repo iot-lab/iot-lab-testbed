@@ -7,7 +7,7 @@ the authorized_keys of root with restrict,command=. The command comes from
 SSH_ORIGINAL_COMMAND:
 
     on|off|cycle <node>                          iotlab-node-power
-    user-image pull <user> <exp_id> <flavour> <reference>  iotlab-user-image
+    user-image pull <user> <exp_id> <flavour> <reference> [<max size>]  iotlab-user-image
 
     ssh -p 2222 root@<site host> cycle jetson-nano-1
     ssh -p 2222 root@<site host> user-image pull jdoe 4242 jetson-orin docker.io/jdoe/image:1
@@ -53,7 +53,7 @@ def command_argv(ssh_command: Optional[str]) -> list[str]:
         raise ValueError(USAGE) from None
     if len(args) == 2 and args[0] in POWER_ACTIONS:
         return [NODE_POWER, *args]
-    if len(args) == 6 and args[:2] == ["user-image", "pull"]:
+    if len(args) in (6, 7) and args[:2] == ["user-image", "pull"]:
         return [USER_IMAGE, *args[1:]]
     raise ValueError(USAGE)
 

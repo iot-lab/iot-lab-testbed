@@ -879,8 +879,8 @@ Linux image of the node type and pushed to a registry, e.g.
 
 In place, on the site:
 
-- `iotlab-user-image pull <user> <exp_id> <flavour> <reference>` (site
-  host, root, `tools/user_image`, role `install_user_image`):
+- `iotlab-user-image pull <user> <exp_id> <flavour> <reference> [<max size>]`
+  (site host, root, `tools/user_image`, role `install_user_image`):
   1. reads the size of the image for the platform of the flavour in the
      registry (`docker manifest inspect --verbose`, compressed layers),
      before pulling it;
@@ -908,7 +908,9 @@ In place, on the site:
 - Checks: registry in `install_user_image_registries` (`docker.io` by
   default), download size (`install_user_image_max_download_size`, 4 GiB,
   exit 3), platform, unpacked size (`install_user_image_max_size`, 8 GiB,
-  exit 3), label `org.iot-lab.linux-base.version` present (built on an
+  or the `<max size>` argument in bytes when lower: `MAX_USER_IMAGE_SIZE`
+  of the site manager, 6 GB by default; exit 3, "image too large: <size>
+  bytes, at most <max>" on stderr), label `org.iot-lab.linux-base.version` present (built on an
   IoT-LAB image).
 - The images are untrusted: unpacked from `docker export` by GNU tar (no
   writes through the links of the archive), no site layer, the files Docker
@@ -947,13 +949,16 @@ and iot-lab-site-manager):
    the nodes of the site;
 3. the site manager pulls each image once per flavour on the site host
    (`ssh -p 2222 root@<site host> user-image pull <user> <exp_id> <flavour>
-   <reference>`, `iotlab-site-command`), the flavour of an archi from
+   <reference> <max size>`, `iotlab-site-command`; deploy
+   `install_user_image` and `site_command` before a site manager that passes
+   `<max size>`: an older site host refuses the command, exit 2), the flavour of an archi from
    `USER_IMAGE_FLAVOURS` (`configure_sm_user_image_flavours`: every type of
    `open_linux_rootfs_targets`, A8, Raspberry Pi, Jetson);
 4. the nodes booting the image get its path for `start.py` and `stop.py`
    (saved with the experiment); the others boot their default image: archi
-   without flavour, image too large (exit 3), refused or failed pull. The
-   user finds why in `~/.iot-lab/<exp_id>/log/user-image.log`.
+   without flavour, image too large (exit 3: "<node>: image <reference> too
+   large (<size>, at most <max>), default image used"), refused or failed
+   pull. The user finds why in `~/.iot-lab/<exp_id>/log/user-image.log`.
 
 Not done yet (plans in `/work/iot-lab/plans`):
 

@@ -3,7 +3,7 @@
 Pull and unpack the open Linux image of a user, on the site host
 (doc/OPEN_LINUX_ROOTFS.md, User images).
 
-    iotlab-user-image pull <user> <exp_id> <flavour> <image reference>
+    iotlab-user-image pull <user> <exp_id> <flavour> <image reference> [<max size>]
 
 <image reference> is an OCI image reference, e.g.
 docker.io/<namespace>/<image>:<tag> or <namespace>/<image>@sha256:<digest>
@@ -16,8 +16,12 @@ characters of the image ID), the directory start.py takes as the root
 filesystem of the nodes of the experiment, removed by stop.py at its end.
 The path as seen in the nfs container is printed on stdout.
 
+<max size> (bytes, the max_user_image_size of the site manager) lowers the
+max_size of the configuration for this pull, never raises it.
+
 Exit status: 0 the path printed, 1 image refused or failure, 2 usage,
-3 image too large: the nodes boot the default image of the site.
+3 image too large: the nodes boot the default image of the site. The last
+line of stderr says why ("image too large: <size> bytes, at most <max>").
 
     iotlab-user-image gc
 
@@ -79,7 +83,7 @@ DEFAULT_REGISTRY = "docker.io"
 
 LOGGER = logging.getLogger("iotlab-user-image")
 
-USAGE = ("usage: {0} pull <user> <exp_id> <flavour> <image reference>\n"
+USAGE = ("usage: {0} pull <user> <exp_id> <flavour> <image reference> [<max size>]\n"
          "       {0} gc")
 CACHE_FILE = ".docker-cache.json"
 CACHE_MAX_IMAGES = 20
@@ -92,6 +96,7 @@ EXIT_TOO_LARGE = 3
 
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 EXP_ID_RE = re.compile(r"^[0-9]{1,10}$")
+MAX_SIZE_RE = re.compile(r"^[1-9][0-9]{0,19}$")
 FLAVOUR_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 # [registry/]path[:tag][@sha256:digest], lower case path components
 REGISTRY_RE = r"(?:[a-z0-9.-]+(?::[0-9]+)?/)?"
@@ -575,16 +580,20 @@ def main(argv: list[str]) -> int:
             return 1
         run_gc(config)
         return 0
-    if len(argv) != 6 or argv[1] != "pull":
+    if (len(argv) not in (6, 7) or argv[1] != "pull"
+            or (len(argv) == 7 and not MAX_SIZE_RE.match(argv[6]))):
         print(USAGE.format(os.path.basename(argv[0])), file=sys.stderr)
         return 2
     setup_logging()
-    _, _, user, exp_id, flavour, reference = argv
+    user, exp_id, flavour, reference = argv[2:6]
     try:
         config = load_config()
     except (OSError, ValueError, KeyError) as err:
         LOGGER.error("%s: %s refused: %s", user, reference, err)
         return 1
+    if len(argv) == 7:
+        # the limit of the site manager, never above the one of the site
+        config["max_size"] = min(config["max_size"], int(argv[6]))
     try:
         version_dir = pull(user, exp_id, flavour, reference, config)
     except ImageTooLarge as err:

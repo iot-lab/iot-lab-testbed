@@ -155,6 +155,48 @@ def test_main_too_large(tmp_path: Path, docker: FakeDocker, monkeypatch: pytest.
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize("max_size, expected", [("99", 99), ("1000", 1000), ("5000", 1000)])
+def test_main_max_size(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+                       max_size: str, expected: int) -> None:
+    """The max size argument lowers the one of the configuration (1000),
+    never raises it"""
+    pulls: list[dict] = []
+
+    def pull(user: str, exp_id: str, flavour: str, reference: str, config: dict) -> str:
+        pulls.append(config)
+        return "/iotlab/data/user-images/jdoe/4242/jetson-orin/abababababab"
+
+    monkeypatch.setattr(tool, "load_config", lambda: dict(CONFIG))
+    monkeypatch.setattr(tool, "pull", pull)
+    monkeypatch.setattr(tool, "run_gc", lambda config: None)
+    assert tool.main(["iotlab-user-image", "pull", "jdoe", "4242", "jetson-orin",
+                      "jdoe/image:1", max_size]) == 0
+    assert pulls[0]["max_size"] == expected
+    assert capsys.readouterr().out == "/iotlab/user-images/jdoe/4242/jetson-orin/abababababab\n"
+
+
+def test_main_max_size_too_large(docker: FakeDocker,
+                                 monkeypatch: pytest.MonkeyPatch,
+                                 capsys: pytest.CaptureFixture[str]) -> None:
+    """An image of 100 bytes above the max size: exit 3, the sizes on
+    stderr"""
+    monkeypatch.setattr(tool, "load_config", lambda: dict(CONFIG))
+    monkeypatch.setattr(tool, "run_gc", lambda config: None)
+    assert tool.main(["iotlab-user-image", "pull", "jdoe", "4242", "jetson-orin",
+                      "jdoe/image:1", "99"]) == tool.EXIT_TOO_LARGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "image too large: 100 bytes, at most 99" in captured.err
+
+
+@pytest.mark.parametrize("max_size", ["0", "-1", "6G", "1" * 21])
+def test_main_max_size_invalid(capsys: pytest.CaptureFixture[str], max_size: str) -> None:
+    """An invalid max size: usage, exit 2"""
+    assert tool.main(["iotlab-user-image", "pull", "jdoe", "4242", "jetson-orin",
+                      "jdoe/image:1", max_size]) == 2
+    assert "usage: iotlab-user-image pull" in capsys.readouterr().err
+
+
 def test_export_fixup_etc_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """/etc as a link is refused, the link target is not touched"""
     outside = tmp_path / "outside"

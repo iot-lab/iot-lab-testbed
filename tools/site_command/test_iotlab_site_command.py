@@ -37,6 +37,16 @@ def test_user_image(monkeypatch: pytest.MonkeyPatch, execs: list) -> None:
                            "jetson-orin", "jdoe/image:1"]
 
 
+def test_user_image_max_size(monkeypatch: pytest.MonkeyPatch, execs: list) -> None:
+    """User image pull with the max size of the site manager, checked by
+    iotlab-user-image"""
+    monkeypatch.setenv("SSH_ORIGINAL_COMMAND",
+                       "user-image pull jdoe 4242 jetson-orin jdoe/image:1 6000000000")
+    iotlab_site_command.main()
+    assert execs[0][0] == [iotlab_site_command.USER_IMAGE, "pull", "jdoe", "4242",
+                           "jetson-orin", "jdoe/image:1", "6000000000"]
+
+
 @pytest.mark.parametrize("command", ["check", "cycle", "cycle a b", "user-image pull jdoe jetson-orin jdoe/image:1",
                                      "sh -c id", "cycle 'unterminated"])
 def test_refused(monkeypatch: pytest.MonkeyPatch, execs: list,
