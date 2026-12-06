@@ -284,15 +284,16 @@ experiment). At most 2 distros per site.
 
 - `open_linux_rootfs_image`: image name,
   `fitiotlab/iot-lab-open-linux-iotlab`
-- `open_linux_rootfs_tags`: tag per node type; by default the Jetson nodes
-  (`jetson-nano`, `jetson-orin`) boot `1.0.5`. For the open A8 and
+- `open_linux_rootfs_tags`: tag per node type; by default every
+  type (`a8`, `rpi3`, `jetson-nano`, `jetson-orin`) has `1.0.5`, pulled on
+  the sites having nodes of the type. For the open A8 and
   Raspberry Pi 3 the tag offers the image (`oci`), it no longer makes it
   the default (`open_linux_default_images`)
 - `open_linux_rootfs_targets`: inventory group, platform, flavour (directory
   of the base image family) and bootloader of each node type (`a8`:
   `node_a8`, `linux/arm/v7`, `debian-armhf`, `uboot-nand`; `rpi3`:
-  `node_rpi3`, `linux/arm/v7`, `debian-armhf`, `uboot-sd-legacy`, no tag by
-  default)
+  `node_rpi3`, `linux/arm/v7`, `debian-armhf`, `uboot-sd-legacy`, same image
+  as the A8)
 - `open_linux_rootfs_mode`: `overlay` or `copy`; with `copy`, the copies
   of the nodes (2.3 GB each for the official image) count in the disk of
   the experiment
