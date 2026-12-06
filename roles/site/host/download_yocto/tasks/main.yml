@@ -4,35 +4,39 @@
     yocto_project_root: "{{ project_root }}"
   delegate_to: localhost
 
-# This role mirrors everything available on yocto_remote_storage, so it
-# doesn't take a yocto_distro selection: it walks every distro and every
-# target that distro can build (yocto_distro_targets), and probes what's
-# actually there (failed_when: false below) rather than assuming it all
-# exists -- a distro/target combo not yet built and uploaded is simply
-# skipped instead of aborting the whole download. The probe is
-# "readlink -e": it fails when "latest" itself is missing, where "-f" only
-# needs its parent directory and answered the path of a link that is not
-# there, which the download then failed on.
+# This role fetches the distro/target pairs the site needs, not everything
+# on yocto_remote_storage: the gateway image of each target
+# (yocto_target_distros, build version yocto_build_version) and the open
+# images the site offers (yocto_open_distros, build version
+# yocto_build_versions_open of the distro). It probes what's actually there
+# (failed_when: false below) rather than assuming it all exists -- a pair
+# not yet built and uploaded is simply skipped instead of aborting the
+# whole download. The probe is "readlink -e": it fails when "latest" itself
+# is missing, where "-f" only needs its parent directory and answered the
+# path of a link that is not there, which the download then failed on.
 - name: Build list of distro/target image candidates
   ansible.builtin.set_fact:
     yocto_image_candidates: >-
       {%- set result = [] -%}
-      {%- for distro in yocto_distros -%}
-        {%- for tgt in yocto_distro_targets[distro] -%}
-          {%- set _ = result.append({'distro': distro, 'target': tgt}) -%}
+      {%- for tgt, distro in yocto_target_distros.items() -%}
+        {%- set _ = result.append({'distro': distro, 'target': tgt, 'version': yocto_build_version}) -%}
+      {%- endfor -%}
+      {%- for tgt, distros in yocto_open_distros.items() -%}
+        {%- for distro in distros -%}
+          {%- set _ = result.append({'distro': distro, 'target': tgt, 'version': yocto_build_versions_open[distro]}) -%}
         {%- endfor -%}
       {%- endfor -%}
-      {{ result }}
+      {{ result | unique }}
 
 - name: Resolve latest symlink for images
   ansible.builtin.command:
     cmd: >-
       ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}
       {{ yocto_storage_host }}
-      readlink -e {{ yocto_remote_storage }}/{{ item.distro }}/{{ yocto_targets[item.target].img_dir }}/{{ yocto_build_version }}/latest
+      readlink -e {{ yocto_remote_storage }}/{{ item.distro }}/{{ yocto_targets[item.target].img_dir }}/{{ item.version }}/latest
   loop: "{{ yocto_image_candidates }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.target }} ({{ item.version }})"
   register: yocto_image_latest
   delegate_to: localhost
   become: false
@@ -44,7 +48,7 @@
     msg: "Skipping {{ item.item.distro }}/{{ item.item.target }}: {{ item.stderr | default('no image found', true) }}"
   loop: "{{ yocto_image_latest.results }}"
   loop_control:
-    label: "{{ item.item.distro }}/{{ item.item.target }}"
+    label: "{{ item.item.distro }}/{{ item.item.target }} ({{ item.item.version }})"
   when: item.rc != 0
 
 - name: Set list of images to download
@@ -53,12 +57,12 @@
 
 - name: Create local download directories for images
   ansible.builtin.file:
-    path: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ yocto_targets[item.item.target].img_dir }}/{{ yocto_build_version }}"
+    path: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ yocto_targets[item.item.target].img_dir }}/{{ item.item.version }}"
     state: directory
     mode: "0755"
   loop: "{{ yocto_image_downloads }}"
   loop_control:
-    label: "{{ item.item.distro }}/{{ item.item.target }}"
+    label: "{{ item.item.distro }}/{{ item.item.target }} ({{ item.item.version }})"
   delegate_to: localhost
   become: false
 
@@ -72,36 +76,42 @@
       --exclude='*'
       --prune-empty-dirs
       {{ yocto_storage_host }}:{{ item.stdout }}/
-      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ yocto_targets[item.item.target].img_dir }}/{{ yocto_build_version }}/
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ yocto_targets[item.item.target].img_dir }}/{{ item.item.version }}/
   loop: "{{ yocto_image_downloads }}"
   loop_control:
-    label: "{{ item.item.distro }}/{{ item.item.target }}"
+    label: "{{ item.item.distro }}/{{ item.item.target }} ({{ item.item.version }})"
   delegate_to: localhost
   become: false
   changed_when: true
 
+# Every kernel directory of the gateway targets (yocto_targets kernel_dirs),
+# only the one of the open image (yocto_open_targets kernel_dir) for the
+# open pairs
 - name: Build kernel rsync candidate list
   ansible.builtin.set_fact:
     yocto_kernel_syncs: >-
       {%- set result = [] -%}
-      {%- for distro in yocto_distros -%}
-        {%- for tgt in yocto_distro_targets[distro] -%}
-          {%- for kname in yocto_targets[tgt].kernel_dirs.values() -%}
-            {%- set _ = result.append({'distro': distro, 'target': tgt, 'dir': kname}) -%}
-          {%- endfor -%}
+      {%- for tgt, distro in yocto_target_distros.items() -%}
+        {%- for kname in yocto_targets[tgt].kernel_dirs.values() -%}
+          {%- set _ = result.append({'distro': distro, 'dir': kname, 'version': yocto_build_version}) -%}
         {%- endfor -%}
       {%- endfor -%}
-      {{ result }}
+      {%- for tgt, distros in yocto_open_distros.items() -%}
+        {%- for distro in distros -%}
+          {%- set _ = result.append({'distro': distro, 'dir': yocto_open_targets[tgt].kernel_dir, 'version': yocto_build_versions_open[distro]}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ result | unique }}
 
 - name: Resolve latest symlink for kernels
   ansible.builtin.command:
     cmd: >-
       ssh -F {{ yocto_project_root }}/{{ yocto_ssh_config }}
       {{ yocto_storage_host }}
-      readlink -e {{ yocto_remote_storage }}/{{ item.distro }}/{{ item.dir }}/{{ yocto_build_version }}/latest
+      readlink -e {{ yocto_remote_storage }}/{{ item.distro }}/{{ item.dir }}/{{ item.version }}/latest
   loop: "{{ yocto_kernel_syncs }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.dir }}"
+    label: "{{ item.distro }}/{{ item.dir }} ({{ item.version }})"
   register: yocto_kernel_latest
   delegate_to: localhost
   become: false
@@ -113,7 +123,7 @@
     msg: "Skipping kernel {{ item.item.distro }}/{{ item.item.dir }}: {{ item.stderr | default('no kernel found', true) }}"
   loop: "{{ yocto_kernel_latest.results }}"
   loop_control:
-    label: "{{ item.item.distro }}/{{ item.item.dir }}"
+    label: "{{ item.item.distro }}/{{ item.item.dir }} ({{ item.item.version }})"
   when: item.rc != 0
 
 - name: Set list of kernels to download
@@ -122,12 +132,12 @@
 
 - name: Create local download directories for kernels
   ansible.builtin.file:
-    path: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ item.item.dir }}/{{ yocto_build_version }}"
+    path: "{{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ item.item.dir }}/{{ item.item.version }}"
     state: directory
     mode: "0755"
   loop: "{{ yocto_kernel_downloads }}"
   loop_control:
-    label: "{{ item.item.distro }}/{{ item.item.dir }}"
+    label: "{{ item.item.distro }}/{{ item.item.dir }} ({{ item.item.version }})"
   delegate_to: localhost
   become: false
 
@@ -145,10 +155,10 @@
       --exclude='*'
       --prune-empty-dirs
       {{ yocto_storage_host }}:{{ item.stdout }}/
-      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ item.item.dir }}/{{ yocto_build_version }}/
+      {{ yocto_project_root }}/{{ yocto_local_dir }}/{{ item.item.distro }}/{{ item.item.dir }}/{{ item.item.version }}/
   loop: "{{ yocto_kernel_downloads }}"
   loop_control:
-    label: "{{ item.item.distro }}/{{ item.item.dir }}"
+    label: "{{ item.item.distro }}/{{ item.item.dir }} ({{ item.item.version }})"
   delegate_to: localhost
   become: false
   changed_when: true

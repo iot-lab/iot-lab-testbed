@@ -54,11 +54,10 @@ yocto_targets:
     board_dtb: bcm2712-rpi-5-b.dtb
 
 # Targets supported per distro (iot-lab-yocto branch): dunfell = master,
-# walnascar = walnascar branch. dunfell doesn't support rpi5; walnascar
-# dropped a8. This is what CAN be built for a distro, not what has
-# actually been built locally yet -- upload_yocto (and, later,
-# download_yocto/site upload_yocto) filter that separately by checking
-# what's actually present.
+# walnascar = walnascar branch. dunfell doesn't support rpi5. This is what
+# CAN be built for a distro, not what has actually been built locally yet --
+# upload_yocto (and download_yocto/site upload_yocto) filter that
+# separately by checking what's actually present.
 yocto_distro_targets:
   dunfell:
     - a8
@@ -66,6 +65,7 @@ yocto_distro_targets:
     - rpi3
     - rpi4
   walnascar:
+    - a8
     - rpi2
     - rpi3
     - rpi4
@@ -77,12 +77,64 @@ yocto_distro_targets:
 # (hash_behaviour = merge in conf/*/ansible.cfg), so a site only needs to
 # redefine the targets it wants to change. A target left out of the final
 # mapping is not deployed on that site.
-# walnascar for every Raspberry Pi gateway; the A8 stays on dunfell, the
-# last distro that builds it (its gateways boot the root filesystem image,
-# gateway_rootfs_tags).
+# walnascar for every Raspberry Pi gateway; the A8 gateways stay on dunfell
+# (they boot the root filesystem image, gateway_rootfs_tags; walnascar
+# builds the open A8 image, yocto_open_targets).
 yocto_target_distros:
   a8: dunfell
   rpi2: walnascar
   rpi3: walnascar
   rpi4: walnascar
   rpi5: walnascar
+
+# Yocto open images of the open nodes, per distro: site/host/upload_yocto
+# (open.yml) puts them in <data>/images/yocto/<distro>/<target>/ (root
+# archive, rootfs.tar.gz link to it, the boot files, .complete written
+# last), the directory start.py boots a node on for image=yocto:<distro>.
+# img_dir: download directory of the images (yocto_targets); kernel_dir:
+#   download directory of the kernel (one of yocto_targets kernel_dirs)
+# images: per distro, the glob of the open archive in the download
+#   directory (the name differs between distros)
+# boot_files: files of the kernel directory copied (links followed), the
+#   kernel first: its link name is checked against the modules of the
+#   archive (tools/yocto_open/check_kernel.py)
+# uenv: content of uEnv.txt, when set
+# boot_script: add the Yocto second stage boot script (boot.scr.yocto) as
+#   boot.scr
+yocto_open_targets:
+  a8:
+    img_dir: var-som-am35
+    kernel_dir: linux
+    images:
+      dunfell: "iotlab-image-open-a8-var-som-am35-[0-9]*.rootfs.tar.gz"
+      walnascar: "iotlab-image-open-a8-var-som-am35.rootfs-[0-9]*.tar.gz"
+    boot_files:
+      - uImage
+    boot_script: false
+  rpi3:
+    img_dir: raspberrypi3
+    kernel_dir: linux-rpi3
+    images:
+      dunfell: "iotlab-image-rpi3-raspberrypi3-[0-9]*.rootfs.tar.gz"
+      walnascar: "iotlab-image-open-rpi3-raspberrypi3.rootfs-[0-9]*.tar.gz"
+    boot_files:
+      - zImage
+      - bcm2710-rpi-3-b.dtb
+      - bcm2710-rpi-3-b-plus.dtb
+    uenv: "overlays=\n"
+    boot_script: true
+
+# Distros of the Yocto open images a site offers, per target (the order
+# doesn't choose the default image of a node type). A site
+# adds or changes targets in its own group_vars (hash_behaviour = merge),
+# e.g. Grenoble: rpi3: [dunfell, walnascar].
+yocto_open_distros:
+  a8:
+    - walnascar
+    - dunfell
+
+# Build version of the open images per distro (download_yocto and
+# upload_yocto open.yml), the one the downloads of the main server hold
+yocto_build_versions_open:
+  dunfell: nightly
+  walnascar: stable

@@ -91,6 +91,15 @@
     - role: local/client
       tags:
         - always
+  tasks:
+    # Yocto open images of the open nodes (yocto:<distro>), from the
+    # downloads of download_yocto in yocto_local_dir, when there are some
+    - name: Yocto open images per distro
+      ansible.builtin.import_role:
+        name: site/host/upload_yocto
+        tasks_from: open.yml
+      tags:
+        - yocto_open
   post_tasks:
     - name: Idle root filesystems
       ansible.builtin.include_role:
