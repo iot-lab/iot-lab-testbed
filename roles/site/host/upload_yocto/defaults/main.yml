@@ -13,6 +13,20 @@ yocto_data_tftp_dir: "/{{ iotlab_partition_name }}/data/tftpd"
 # read before removing a build
 yocto_open_images_dir: "{{ iotlab_root }}/data/images/yocto"
 yocto_open_tftp_dir: "{{ iotlab_root }}/data/tftpd"
+# $1 build directory, $2 root archive in it: unpacked in $1/rootfs.new
+# (numeric owners, permissions, extended attributes, device nodes: as the
+# OCI versions of deploy_rootfs_images), renamed $1/rootfs, then the
+# archive and its rootfs.tar.gz link (layout of before) removed. A missing
+# archive fails, a rootfs/ in place is replaced only by a complete one.
+yocto_open_unpack_script: |
+  dir=${1:?}
+  test -f "$dir/${2:?}"
+  rm -rf -- "$dir/rootfs.new"
+  mkdir -m 0755 -- "$dir/rootfs.new"
+  tar -C "$dir/rootfs.new" -xpf "$dir/$2" --numeric-owner --xattrs --xattrs-include='*'
+  rm -rf -- "$dir/rootfs"
+  mv -T -- "$dir/rootfs.new" "$dir/rootfs"
+  rm -f -- "$dir/$2" "$dir/rootfs.tar.gz"
 
 # udev_archi_rules (serial udev rules of the gateway images) is defined in
 # env/common/group_vars/all/gateway_rootfs_vars.yml, shared with

@@ -15,14 +15,17 @@ rootfs_images_switch_yocto_dir: "{{ iotlab_root }}/data/images/yocto"
 rootfs_images_switch_tftp_dir: "{{ iotlab_root }}/data/tftpd"
 # $1 path of the default (link), $2 kernel relative to it, $3 yocto|oci,
 # $4 target: prints the name of the build or version directory, fails when
-# it is missing, incomplete (Yocto: .complete, <target>.<image>-<time>) or
-# without the kernel. Also run by setup_nodes before creating a link.
+# it is missing, incomplete (Yocto: .complete, the unpacked root rootfs/,
+# <target>.<image>-<time>) or without the kernel: what start.py requires
+# (resolve_yocto). Also run by setup_nodes before creating a link.
 rootfs_images_switch_resolve_script: |
   dir=$(readlink -e -- "${1:?}")
   name=$(basename -- "$dir")
   test -f "$dir/${2:?}"
   if [ "${3:?}" = yocto ]; then
       test -f "$dir/.complete"
+      test -d "$dir/rootfs"
+      test ! -L "$dir/rootfs"
       case "$name" in "${4:?}".*) ;; *) exit 1 ;; esac
   fi
   printf '%s\n' "$name"

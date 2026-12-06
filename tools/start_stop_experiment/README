@@ -46,10 +46,12 @@ mounts, and sets up the root filesystem of the same build or version:
 * `yocto:<distro>`: the build /iotlab/images/yocto/<distro>/<target>
   links to, resolved at the start (a new upload during the experiment
   changes neither the kernel nor the modules of the node); the link is
-  `yocto/<distro>/<target>.<image>-<time>`, the root its rootfs.tar.gz,
-  extracted once per experiment, distro and target in
-  /iotlab/images/experiments/<exp_id>/<distro>/<target>/ and shared by the
-  nodes. A build without `.complete` is not booted.
+  `yocto/<distro>/<target>.<image>-<time>`, the root an overlay per node
+  with the root of the build unpacked by the upload (`rootfs/`) as lower
+  layer, like `oci` (same options, NFS filesystem id and `rootfs_mode`
+  copy fallback), removed at the stop: the nodes of one build share the
+  lower layer, not their writes. A build without `.complete` or `rootfs/`
+  is not booted.
 * `oci`: the deployed version (`rootfs` link of the node), link
   `oci/open/<flavour>/<version>/<target>`, overlay root filesystem.
 * a user image: the kernel of the deployed version, the user image as lower
@@ -58,12 +60,12 @@ mounts, and sets up the root filesystem of the same build or version:
 A choice the node can't boot (not offered, not uploaded, not deployed,
 other base version) falls back to the default of the node, with a line in
 /iotlab/users/<user>/.iot-lab/<exp>/log/user-image.log. The kernel of the
-resolved build is checked again once the roots are extracted (an upload
+resolved build is checked again before the TFTP link is set (an upload
 may remove an unused build meanwhile): if gone, the node boots its default.
 A node that can't boot its default ("<node>: not set up: ..." in the user
-image log), whose TFTP entry is not a link, or whose root can't be
-extracted is not set up: the mounts and exports of a previous experiment
-are removed and its TFTP link points to its default. `stop.py` points the
+image log) or whose TFTP entry is not a link is not set up: the mounts and
+exports of a previous experiment are removed and its TFTP link points to
+its default. `stop.py` points the
 link to the default again; the `idle` marker is ignored on these nodes.
 
 Nodes without boot configuration boot as before the image choice: the

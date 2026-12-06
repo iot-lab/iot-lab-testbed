@@ -2,10 +2,10 @@
 
 The open Linux nodes (open A8 nodes, `node-a8-<id>`) can boot a Debian root
 filesystem image built as an OCI (Docker) image by iot-lab-open-linux,
-instead of the Yocto open image extracted for each experiment. The images
-are deployed on the site host like the gateway images
-([GATEWAY_ROOTFS.md](GATEWAY_ROOTFS.md)). Each node of an experiment gets its
-own writable root filesystem on top of the deployed version.
+as well as a Yocto open image. The images are deployed on the site host
+like the gateway images ([GATEWAY_ROOTFS.md](GATEWAY_ROOTFS.md)), the Yocto
+builds unpacked once by their upload. Each node of an experiment gets its
+own writable root filesystem on top of the deployed version or Yocto build.
 
 The open A8 and Raspberry Pi 3 nodes choose their image per experiment: a
 Yocto open image of the site (`yocto:<distro>`), the root filesystem image
@@ -106,8 +106,9 @@ their default, with the reason in the user image log of the experiment.
   A8 and Raspberry Pi 3): resolves the image to its build or version
   (Image of an experiment), points `/iotlab/tftpd/<ip>` to its kernel
   directory, then sets up the root filesystem of the same build or version
-  as below (the Yocto tree in
-  `/iotlab/images/experiments/<exp_id>/<distro>/<target>/`).
+  as below. A Yocto build boots like an image version: its unpacked root
+  `/iotlab/images/yocto/<distro>/<target>.<image>-<time>/rootfs/` is the
+  lower layer (Yocto open images).
 - **node booting an image** (`/iotlab/images/<ip>/rootfs` link): resolves the
   tag to its version (a later deployment of the tag doesn't change a running
   experiment), and mounts on `/iotlab/images/<ip>/image`:
@@ -116,7 +117,9 @@ their default, with the reason in the user image log of the experiment.
   - `copy`: copy of the version in
     `/iotlab/images/experiments-rootfs/<exp_id>/<ip>/root`, bind mounted
 
-  then writes the ssh keys in `/root/.ssh` of the node root filesystem.
+  then writes the ssh keys in `/root/.ssh` of the node root filesystem
+  (`home/root/.ssh` on a Yocto build, whose host keys are the key pairs of
+  the user).
 - **other nodes without boot configuration**: `<image>` is a Yocto archive,
   extracted once in `/iotlab/images/experiments/<exp_id>/`, keys in
   `home/root/.ssh`, bind mounted on `/iotlab/images/<ip>/image` of each of
@@ -160,8 +163,41 @@ The site manager powers the node on, as before:
 
 `stop.py` (same arguments): unexports the node directories, unmounts
 `shared` and `image` (lazy), removes `experiments/<exp_id>` and
-`experiments-rootfs/<exp_id>`, and points the TFTP link of the nodes with a
-`boot.json` back to their default.
+`experiments-rootfs/<exp_id>` (the upper layers, Yocto builds included),
+and points the TFTP link of the nodes with a `boot.json` back to their
+default. The journal of the nodes is copied for the user, not on a Yocto
+build (journal in memory).
+
+### Yocto open images
+
+`upload_yocto` (`tasks/open.yml`, tag `yocto_open`) puts each Yocto open
+build of the site in its own directory,
+`/iotlab/data/images/yocto/<distro>/<target>.<image>-<time>/`: the boot
+files of the target (kernel first, `boot.scr` and `uEnv.txt` for the
+Raspberry Pi 3), the root archive unpacked once in `rootfs/` (`tar
+--numeric-owner --xattrs`, permissions and device nodes kept, as the OCI
+versions of `deploy_rootfs_images`), and `.complete` written last. The
+build is assembled in `<build>.new/` (root unpacked in `rootfs.new`, then
+renamed) and renamed once complete: a half-unpacked tree is never
+published. The archive is removed once unpacked (the kernel check reads
+the local download). `<distro>/<target>` links to the current build. A
+build complete before its root was unpacked (archive and `rootfs.tar.gz`,
+layout of before) gets its `rootfs/` in place at the next upload.
+
+A node booting `yocto:<distro>` boots like an image version: an overlay
+per node with the `rootfs/` of the build resolved at the start as lower
+layer and its own upper layer (same options, NFS `fsid` per experiment and
+node, `copy` fallback of `open_linux_rootfs_mode`), removed at the stop.
+No extraction per experiment and no tree shared by the nodes: two nodes of
+one build share the lower layer, not their writes (`/root/shared` is the
+shared directory). `start.py` and the readiness of a type
+(`rootfs_images_nodes`) require `.complete`, the kernel and `rootfs/`.
+The cleanup of `upload_yocto` keeps a build a TFTP link of a node points
+into or an overlay of the nfs container has as lower layer.
+
+Disk: one unpacked tree per distro and target, about 1 GB each (plus the
+previous builds a running experiment keeps), the upper layers of the
+nodes (their writes) during the experiments.
 
 ## Inventory
 
@@ -223,8 +259,9 @@ A type switches on a site once it is ready (`rootfs_images_nodes`, read
 only, at every deployment): the nfs container exists with the
 `/iotlab/tftpd` volume (a new site switches at its second deployment, once
 `restart_docker` created the container), and the default of every node of the type is
-on the site host (the Yocto build complete with its kernel, or the deployed
-version with the kernel of the target). Then `setup_nodes` writes, for
+on the site host (the Yocto build complete with its kernel and its
+unpacked `rootfs/`, or the deployed version with the kernel of the
+target). Then `setup_nodes` writes, for
 every node of the type at once, the boot configuration
 `/iotlab/data/images/<ip>/boot.json`:
 

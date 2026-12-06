@@ -1,15 +1,17 @@
 ---
 # Yocto open images of the open nodes, one directory per build:
-# <data>/images/yocto/<distro>/<target>.<image>-<time>/ holds the root
-# archive, rootfs.tar.gz (link to it), the boot files of the target (kernel
-# first), boot.scr and uEnv.txt when the target has them, and .complete
+# <data>/images/yocto/<distro>/<target>.<image>-<time>/ holds the boot files
+# of the target (kernel first), boot.scr and uEnv.txt when the target has
+# them, the root archive unpacked in rootfs/ (the archive is removed once
+# unpacked: the kernel check reads the local download), and .complete
 # written last. <data>/images/yocto/<distro>/<target> is a link to the
 # current build, switched atomically once that build is complete: start.py
-# boots a node on its target for image=yocto:<distro>, only when .complete
-# is there. A build is put together in <build>.new/ then renamed. The
-# previous builds are removed unless the TFTP link of a node
-# (<data>/tftpd/<ip>) points into one or the nfs container mounts one
-# (running experiment); the current one is always kept.
+# boots a node on its target for image=yocto:<distro>, an overlay per node
+# with rootfs/ as lower layer, only when .complete and rootfs/ are there. A
+# build is put together in <build>.new/ then renamed. The previous builds
+# are removed unless the TFTP link of a node (<data>/tftpd/<ip>) points
+# into one or the nfs container mounts one (overlay lower layer of a
+# running experiment); the current one is always kept.
 #
 # A pair whose kernel and root are of different builds is skipped with a
 # warning, its current link left in place.
@@ -185,6 +187,36 @@
       {{ result }}
     yocto_open_uploads: "{{ yocto_open_complete.results | rejectattr('content', 'defined') | map(attribute='item') | list }}"
 
+# Builds complete before their root was unpacked (archive and
+# rootfs.tar.gz link, layout of before): rootfs/ added in place, from their
+# archive, the kernel and .complete untouched (a node may boot the build).
+# A failure (archive missing) is loud, the run goes on: the build is not
+# booted (start.py and the readiness require rootfs/).
+- name: Read the unpacked roots of the build directories in place
+  ansible.builtin.stat:
+    path: "{{ item.distro_dir }}/{{ item.build }}/rootfs"
+    get_checksum: false
+  register: yocto_open_rootfs
+  loop: "{{ yocto_open_links }}"
+  loop_control:
+    label: "{{ item.distro }}/{{ item.build }}"
+
+- name: Unpack the root filesystems of the complete builds without one
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -ec
+      - "{{ yocto_open_unpack_script }}"
+      - unpack
+      - "{{ item.item.distro_dir }}/{{ item.item.build }}"
+      - "{{ item.item.archive_name }}"
+  loop: "{{ yocto_open_rootfs.results }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.build }}"
+  when: not (item.stat.isdir | default(false)) or item.stat.islnk | default(false)
+  changed_when: true
+  ignore_errors: true  # noqa: ignore-errors
+
 - name: Create the distro directories of the open images
   ansible.builtin.file:
     path: "{{ item }}"
@@ -232,6 +264,24 @@
   changed_when: true
   when: iotlab_mode | default('testbed') == 'local'
 
+# Like the OCI versions (deploy_rootfs_images): numeric owners, permissions,
+# extended attributes and device nodes kept (root). Unpacked in
+# <build>.new/rootfs.new, renamed rootfs once complete, then the archive is
+# removed: the build gets its .complete only after this (below).
+- name: Unpack the root filesystems of the open images
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -ec
+      - "{{ yocto_open_unpack_script }}"
+      - unpack
+      - "{{ item.distro_dir }}/{{ item.build }}.new"
+      - "{{ item.archive_name }}"
+  loop: "{{ yocto_open_uploads }}"
+  loop_control:
+    label: "{{ item.distro }}/{{ item.build }}"
+  changed_when: true
+
 - name: Add the Yocto second stage boot script of the open images
   ansible.builtin.copy:
     src: "{{ testbed_shared_files }}/bootscr/boot.scr.yocto"
@@ -247,16 +297,6 @@
     dest: "{{ item.distro_dir }}/{{ item.build }}.new/uEnv.txt"
     mode: "0644"
   loop: "{{ yocto_open_uploads | selectattr('uenv', 'defined') | list }}"
-  loop_control:
-    label: "{{ item.distro }}/{{ item.build }}"
-
-- name: Link rootfs.tar.gz to the open image archive
-  ansible.builtin.file:
-    src: "{{ item.archive_name }}"
-    dest: "{{ item.distro_dir }}/{{ item.build }}.new/rootfs.tar.gz"
-    state: link
-    force: true
-  loop: "{{ yocto_open_uploads }}"
   loop_control:
     label: "{{ item.distro }}/{{ item.build }}"
 

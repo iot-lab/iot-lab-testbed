@@ -6,13 +6,14 @@ Each node gets a writable root filesystem, exported over NFS to the node
 only, with the ssh keys of the user and of the administrators:
 
 - nodes booting a root filesystem image (<images>/<ip>/rootfs links to the
-  deployed version, written by iot-lab-testbed): one root filesystem per
-  node, an overlay on top of the deployed version (or a full copy of it,
+  deployed version, written by iot-lab-testbed) or a Yocto build (nodes
+  with a boot configuration): one root filesystem per node, an overlay on
+  top of the deployed version or of the unpacked root of the build,
+  <yocto>/<distro>/<target>.<build>/rootfs/ (or a full copy of it,
   rootfs_mode of start_stop.ini), in <experiments rootfs>/<exp_id>/<ip>/
-- the nodes booting a Yocto image: extracted once per experiment and
-  shared by these nodes, in <experiments>/<exp_id>/<distro>/<target>/ for
-  the nodes with a boot configuration, in <experiments>/<exp_id>/ for the
-  others (archive argument of start.py)
+- the nodes without boot configuration booting a Yocto image: extracted
+  once per experiment from the archive argument of start.py, shared by
+  these nodes, in <experiments>/<exp_id>/
 
 Nodes with a boot configuration (<images>/<ip>/boot.json, A8 and RPi 3 open
 nodes): the image chosen for the experiment (default, yocto:<distro>, oci
@@ -78,7 +79,8 @@ USERS_DIR = "/iotlab/users"
 USER_DATA_DIR = ".iot-lab"
 USER_DATA_REAL_DIR = ".senslab"
 IMAGES_DIR = "/iotlab/images"
-# Yocto images extracted per experiment, shared by the nodes
+# Yocto images extracted per experiment, shared by the nodes without boot
+# configuration
 EXP_DIR = os.path.join(IMAGES_DIR, "experiments")
 # Root filesystems of the nodes booting a root filesystem image
 EXP_ROOTFS_DIR = os.path.join(IMAGES_DIR, "experiments-rootfs")
@@ -108,10 +110,15 @@ IDLE_LOWER_FILE = "lower"
 DOCKER_DISK_MARKER = "docker-disk"
 
 # Yocto open images of the site, <distro>/<target>.<image>-<time>/ (one
-# directory per build, .complete written last), <distro>/<target> a link to
-# the current build (site/host/upload_yocto)
+# directory per build: the boot files, the unpacked root filesystem rootfs/,
+# .complete written last), <distro>/<target> a link to the current build
+# (site/host/upload_yocto)
 YOCTO_DIR = os.path.join(IMAGES_DIR, "yocto")
-YOCTO_ARCHIVE = "rootfs.tar.gz"
+YOCTO_ROOTFS = "rootfs"
+# Marker of a root filesystem of an experiment on a Yocto build, in
+# <experiments rootfs>/<exp_id>/<ip>/: no journal copied at the stop (the
+# Yocto images keep it in memory)
+YOCTO_ROOT_MARKER = "yocto"
 # TFTP root: <ip> links to the kernel directory of the node, relative to it
 # (yocto/<distro>/<build>, oci/open/<flavour>/<version>/<target>)
 TFTP_DIR = "/iotlab/tftpd"
@@ -363,8 +370,11 @@ def check_user_image(user_dir: str, version_dir: str) -> None:
 
 def node_has_rootfs(exp_id: str, ip_addr: str) -> bool:
     """The node booted a root filesystem image (not a Yocto image) in this
-    experiment: its root filesystem directory of the experiment exists"""
-    return os.path.isdir(node_exp_dir(exp_id, ip_addr))
+    experiment: its root filesystem directory of the experiment exists,
+    without the marker of a Yocto build"""
+    exp_node_dir = node_exp_dir(exp_id, ip_addr)
+    return (os.path.isdir(exp_node_dir)
+            and not os.path.lexists(os.path.join(exp_node_dir, YOCTO_ROOT_MARKER)))
 
 
 def node_has(ip_addr: str, marker: str) -> bool:
@@ -691,25 +701,19 @@ def experiment_keys(config: Config, user: str) -> tuple[dict[str, bytes], bytes,
 #
 
 
-def yocto_tree_dir(exp_id: str, distro: Optional[str] = None,
-                   target: Optional[str] = None) -> str:
-    """Yocto root filesystem of an experiment, shared by its nodes booting
-    the same distro on the same target; <exp_id> itself for the nodes
-    without boot configuration (archive argument of start.py)
+def yocto_tree_dir(exp_id: str) -> str:
+    """Yocto root filesystem of an experiment, shared by its nodes without
+    boot configuration (archive argument of start.py)
 
     >>> yocto_tree_dir('42_0')
     '/iotlab/images/experiments/42_0'
-    >>> yocto_tree_dir('42_0', 'walnascar', 'a8')
-    '/iotlab/images/experiments/42_0/walnascar/a8'
     """
-    if distro is None or target is None:
-        return os.path.join(EXP_DIR, exp_id)
-    return os.path.join(EXP_DIR, exp_id, distro, target)
+    return os.path.join(EXP_DIR, exp_id)
 
 
 def setup_yocto_image(image_path: str, image_dir: str) -> str:
-    """Extract a Yocto image of the experiment in image_dir
-    (yocto_tree_dir), shared by its nodes"""
+    """Extract the Yocto image of the experiment in image_dir
+    (yocto_tree_dir), shared by its nodes without boot configuration"""
     os.makedirs(image_dir, mode=0o755, exist_ok=True)
     if run(["tar", "xf", image_path, "-C", image_dir]) != 0:
         raise RuntimeError(f"extracting {image_path} failed")
@@ -717,15 +721,18 @@ def setup_yocto_image(image_path: str, image_dir: str) -> str:
 
 
 def setup_node_rootfs(config: Config, version_dir: str, exp_id: str,
-                      ip_addr: str) -> None:
-    """Root filesystem of a node booting a root filesystem image, mounted on
-    <images>/<ip>/image"""
+                      ip_addr: str, yocto: bool = False) -> None:
+    """Root filesystem of a node booting a root filesystem image or the
+    unpacked root of a Yocto build (yocto), mounted on <images>/<ip>/image"""
     exp_node_dir = node_exp_dir(exp_id, ip_addr)
     target = os.path.join(node_dir(ip_addr), "image")
     if os.path.lexists(exp_node_dir):
         LOGGER.warning("%s: removing the root filesystem of a previous start", ip_addr)
         shutil.rmtree(exp_node_dir)
     os.makedirs(exp_node_dir, mode=0o700)
+    if yocto:
+        with open(os.path.join(exp_node_dir, YOCTO_ROOT_MARKER), "w", encoding="utf-8"):
+            pass
     if config.rootfs_mode == "overlay":
         upper = os.path.join(exp_node_dir, "upper")
         work = os.path.join(exp_node_dir, "work")
@@ -1165,7 +1172,9 @@ def parse_choice(arg: str) -> Choice:
 class NodeBoot(NamedTuple):
     """How a node boots a choice"""
     kind: str  # yocto|rootfs
-    root: str  # Yocto archive, or version directory (overlay lower layer)
+    # overlay lower layer: root of the Yocto build, or version directory;
+    # the Yocto archive for the tree of the nodes without boot configuration
+    root: str
     tftp: str  # target of the TFTP link of the node, relative to TFTP_DIR
 
 
@@ -1210,23 +1219,25 @@ def read_boot_config(ip_addr: str) -> Optional[dict]:
 def resolve_yocto(distro: str, boot_config: dict) -> NodeBoot:
     """Current build of a distro for the target of the node, resolved now:
     the TFTP link names the build directory (never the <target> link that
-    an upload moves), the root is extracted from the same build. The
-    cleanup of the uploads keeps a build a TFTP link points into."""
+    an upload moves), the root is the overlay lower layer of the same build
+    (rootfs/, unpacked by the upload). The cleanup of the uploads keeps a
+    build a TFTP link points into or an overlay mounts."""
     if distro not in boot_config["yocto"]:
         raise ValueError(f"yocto:{distro} not offered")
     target = boot_config["target"]
     distro_dir = os.path.realpath(os.path.join(YOCTO_DIR, distro))
     build_dir = os.path.realpath(os.path.join(distro_dir, target))
     build = os.path.basename(build_dir)
-    # .complete is written last by the upload: never a half-copied build
+    rootfs = os.path.join(build_dir, YOCTO_ROOTFS)
+    # .complete is written last by the upload, rootfs/ renamed once
+    # unpacked: never a half-copied build nor a half-unpacked root
     if (os.path.dirname(build_dir) != distro_dir
             or not build.startswith(f"{target}.")
             or not os.path.isfile(os.path.join(build_dir, ".complete"))
             or not os.path.isfile(os.path.join(build_dir, boot_config["kernel"]))
-            or not os.path.isfile(os.path.join(build_dir, YOCTO_ARCHIVE))):
+            or os.path.islink(rootfs) or not os.path.isdir(rootfs)):
         raise ValueError(f"yocto:{distro} not uploaded on the site")
-    return NodeBoot("yocto", os.path.join(build_dir, YOCTO_ARCHIVE),
-                    f"yocto/{distro}/{build}")
+    return NodeBoot("yocto", rootfs, f"yocto/{distro}/{build}")
 
 
 def resolve_oci(ip_addr: str, boot_config: dict) -> NodeBoot:
@@ -1353,37 +1364,30 @@ def reset_boot(ip_addr: str) -> int:
 
 class NodeRoot(NamedTuple):
     """Root filesystem of a node in an experiment"""
-    kind: str  # yocto (shared tree, bind mounted) | rootfs (overlay or copy)
+    # tree: Yocto tree of the experiment shared by the nodes without boot
+    # configuration, bind mounted; rootfs, yocto: overlay (or copy) of a
+    # deployed version or of the root of a Yocto build
+    kind: str
     path: str  # Yocto tree, or lower layer
     tftp: Optional[str]  # TFTP link, None for a node without boot configuration
 
 
-def boot_roots(exp_id: str, boots: dict[str, NodeBoot], boot_configs: dict[str, dict],
-               trees: dict[str, NodeBoot]) -> dict[str, NodeRoot]:
-    """Roots of the nodes with a boot configuration. One Yocto tree per
-    distro and target (trees), of one build: a node resolving another build
-    of it (upload during the start) boots the first one."""
-    roots = {}
-    for ip_addr, boot in boots.items():
-        if boot.kind == "rootfs":
-            roots[ip_addr] = NodeRoot("rootfs", boot.root, boot.tftp)
-            continue
-        distro = boot.tftp.split("/")[1]
-        tree_dir = yocto_tree_dir(exp_id, distro, boot_configs[ip_addr]["target"])
-        tree_boot = trees.setdefault(tree_dir, boot)
-        roots[ip_addr] = NodeRoot("yocto", tree_dir, tree_boot.tftp)
-    return roots
+def boot_roots(boots: dict[str, NodeBoot]) -> dict[str, NodeRoot]:
+    """Roots of the nodes with a boot configuration: each node its own
+    overlay, the root of a Yocto build or a deployed version as lower layer
+    (two nodes on the same build share the lower layer, not their writes)"""
+    return {ip_addr: NodeRoot(boot.kind, boot.root, boot.tftp)
+            for ip_addr, boot in boots.items()}
 
 
 def extract_trees(exp_id: str, trees: dict[str, NodeBoot], done: set[str],
                   roots: dict[str, NodeRoot], user_keys: dict[str, bytes],
                   keys: bytes) -> int:
-    """Extract the Yocto trees not done yet, with the ssh keys of the user;
-    the nodes of a tree that fails lose their root"""
+    """Extract the Yocto tree of the nodes without boot configuration, with
+    the ssh keys of the user, unless done; its nodes lose their root when it
+    fails"""
     result = 0
-    legacy_tree = yocto_tree_dir(exp_id)
-    # the legacy tree first: the trees of the distros are below it
-    for tree_dir in sorted(trees, key=lambda path: path != legacy_tree):
+    for tree_dir in sorted(trees):
         if tree_dir in done:
             continue
         done.add(tree_dir)
@@ -1394,7 +1398,7 @@ def extract_trees(exp_id: str, trees: dict[str, NodeBoot], done: set[str],
         if step:
             result |= step
             for ip_addr, root in list(roots.items()):
-                if root.kind == "yocto" and root.path == tree_dir:
+                if root.kind == "tree" and root.path == tree_dir:
                     del roots[ip_addr]
     return result
 
@@ -1518,7 +1522,7 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
         if version_dir is not None:
             roots[ip_addr] = NodeRoot("rootfs", version_dir, None)
         elif image_path.startswith("/"):
-            roots[ip_addr] = NodeRoot("yocto", legacy_tree, None)
+            roots[ip_addr] = NodeRoot("tree", legacy_tree, None)
             trees.setdefault(legacy_tree, NodeBoot("yocto", image_path, ""))
         else:
             LOGGER.error("%s: no boot configuration and no Yocto archive (%s), "
@@ -1526,12 +1530,13 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
             result |= 1
 
     # the kernel of a resolved build may be removed by an upload until the
-    # TFTP link names it: checked once the roots are extracted, the node
-    # then boots its default (one more resolution), else is not set up
+    # TFTP link names it: checked once the Yocto tree of the nodes without
+    # boot configuration is extracted, the node then boots its default (one
+    # more resolution), else is not set up
     extracted: set[str] = set()
     pending = boots
     for last in (False, True):
-        roots.update(boot_roots(exp_id, pending, boot_configs, trees))
+        roots.update(boot_roots(pending))
         result |= extract_trees(exp_id, trees, extracted, roots, user_keys, keys)
         retried: dict[str, NodeBoot] = {}
         for ip_addr in pending:
@@ -1579,12 +1584,26 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
         if root.tftp is not None and set_tftp_link(ip_addr, root.tftp):
             result |= 1
             continue
-        if root.kind == "yocto":
+        if root.kind == "tree":
             result |= run(["mount", "--bind", root.path, target])
             if shell_enabled():
                 guarded(f"{ip_addr}: web shell known_hosts", lambda: add_known_host(
                     ip_addr, yocto_host_keys(user_keys)))
             fsid = None
+        elif root.kind == "yocto":
+            # the ssh keys of the user are the host keys of the Yocto images
+            lower = root.path
+            step = guarded(f"{ip_addr}: root filesystem {lower}",
+                           lambda: setup_node_rootfs(config, lower, exp_id, ip_addr, yocto=True))
+            if step:
+                result |= step
+                continue
+            result |= guarded(f"{ip_addr}: ssh keys", lambda: install_ssh_keys(
+                target, YOCTO_SSH_DIR, user_keys, keys))
+            if shell_enabled():
+                guarded(f"{ip_addr}: web shell known_hosts", lambda: add_known_host(
+                    ip_addr, yocto_host_keys(user_keys)))
+            fsid = export_fsid(exp_id, ip_addr) if config.rootfs_mode == "overlay" else None
         else:
             version_dir = root.path
             step = guarded(f"{ip_addr}: root filesystem {version_dir}",

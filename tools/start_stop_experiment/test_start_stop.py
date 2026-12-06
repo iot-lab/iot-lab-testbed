@@ -968,7 +968,8 @@ def yocto_tftp(distro: str) -> str:
 @pytest.fixture(name="boot")
 def fixture_boot(site: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Two A8 nodes with a boot configuration (Yocto walnascar by default,
-    dunfell, OCI), the Yocto builds of the site, the OCI kernel in the TFTP
+    dunfell, OCI), the Yocto builds of the site (kernel, unpacked root
+    rootfs/, the archive removed by the upload), the OCI kernel in the TFTP
     root, the log directory of the experiment of alice"""
     images = site / "images"
     tftpd = site / "tftpd"
@@ -976,9 +977,7 @@ def fixture_boot(site: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(start_stop, "TFTP_DIR", str(tftpd))
     for distro, build in BUILDS.items():
         build_dir = images / "yocto" / distro / build
-        build_dir.mkdir(parents=True)
-        (build_dir / f"{build}.rootfs.tar.gz").write_text("archive\n")
-        (build_dir / "rootfs.tar.gz").symlink_to(f"{build}.rootfs.tar.gz")
+        (build_dir / "rootfs" / "home" / "root").mkdir(parents=True)
         (build_dir / "uImage").write_text("kernel\n")
         (build_dir / ".complete").write_text("")
         (images / "yocto" / distro / "a8").symlink_to(build)
@@ -1013,6 +1012,22 @@ def tftp_link(site: Path, ip_addr: str = IP_A8) -> str:
     return os.readlink(site / "tftpd" / ip_addr)
 
 
+def build_rootfs(site: Path, distro: str) -> Path:
+    """Unpacked root of the current build of a distro"""
+    return site / "images" / "yocto" / distro / BUILDS[distro] / "rootfs"
+
+
+def overlays(commands: list[list[str]]) -> dict[str, str]:
+    """Overlay options by mount point"""
+    return {argv[-1]: argv[5] for argv in commands if argv[:3] == ["mount", "-t", "overlay"]}
+
+
+def overlay_of(site: Path, lower: Path, exp_id: str, ip_addr: str) -> str:
+    """Overlay options of the root of a node in an experiment"""
+    upper = site / "images" / "experiments-rootfs" / exp_id / ip_addr
+    return start_stop.overlay_options(str(lower), str(upper / "upper"), str(upper / "work"))
+
+
 def test_parse_choice(site: Path) -> None:
     """Image argument of start.py and stop.py"""
     assert start_stop.parse_choice("default") == start_stop.Choice("default", "")
@@ -1045,16 +1060,53 @@ def test_read_boot_config(boot: Path) -> None:
 
 
 def test_start_default_yocto(boot: Path, commands: list[list[str]]) -> None:
-    """The default of the node: the current walnascar build, kernel and root
-    of the same build"""
+    """The default of the node: the current walnascar build, its kernel, an
+    overlay of the node on the root of the same build, exported like an OCI
+    root (NFS filesystem id); no extraction, no shared tree"""
     assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 0
     assert tftp_link(boot) == yocto_tftp("walnascar")
-    build = boot / "images" / "yocto" / "walnascar" / BUILDS["walnascar"]
-    tree = boot / "images" / "experiments" / "42_0" / "walnascar" / "a8"
-    assert commands[0] == ["tar", "xf", str(build / "rootfs.tar.gz"), "-C", str(tree)]
-    assert ["mount", "--bind", str(tree), str(boot / "images" / IP_A8 / "image")] in commands
-    assert (tree / "home" / "root" / ".ssh" / "authorized_keys").is_file()
+    image = boot / "images" / IP_A8 / "image"
+    assert overlays(commands) == {
+        str(image): overlay_of(boot, build_rootfs(boot, "walnascar"), "42_0", IP_A8)}
+    assert not any(argv[0] == "tar" or argv[:2] == ["mount", "--bind"]
+                   and argv[-1] == str(image) for argv in commands)
+    assert not (boot / "images" / "experiments" / "42_0").exists()
+    fsid = start_stop.export_fsid("42_0", IP_A8)
+    assert ["exportfs", "-o", f"rw,no_root_squash,sync,no_subtree_check,fsid={fsid}",
+            f"{IP_A8}:{image}"] in commands
+    # the Yocto ssh directory of the user keys, no node host keys
+    assert (image / "home" / "root" / ".ssh" / "authorized_keys").is_file()
+    assert (image / "home" / "root" / ".ssh" / "id_rsa").read_text() == "private\n"
+    assert not (image / "etc" / "ssh").exists()
+    assert not (build_rootfs(boot, "walnascar") / "home" / "root" / ".ssh").exists()
     assert user_log(boot) == ""
+
+
+def test_start_yocto_copy_mode(boot: Path, commands: list[list[str]]) -> None:
+    """rootfs_mode copy: a full copy of the root of the build, bind mounted"""
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config("copy")) == 0
+    copy = boot / "images" / "experiments-rootfs" / "42_0" / IP_A8 / "root"
+    image = boot / "images" / IP_A8 / "image"
+    assert ["cp", "-a", "--reflink=auto", str(build_rootfs(boot, "dunfell")), str(copy)] in commands
+    assert ["mount", "--bind", str(copy), str(image)] in commands
+    assert ["exportfs", "-o", "rw,no_root_squash,sync,no_subtree_check",
+            f"{IP_A8}:{image}"] in commands
+
+
+def test_stop_removes_yocto_overlay(boot: Path, commands: list[list[str]],
+                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stop unmounts the overlay of the node and removes its upper layer;
+    the build is left as it is"""
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    commands.clear()
+    image = str(boot / "images" / IP_A8 / "image")
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 1 if path == image else 0)
+    assert start_stop.stop("42_0", [IP_A8], config(), user="alice") == 0
+    assert ["exportfs", "-u", f"{IP_A8}:{image}"] in commands
+    assert ["umount", "-l", image] in commands
+    assert not (boot / "images" / "experiments-rootfs" / "42_0").exists()
+    assert build_rootfs(boot, "dunfell").is_dir()
+    assert tftp_link(boot) == yocto_tftp("walnascar")
 
 
 def test_start_old_archive_argument_is_default(boot: Path, commands: list[list[str]]) -> None:
@@ -1069,8 +1121,8 @@ def test_start_yocto_dunfell(boot: Path, commands: list[list[str]]) -> None:
     """Another offered distro"""
     assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
     assert tftp_link(boot) == yocto_tftp("dunfell")
-    build = boot / "images" / "yocto" / "dunfell" / BUILDS["dunfell"]
-    assert commands[0][:3] == ["tar", "xf", str(build / "rootfs.tar.gz")]
+    assert list(overlays(commands).values()) == [
+        overlay_of(boot, build_rootfs(boot, "dunfell"), "42_0", IP_A8)]
 
 
 def test_start_yocto_reupload_keeps_build(boot: Path, commands: list[list[str]]) -> None:
@@ -1129,6 +1181,23 @@ def test_start_yocto_incomplete_falls_back(boot: Path, commands: list[list[str]]
     assert not any("dunfell" in " ".join(argv) for argv in commands)
 
 
+@pytest.mark.parametrize("rootfs", ["missing", "link", "file"])
+def test_start_yocto_without_rootfs_falls_back(boot: Path, commands: list[list[str]],
+                                               rootfs: str) -> None:
+    """A build without its unpacked root (layout of before, unpack not
+    done): never booted"""
+    path = build_rootfs(boot, "dunfell")
+    shutil.rmtree(path)
+    if rootfs == "link":
+        path.symlink_to(build_rootfs(boot, "walnascar"))
+    elif rootfs == "file":
+        path.write_text("")
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: yocto:dunfell not uploaded on the site" in user_log(boot)
+    assert not any("dunfell" in " ".join(argv) for argv in commands)
+
+
 def test_start_yocto_not_uploaded_falls_back(boot: Path, commands: list[list[str]]) -> None:
     """An offered distro without <target> link on the site"""
     (boot / "images" / "yocto" / "dunfell" / "a8").unlink()
@@ -1152,7 +1221,8 @@ def test_start_oci_not_deployed_falls_back(boot: Path, commands: list[list[str]]
     assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
     assert tftp_link(boot) == yocto_tftp("walnascar")
     assert "a8-4: default image: oci: kernel not deployed" in user_log(boot)
-    assert not any(argv[:3] == ["mount", "-t", "overlay"] for argv in commands)
+    assert list(overlays(commands).values()) == [
+        overlay_of(boot, build_rootfs(boot, "walnascar"), "42_0", IP_A8)]
 
 
 def test_start_oci_not_offered_falls_back(boot: Path, commands: list[list[str]]) -> None:
@@ -1197,8 +1267,9 @@ def test_start_invalid_image_falls_back(boot: Path, commands: list[list[str]], a
 
 def test_start_dropped_node_cleaned_up(boot: Path, commands: list[list[str]],
                                        monkeypatch: pytest.MonkeyPatch) -> None:
-    """Missed stop of 42, the Yocto tree of 43 can't be extracted: the
-    mounts, exports and TFTP link of 42 are removed, the node is not set up"""
+    """Missed stop of 42, the dunfell build of 43 removed during its start:
+    the mounts, exports and TFTP link of 42 are removed, the node is not
+    set up"""
     assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
     assert tftp_link(boot) == OCI_TFTP
     commands.clear()
@@ -1206,17 +1277,14 @@ def test_start_dropped_node_cleaned_up(boot: Path, commands: list[list[str]],
     monkeypatch.setattr(start_stop, "mount_count",
                         lambda path: 1 if path.startswith(str(boot / "images" / IP_A8)) else 0)
     monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: True)
-
-    def run(argv: list[str]) -> int:
-        commands.append(argv)
-        return 1 if argv[0] == "tar" else 0
-
-    monkeypatch.setattr(start_stop, "run", run)
+    # offered only dunfell: no default left once its build is removed
+    (boot / "images" / IP_A8 / "boot.json").write_text(
+        BOOT_CONFIG.replace('"yocto:walnascar"', '"yocto:dunfell"'))
+    remove_builds_in_boot_roots(monkeypatch, ["dunfell"], kernel_only=True)
     assert start_stop.start("yocto:dunfell", "alice", "43_0", [IP_A8], config()) == 1
     assert ["exportfs", "-u", f"{IP_A8}:{image}"] in commands
     assert ["umount", "-l", image] in commands
     assert not any(argv[0] == "mount" or argv[:2] == ["exportfs", "-o"] for argv in commands)
-    assert tftp_link(boot) == yocto_tftp("walnascar")
 
 
 def test_start_invalid_boot_config_cleaned_up(boot: Path, commands: list[list[str]],
@@ -1231,30 +1299,35 @@ def test_start_invalid_boot_config_cleaned_up(boot: Path, commands: list[list[st
     assert not any(argv[0] == "mount" for argv in commands)
 
 
+def remove_builds_in_boot_roots(monkeypatch: pytest.MonkeyPatch, distros: list[str],
+                                kernel_only: bool = False) -> None:
+    """The upload cleanup removes the builds of these distros (or their
+    kernel) once start.py resolved them, before their TFTP link is set"""
+    boot_roots = start_stop.boot_roots
+
+    def remove(boots: dict[str, start_stop.NodeBoot]) -> dict[str, start_stop.NodeRoot]:
+        roots = boot_roots(boots)
+        for distro in distros:
+            build = Path(start_stop.YOCTO_DIR) / distro / BUILDS[distro]
+            if kernel_only:
+                (build / "uImage").unlink(missing_ok=True)
+            else:
+                shutil.rmtree(build, ignore_errors=True)
+        return roots
+
+    monkeypatch.setattr(start_stop, "boot_roots", remove)
+
+
 def test_start_build_removed_during_start(boot: Path, commands: list[list[str]],
                                           monkeypatch: pytest.MonkeyPatch) -> None:
-    """The upload cleanup removes the resolved dunfell build while its root
-    is extracted: the node boots the default, its own tree, never a link to
+    """The upload cleanup removes the resolved dunfell build during the
+    start: the node boots the default, on its own overlay, never a link to
     the removed build"""
-    dunfell = boot / "images" / "yocto" / "dunfell" / BUILDS["dunfell"]
-
-    def run(argv: list[str]) -> int:
-        commands.append(argv)
-        if argv[0] == "tar":
-            os.makedirs(os.path.join(argv[-1], "home", "root"))
-            if str(dunfell) in argv[2]:
-                shutil.rmtree(dunfell)
-        return 0
-
-    monkeypatch.setattr(start_stop, "run", run)
+    remove_builds_in_boot_roots(monkeypatch, ["dunfell"])
     assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
     assert tftp_link(boot) == yocto_tftp("walnascar")
-    exp = boot / "images" / "experiments" / "42_0"
-    assert [argv[-1] for argv in commands if argv[0] == "tar"] == [
-        str(exp / "dunfell" / "a8"), str(exp / "walnascar" / "a8")]
-    binds = [argv[2] for argv in commands if argv[:2] == ["mount", "--bind"]
-             and argv[-1].endswith(f"{IP_A8}/image")]
-    assert binds == [str(exp / "walnascar" / "a8")]
+    assert list(overlays(commands).values()) == [
+        overlay_of(boot, build_rootfs(boot, "walnascar"), "42_0", IP_A8)]
     assert (f"a8-4: default image: {yocto_tftp('dunfell')} removed from the site"
             in user_log(boot))
 
@@ -1263,16 +1336,7 @@ def test_start_default_build_removed_during_start(boot: Path, commands: list[lis
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     """The default build removed during the start, no other one: not set
     up"""
-    walnascar = boot / "images" / "yocto" / "walnascar" / BUILDS["walnascar"]
-
-    def run(argv: list[str]) -> int:
-        commands.append(argv)
-        if argv[0] == "tar":
-            os.makedirs(os.path.join(argv[-1], "home", "root"))
-            shutil.rmtree(walnascar, ignore_errors=True)
-        return 0
-
-    monkeypatch.setattr(start_stop, "run", run)
+    remove_builds_in_boot_roots(monkeypatch, ["walnascar"])
     assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 1
     assert not os.path.lexists(boot / "tftpd" / IP_A8)
     assert not any(argv[0] == "mount" for argv in commands)
@@ -1381,26 +1445,30 @@ def test_node_without_boot_config_no_archive(boot: Path, commands: list[list[str
     assert tftp_link(boot) == yocto_tftp("walnascar")
 
 
-def test_start_mixed_choices_one_yocto_tree_per_distro(boot: Path,
-                                                       commands: list[list[str]]) -> None:
-    """Two A8 nodes booting dunfell in one experiment: one tar, two bind
-    mounts of the same tree"""
+def test_start_two_nodes_same_build(boot: Path, commands: list[list[str]]) -> None:
+    """Two A8 nodes booting dunfell in one experiment: the same lower layer,
+    two upper layers (the nodes don't see each other's writes), two NFS
+    filesystem ids, no tar"""
     assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8, IP_A8_2], config()) == 0
-    tree = boot / "images" / "experiments" / "42_0" / "dunfell" / "a8"
-    assert [argv[0] for argv in commands].count("tar") == 1
-    binds = [argv[-1] for argv in commands if argv[:3] == ["mount", "--bind", str(tree)]]
-    assert binds == [str(boot / "images" / ip_addr / "image") for ip_addr in (IP_A8, IP_A8_2)]
+    lower = build_rootfs(boot, "dunfell")
+    assert overlays(commands) == {
+        str(boot / "images" / ip_addr / "image"): overlay_of(boot, lower, "42_0", ip_addr)
+        for ip_addr in (IP_A8, IP_A8_2)}
+    assert not any(argv[0] == "tar" for argv in commands)
+    assert start_stop.export_fsid("42_0", IP_A8) != start_stop.export_fsid("42_0", IP_A8_2)
     assert tftp_link(boot, IP_A8) == tftp_link(boot, IP_A8_2) == yocto_tftp("dunfell")
 
 
 def test_start_mixed_fallback_and_choice(boot: Path, commands: list[list[str]]) -> None:
-    """One node falls back to walnascar, the other boots dunfell: one tree
-    per distro"""
+    """One node falls back to walnascar, the other boots dunfell: each on
+    the root of its build"""
     (boot / "images" / IP_A8_2 / "boot.json").write_text(
         BOOT_CONFIG.replace(', "dunfell"', ""))
     assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8, IP_A8_2], config()) == 0
-    exp = boot / "images" / "experiments" / "42_0"
-    assert [argv[-1] for argv in commands if argv[0] == "tar"] == [
-        str(exp / "dunfell" / "a8"), str(exp / "walnascar" / "a8")]
+    assert overlays(commands) == {
+        str(boot / "images" / IP_A8 / "image"):
+            overlay_of(boot, build_rootfs(boot, "dunfell"), "42_0", IP_A8),
+        str(boot / "images" / IP_A8_2 / "image"):
+            overlay_of(boot, build_rootfs(boot, "walnascar"), "42_0", IP_A8_2)}
     assert tftp_link(boot, IP_A8_2) == yocto_tftp("walnascar")
     assert "a8-5: default image: yocto:dunfell not offered" in user_log(boot)
