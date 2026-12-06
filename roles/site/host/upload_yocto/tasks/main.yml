@@ -409,7 +409,7 @@
   loop_control:
     label: "{{ item.target }}"
 
-# Yocto open images of the open nodes, per distro (yocto_open_distros)
+# Yocto open images of the open nodes of the site (yocto_open_site_distros)
 - name: Upload the Yocto open images per distro
   ansible.builtin.import_tasks: open.yml
   tags:

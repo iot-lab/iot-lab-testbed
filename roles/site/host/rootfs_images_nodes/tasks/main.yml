@@ -212,6 +212,26 @@
       iot-lab-testbed in env/<name>/group_vars/all (README.md)
     quiet: true
 
+- name: Check the distros of the Yocto open images of the site
+  ansible.builtin.assert:
+    that:
+      - yocto_open_distros is sequence
+      - yocto_open_distros is not string
+      - yocto_open_distros is not mapping
+      - yocto_open_distros | length <= 2
+      - yocto_open_distros | unique | length == yocto_open_distros | length
+      - yocto_open_distros | difference(yocto_distros) | length == 0
+      - yocto_open_distros | difference(yocto_build_versions_open.keys() | list) | length == 0
+      - open_linux_rootfs_targets is defined
+    fail_msg: >-
+      yocto_open_distros must list 2 Yocto distros at most (one unpacked root
+      of about 1 GB per distro and target on the site), each once, among
+      {{ yocto_distros }} with a build version in yocto_build_versions_open,
+      not a mapping per target (the targets are those of the open Linux
+      nodes of the site, yocto_open_site_distros); open_linux_rootfs_targets
+      must be defined (open_linux_rootfs_vars.yml). Got: {{ yocto_open_distros }}
+    quiet: true
+
 # Open A8 and Raspberry Pi 3 nodes (open_linux_switch_targets): every node of
 # these groups can switch its boot per experiment, with or without a tag
 # (doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment"). boot: the content of
@@ -241,7 +261,7 @@
                   'target': target,
                   'kernel': target_cfg.kernel,
                   'default': props.open_linux_default_image | default(open_linux_default_images[target]) | string,
-                  'yocto': yocto_open_distros[target] | default([]) | list,
+                  'yocto': yocto_open_site_distros[target] | default([]) | list,
                   'oci': ip_addr in open_linux_rootfs_by_ip,
                 },
               }) -%}
@@ -418,7 +438,7 @@
       {%- for target in open_linux_switch_ready_types -%}
         {%- set _ = result.update({open_linux_switch_targets[target].archi: {
               'default': open_linux_default_images[target],
-              'yocto': yocto_open_distros[target] | default([]) | list,
+              'yocto': yocto_open_site_distros[target] | default([]) | list,
               'oci': (open_linux_rootfs_tags[target] | default('')) | string | length > 0}}) -%}
       {%- endfor -%}
       {{ result }}

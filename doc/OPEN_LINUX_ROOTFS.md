@@ -197,7 +197,7 @@ into or an overlay of the nfs container has as lower layer.
 
 Disk: one unpacked tree per distro and target, about 1 GB each (plus the
 previous builds a running experiment keeps), the upper layers of the
-nodes (their writes) during the experiments.
+nodes (their writes) during the experiments. At most 2 distros per site.
 
 ## Inventory
 
@@ -225,9 +225,14 @@ nodes (their writes) during the experiments.
 - `open_linux_default_images`: default image per type, `yocto:walnascar`
   for `a8`, `yocto:dunfell` for `rpi3` (until walnascar boots on them);
   per node `node_properties.open_linux_default_image`
-- the distros offered per type are `yocto_open_distros` of the site
-  (`yocto_vars.yml`, `a8: [walnascar, dunfell]` by default, a site with
-  open Raspberry Pi 3 adds `rpi3: [dunfell, walnascar]`)
+- the Yocto distros of the site are `yocto_open_distros` (`yocto_vars.yml`,
+  `[walnascar, dunfell]` by default, 2 at most: asserted by
+  `download_yocto`, `upload_yocto` and `rootfs_images_nodes`); the targets
+  are derived from the nodes of the site, `yocto_open_site_distros`: the
+  types of `yocto_open_targets` with nodes on the site (group, archi and
+  gw_type of `open_linux_rootfs_targets`: Saclay `a8`, Grenoble `a8` and
+  `rpi3`, a site without open A8 gets no A8 image), each with the distros
+  that build it. Only these are downloaded, uploaded and offered.
 
 Select the image of a site in its group_vars
 (`env/<env>/group_vars/<site>.yml`, dicts merged):
@@ -274,7 +279,7 @@ every node of the type at once, the boot configuration
 - `default`: `open_linux_default_images[<type>]` or
   `node_properties.open_linux_default_image`; `setup_nodes` fails when it
   is not one of the offers of the node
-- `yocto`: `yocto_open_distros[<type>]` of the site; `oci`: the node has a
+- `yocto`: `yocto_open_site_distros[<type>]` of the site; `oci`: the node has a
   tag (its `rootfs` link)
 
 A type never switched on the host (no `boot.json` for any of its nodes)
@@ -321,9 +326,9 @@ nodes): the `/iotlab/tftpd` volume comes with a recreation by hand, which
 drops every export, so in a window without experiments on the open Linux
 nodes of the site. Until then the types are not ready and nothing changes.
 
-1. Private inventory: link `open_linux_images_vars.yml` (README.md), set
-   `yocto_open_distros` of the site (Raspberry Pi 3: `rpi3: [dunfell,
-   walnascar]`).
+1. Private inventory: link `open_linux_images_vars.yml` (README.md); the
+   Yocto targets follow the open nodes of the site, `yocto_open_distros`
+   (a list, 2 distros at most) only if the site differs from the default.
 2. Images, scripts and compose file, nothing changes for the running nodes
    (the types are not ready: the nfs container lacks the volume):
 

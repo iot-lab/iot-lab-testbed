@@ -88,9 +88,11 @@ yocto_target_distros:
   rpi5: walnascar
 
 # Yocto open images of the open nodes, per distro: site/host/upload_yocto
-# (open.yml) puts them in <data>/images/yocto/<distro>/<target>/ (root
-# archive, rootfs.tar.gz link to it, the boot files, .complete written
-# last), the directory start.py boots a node on for image=yocto:<distro>.
+# (open.yml) puts them in <data>/images/yocto/<distro>/<target>/ (the boot
+# files, the root archive unpacked in rootfs/, .complete written last), the
+# directory start.py boots a node on for image=yocto:<distro> (an overlay
+# per node with rootfs/ as lower layer). The targets are the open Linux
+# types of open_linux_rootfs_targets (their nodes on a site: yocto_open_site_distros).
 # img_dir: download directory of the images (yocto_targets); kernel_dir:
 #   download directory of the kernel (one of yocto_targets kernel_dirs)
 # images: per distro, the glob of the open archive in the download
@@ -124,15 +126,48 @@ yocto_open_targets:
     uenv: "overlays=\n"
     boot_script: true
 
-# Distros of the Yocto open images a site offers, per target (the order
-# doesn't choose the default image of a node type). Every site gets the A8
-# archives by default; a site without A8 opts out with a8: [] in its own
-# group_vars (hash_behaviour = merge), where a site also adds or changes
-# targets, e.g. Grenoble: rpi3: [dunfell, walnascar].
+# Distros of the Yocto open images a site offers, 2 at most (asserted by
+# download_yocto, upload_yocto and rootfs_images_nodes: one unpacked root of
+# about 1 GB per distro and target on the site host). The order doesn't
+# choose the default image of a node type (open_linux_default_images). A
+# site changes the list in its own group_vars (a list replaces the default).
 yocto_open_distros:
-  a8:
-    - walnascar
-    - dunfell
+  - walnascar
+  - dunfell
+
+# Yocto open images of the site per target, derived from its nodes: the
+# targets of yocto_open_targets with nodes of their open Linux type on the
+# site (group, archi and gw_type of open_linux_rootfs_targets: a8 the nodes
+# of <site>_nodes_node_a8, rpi3 of <site>_nodes_node_rpi3), each with the
+# distros of yocto_open_distros that build it (yocto_distro_targets) and
+# have an image for it (yocto_open_targets images). A site without open A8
+# gets no A8 image. Read by download_yocto, upload_yocto (open.yml) and
+# rootfs_images_nodes (boot.json of the nodes, offers of the site manager).
+yocto_open_site_distros: >-
+  {%- set result = {} -%}
+  {%- for tgt, tgt_cfg in yocto_open_targets.items() if tgt in open_linux_rootfs_targets -%}
+    {%- set type_cfg = open_linux_rootfs_targets[tgt] -%}
+    {%- set present = [] -%}
+    {%- for node in groups[site_name ~ '_nodes_' ~ type_cfg.group] | default([]) -%}
+      {%- set props = hostvars[node].node_properties | default({}) -%}
+      {%- set node_archi = (props.archi | default('')) if ':' in type_cfg.archi | default('')
+                           else (props.archi | default('')).split(':')[0] -%}
+      {%- set node_gw_type = props.gw_type | default('') or '' -%}
+      {%- if node_archi == type_cfg.archi | default(node_archi)
+            and node_gw_type == type_cfg.gw_type | default(node_gw_type) -%}
+        {%- set _ = present.append(node) -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- set distros = [] -%}
+    {%- for distro in yocto_open_distros
+          if distro in tgt_cfg.images and tgt in yocto_distro_targets[distro] | default([]) -%}
+      {%- set _ = distros.append(distro) -%}
+    {%- endfor -%}
+    {%- if present | length > 0 and distros | length > 0 -%}
+      {%- set _ = result.update({tgt: distros}) -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{ result }}
 
 # Build version of the open images per distro (download_yocto and
 # upload_yocto open.yml), the one the downloads of the main server hold

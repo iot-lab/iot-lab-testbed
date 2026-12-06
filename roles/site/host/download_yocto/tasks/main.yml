@@ -4,10 +4,30 @@
     yocto_project_root: "{{ project_root }}"
   delegate_to: localhost
 
+- name: Check the distros of the Yocto open images of the site
+  ansible.builtin.assert:
+    that:
+      - yocto_open_distros is sequence
+      - yocto_open_distros is not string
+      - yocto_open_distros is not mapping
+      - yocto_open_distros | length <= 2
+      - yocto_open_distros | unique | length == yocto_open_distros | length
+      - yocto_open_distros | difference(yocto_distros) | length == 0
+      - yocto_open_distros | difference(yocto_build_versions_open.keys() | list) | length == 0
+      - open_linux_rootfs_targets is defined
+    fail_msg: >-
+      yocto_open_distros must list 2 Yocto distros at most (one unpacked root
+      of about 1 GB per distro and target on the site), each once, among
+      {{ yocto_distros }} with a build version in yocto_build_versions_open,
+      not a mapping per target (the targets are those of the open Linux
+      nodes of the site, yocto_open_site_distros); open_linux_rootfs_targets
+      must be defined (open_linux_rootfs_vars.yml). Got: {{ yocto_open_distros }}
+    quiet: true
+
 # This role fetches the distro/target pairs the site needs, not everything
 # on yocto_remote_storage: the gateway image of each target
 # (yocto_target_distros, build version yocto_build_version) and the open
-# images the site offers (yocto_open_distros, build version
+# images the site offers (yocto_open_site_distros, build version
 # yocto_build_versions_open of the distro). It probes what's actually there
 # (failed_when: false below) rather than assuming it all exists -- a pair
 # not yet built and uploaded is simply skipped instead of aborting the
@@ -21,7 +41,7 @@
       {%- for tgt, distro in yocto_target_distros.items() -%}
         {%- set _ = result.append({'distro': distro, 'target': tgt, 'version': yocto_build_version}) -%}
       {%- endfor -%}
-      {%- for tgt, distros in yocto_open_distros.items() -%}
+      {%- for tgt, distros in yocto_open_site_distros.items() -%}
         {%- for distro in distros -%}
           {%- set _ = result.append({'distro': distro, 'target': tgt, 'version': yocto_build_versions_open[distro]}) -%}
         {%- endfor -%}
@@ -96,7 +116,7 @@
           {%- set _ = result.append({'distro': distro, 'dir': kname, 'version': yocto_build_version}) -%}
         {%- endfor -%}
       {%- endfor -%}
-      {%- for tgt, distros in yocto_open_distros.items() -%}
+      {%- for tgt, distros in yocto_open_site_distros.items() -%}
         {%- for distro in distros -%}
           {%- set _ = result.append({'distro': distro, 'dir': yocto_open_targets[tgt].kernel_dir, 'version': yocto_build_versions_open[distro]}) -%}
         {%- endfor -%}

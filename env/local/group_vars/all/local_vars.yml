@@ -138,13 +138,6 @@ open_linux_rootfs_tags:
   jetson-nano: 1.0.5
   jetson-orin: 1.0.5
 
-# Yocto open images of the open Raspberry Pi 3 nodes (their default
-# yocto:dunfell must be offered), the A8 ones from yocto_vars.yml (merged)
-yocto_open_distros:
-  rpi3:
-    - dunfell
-    - walnascar
-
 ipv6:
   # Unique local addresses (RFC 4193) of the nodes network: global ID
   # ab:ad1e:1071, subnet IDs from 48xx

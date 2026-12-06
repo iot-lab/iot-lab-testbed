@@ -2,7 +2,7 @@
 # Image of an experiment on the open A8 and Raspberry Pi 3 nodes
 # (doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment"): these nodes switch
 # their boot per experiment between the Yocto open images of the site
-# (yocto:<distro>, yocto_open_distros) and the root filesystem image (oci,
+# (yocto:<distro>, yocto_open_site_distros) and the root filesystem image (oci,
 # offered where open_linux_rootfs_tags sets a tag for the type, or
 # node_properties.open_linux_rootfs_tag for the node). setup_nodes writes
 # <images>/<ip>/boot.json for each node of these types, start.py reads it.
@@ -25,7 +25,7 @@ open_linux_switch_targets:
 
 # Image booted by the nodes of a switch type when the experiment doesn't
 # choose one, and outside the experiments: yocto:<distro> (one of
-# yocto_open_distros[<type>] of the site) or oci (the node needs a tag). A
+# yocto_open_site_distros[<type>] of the site) or oci (the node needs a tag). A
 # node overrides it with node_properties.open_linux_default_image (setup_nodes
 # checks it is offered to the node). The tag of open_linux_rootfs_tags no
 # longer chooses the default of these types: it offers oci.

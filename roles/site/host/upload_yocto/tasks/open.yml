@@ -16,38 +16,48 @@
 # A pair whose kernel and root are of different builds is skipped with a
 # warning, its current link left in place.
 #
-# Pairs: yocto_open_distros (per site); files: yocto_open_targets; build
-# version: yocto_build_versions_open, from the downloads of download_yocto
-# (env/common/group_vars/all/yocto_vars.yml). Run by main.yml and by
-# playbooks/local/setup.yml (tasks_from), tag yocto_open. Filters:
+# Pairs: yocto_open_site_distros (the open Linux node types of the site,
+# the distros of yocto_open_distros, 2 at most); files: yocto_open_targets;
+# build version: yocto_build_versions_open, from the downloads of
+# download_yocto (env/common/group_vars/all/yocto_vars.yml). Run by main.yml
+# and by playbooks/local/setup.yml (tasks_from), tag yocto_open. Filters:
 # filter_plugins/yocto_open.py.
 - name: Resolve project root directory
   ansible.builtin.set_fact:
     yocto_project_root: "{{ project_root }}"
   delegate_to: localhost
 
-- name: Validate yocto_open_distros
+- name: Check the distros of the Yocto open images of the site
   ansible.builtin.assert:
     that:
-      - item.0.key in yocto_open_targets
-      - item.1 in yocto_distros
-      - item.0.key in yocto_distro_targets[item.1]
-      - item.1 in yocto_open_targets[item.0.key].images
-      - item.1 in yocto_build_versions_open
+      - yocto_open_distros is sequence
+      - yocto_open_distros is not string
+      - yocto_open_distros is not mapping
+      - yocto_open_distros | length <= 2
+      - yocto_open_distros | unique | length == yocto_open_distros | length
+      - yocto_open_distros | difference(yocto_distros) | length == 0
+      - yocto_open_distros | difference(yocto_build_versions_open.keys() | list) | length == 0
+      - open_linux_rootfs_targets is defined
     fail_msg: >-
-      yocto_open_distros.{{ item.0.key }}: '{{ item.1 }}' is invalid -- the
-      target must be one of {{ yocto_open_targets.keys() | list }} and the
-      distro one of {{ yocto_distros }} that builds it, with an image in
-      yocto_open_targets and a build version in yocto_build_versions_open
-  loop: "{{ yocto_open_distros | dict2items | subelements('value') }}"
-  loop_control:
-    label: "{{ item.1 }}/{{ item.0.key }}"
+      yocto_open_distros must list 2 Yocto distros at most (one unpacked root
+      of about 1 GB per distro and target on the site), each once, among
+      {{ yocto_distros }} with a build version in yocto_build_versions_open,
+      not a mapping per target (the targets are those of the open Linux
+      nodes of the site, yocto_open_site_distros); open_linux_rootfs_targets
+      must be defined (open_linux_rootfs_vars.yml). Got: {{ yocto_open_distros }}
+    quiet: true
+
+- name: Report the Yocto open images of the site
+  ansible.builtin.debug:
+    msg: >-
+      Yocto open images of the open node types of the site:
+      {{ yocto_open_site_distros if yocto_open_site_distros else 'none (no open node of a Yocto type)' }}
 
 - name: Build list of open image pairs
   ansible.builtin.set_fact:
     yocto_open_pairs: >-
       {%- set result = [] -%}
-      {%- for tgt, distros in yocto_open_distros.items() -%}
+      {%- for tgt, distros in yocto_open_site_distros.items() -%}
         {%- for distro in distros -%}
           {%- set version = yocto_build_versions_open[distro] -%}
           {%- set _ = result.append(yocto_open_targets[tgt] | combine({

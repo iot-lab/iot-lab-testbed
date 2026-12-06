@@ -66,7 +66,7 @@
     fail_msg: >-
       Default image not offered to these nodes (open_linux_default_images or
       node_properties.open_linux_default_image: yocto:<distro> of
-      yocto_open_distros[<type>] of the site, or oci with an
+      yocto_open_site_distros[<type>] of the site, or oci with an
       open_linux_rootfs_tag): {{ invalid | join(', ') }}
     quiet: true
   vars:
