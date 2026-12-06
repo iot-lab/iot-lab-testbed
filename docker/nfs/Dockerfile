@@ -7,9 +7,12 @@ ENV DEBIAN_FRONTEND noninteractive
 
 # libnss-ldapd and nslcd: LDAP users and groups (users of the experiments),
 # libnss-ldap is no longer in Debian. python3-ldap: start_stop_experiment.
-# nbd-server: Docker disks of the open Linux nodes (Jetson)
+# nbd-server: Docker disks of the open Linux nodes (Jetson). e2fsprogs and
+# mount (mkfs.ext4, losetup): disk of the experiments of start_stop_experiment
 RUN apt-get update && apt-get install -y --no-install-recommends \
+  e2fsprogs \
   libnss-ldapd \
+  mount \
   nbd-server \
   nfs-kernel-server \
   nslcd \

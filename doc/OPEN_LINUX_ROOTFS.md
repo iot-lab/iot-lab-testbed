@@ -117,6 +117,8 @@ their default, with the reason in the user image log of the experiment.
   - `copy`: copy of the version in
     `/iotlab/images/experiments-rootfs/<exp_id>/<ip>/root`, bind mounted
 
+  `/iotlab/images/experiments-rootfs/<exp_id>/` is the disk of the
+  experiment (below), mounted first.
   then writes the ssh keys in `/root/.ssh` of the node root filesystem
   (`home/root/.ssh` on a Yocto build, whose host keys are the key pairs of
   the user).
@@ -133,6 +135,37 @@ ssh keys: the key pairs of the user (`/iotlab/users/<user>/.ssh/id_*`, from
 the ssh frontend), and appended to `authorized_keys` (the keys of the image
 are kept): admin and servers keys, the frontend key of the user, the keys
 registered on the web portal (LDAP).
+
+### Disk of an experiment
+
+The writes of the nodes of an experiment are capped: before the roots of
+its nodes (overlay or copy, Yocto builds, `oci` and user images),
+`start.py` creates the sparse file
+`/iotlab/images/experiments-rootfs/<exp_id>.img` of
+`rootfs_experiment_size` (10G by default), formats it (`mkfs.ext4 -q -F
+-E lazy_itable_init=1,lazy_journal_init=1 -m 0`, a few seconds) and loop
+mounts it (`mount -o loop`) on `/iotlab/images/experiments-rootfs/<exp_id>/`,
+where the upper and work directories (or the copies) of the nodes go. The
+nodes of the experiment share it: once it is full, a write on any of them
+fails with "No space left on device". The site host disk is no longer filled by one experiment.
+
+If the disk can't be set up (disk of the site host full, `mkfs.ext4`
+error, no free loop device), no node of the experiment on an overlay is set
+up: "<node>: not set up: no disk for the root filesystems of the
+experiment on the site" in the user image log, "disk of the experiment not
+set up" in the script log; never a fallback to a plain directory. The
+nodes on the Yocto tree of the experiment (no `boot.json`) don't use it.
+
+Loop devices: the privileged nfs container sees the `/dev/loop*` of the
+host at its creation (and `/dev/loop-control`); a loop device created by
+the kernel later is not in its `/dev`. Experiments at once on a site: at
+most the free loop devices of the container (`losetup -l` and
+`ls /dev/loop*` in the container).
+
+Disk budget per site: the shared images (the deployed OCI versions and the
+unpacked Yocto builds, about 25 GB) plus the cap (10 GB) times the
+experiments running at once on the open Linux nodes of the site. The files
+are sparse: an experiment uses what its nodes write.
 
 ### Boot of the node
 
@@ -162,10 +195,20 @@ The site manager powers the node on, as before:
 ### Experiment stop
 
 `stop.py` (same arguments): unexports the node directories, unmounts
-`shared` and `image` (lazy), removes `experiments/<exp_id>` and
-`experiments-rootfs/<exp_id>` (the upper layers, Yocto builds included),
-and points the TFTP link of the nodes with a `boot.json` back to their
-default. The journal of the nodes is copied for the user, not on a Yocto
+`shared` and `image` (lazy), removes `experiments/<exp_id>`, then unmounts
+the disk of the experiment (lazily if still busy; the loop device is
+detached with the unmount, or once released), deletes
+`experiments-rootfs/<exp_id>.img` and the mount point (the upper layers,
+Yocto builds included), and points the TFTP link of the nodes with a
+`boot.json` back to their default. A disk that can't be unmounted is kept
+(error in the script log). An experiment started before the disks (plain
+directory) is removed as before.
+
+Missed stop: `start.py` on a node still set up for a previous experiment
+(stop never run) unmounts and unexports that root, then unmounts and
+deletes the disk of that experiment once no other node has its root on it.
+A disk whose mounts were lost (restart of the nfs container) and whose
+stop never ran stays as a file: remove it by hand (below). The journal of the nodes is copied for the user, not on a Yocto
 build (journal in memory).
 
 ### Yocto open images
@@ -199,7 +242,8 @@ into or an overlay of the nfs container has as lower layer.
 
 Disk: one unpacked tree per distro and target, about 1 GB each (plus the
 previous builds a running experiment keeps), the upper layers of the
-nodes (their writes) during the experiments. At most 2 distros per site.
+nodes (their writes) on the disk of their experiment (Disk of an
+experiment). At most 2 distros per site.
 
 ## Inventory
 
@@ -216,7 +260,12 @@ nodes (their writes) during the experiments. At most 2 distros per site.
   `node_a8`, `linux/arm/v7`, `debian-armhf`, `uboot-nand`; `rpi3`:
   `node_rpi3`, `linux/arm/v7`, `debian-armhf`, `uboot-sd-legacy`, no tag by
   default)
-- `open_linux_rootfs_mode`: `overlay` or `copy`
+- `open_linux_rootfs_mode`: `overlay` or `copy`; with `copy`, the copies
+  of the nodes (2.3 GB each for the official image) count in the disk of
+  the experiment
+- `rootfs_experiment_size`: size of the disk of an experiment (Disk of an
+  experiment), `10G` by default, a `truncate` size; 15G at most to start
+  with (`release_experiment_max_size`, asserted by `release_experiment`)
 
 `env/common/group_vars/all/open_linux_images_vars.yml` (linked in
 `env/<name>/group_vars/all` as the other shared files, README.md):
@@ -344,7 +393,9 @@ nodes of the site. Until then the types are not ready and nothing changes.
 
 3. Window without experiments, before the experiments resume, steps 3 and 4
    together. On the site host, recreate the nfs container (`idle.py --all`
-   restores the idle nodes at its start) and check it:
+   restores the idle nodes at its start; an nfs image with `mkfs.ext4` and
+   `losetup`, Prerequisites, and the container sees the loop devices of
+   the host at its creation) and check it:
 
    ```
    docker compose -f /iotlab/docker-compose.yml up -d --no-deps --force-recreate nfs
@@ -405,6 +456,21 @@ ansible-playbook playbooks/site/setup_host.yml -l <site>-host --tags release_exp
 
 Restarting the nfs container is visible to the gateways and the running
 experiments: do it outside experiments.
+
+The disk of an experiment needs `mkfs.ext4` (`e2fsprogs`) and `losetup`
+(`mount`) in the image, installed explicitly by `docker/nfs/Dockerfile`
+(not in every Debian base image), and the loop devices: the nfs container
+is `privileged: true` in the compose files of the sites and of the local
+testbed (unchanged). `release_experiment` checks the commands in the image
+with python3. A leftover disk (missed stop after a restart of the nfs
+container) is removed on the site host, in a window without the
+experiment:
+
+```
+docker exec nfs sh -c 'grep experiments-rootfs /proc/self/mountinfo; ls -l /iotlab/images/experiments-rootfs/'
+docker exec nfs umount /iotlab/images/experiments-rootfs/<exp_id>
+docker exec nfs rm /iotlab/images/experiments-rootfs/<exp_id>.img
+```
 
 ### overlay over NFS
 

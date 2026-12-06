@@ -152,3 +152,10 @@ open_linux_rootfs_mode: overlay
 # Size of the Docker disk of the nodes of the docker_disk types, a sparse
 # file per node on the site host during an experiment (truncate size)
 open_linux_docker_disk_size: 16G
+
+# Disk of the root filesystems of an experiment (overlay upper layers, or
+# copies), a sparse ext4 file loop mounted per experiment on the site host
+# (truncate size): caps the writes of all the nodes of the experiment
+# together ("No space left on device" on the nodes once full). 15G at most
+# to start with (asserted by release_experiment)
+rootfs_experiment_size: 10G

@@ -12,7 +12,7 @@ Deployed by the `site/host/release_experiment` role in
 /iotlab/images/start_stop_experiment, with:
 
 * `start_stop.ini`: LDAP server, root filesystem mode (overlay or copy),
-  Docker disk size
+  Docker disk size, disk size of an experiment (`rootfs_experiment_size`)
 * `authorized_keys`: admin and servers ssh keys of root on the nodes
 
 
@@ -91,6 +91,21 @@ the idle root filesystem of each node again as it was (same layers, same
 NFS filesystem id: `fsid` and `lower` in
 /iotlab/images/experiments-rootfs/idle/<ip_addr>/), so that the running
 node keeps its file handles.
+
+Disk of an experiment: the roots of its nodes on an overlay (or a copy)
+are in /iotlab/images/experiments-rootfs/<exp_id>/, an ext4 filesystem in
+the sparse file /iotlab/images/experiments-rootfs/<exp_id>.img of
+`rootfs_experiment_size` (10G by default), loop mounted by `start.py`
+before the roots (`truncate`, `mkfs.ext4 -m 0`, `mount -o loop`). The
+nodes of the experiment share it: once full, they get "No space left on
+device". If it can't be set up (no free loop device, mkfs or truncate
+error) these nodes are not set up ("<node>: not set up: no disk ..." in
+the user image log): never an unbounded directory. `stop.py` unmounts it
+once the roots of the nodes are unmounted and unexported (the loop device
+goes with the unmount), then deletes the file. A start on a node still set
+up for a previous experiment (missed stop) also unmounts and deletes the
+disk of that experiment, once no other node has its root on it. The idle
+roots (experiments-rootfs/idle/) are not on a disk.
 
 Nodes with the `docker-disk` marker get an empty Docker disk per
 experiment, /iotlab/nbd/<ip_addr>.img (nbd-server of the nfs container).

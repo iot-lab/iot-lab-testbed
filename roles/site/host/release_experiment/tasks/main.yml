@@ -3,7 +3,17 @@
 # (tools/start_stop_experiment, doc/OPEN_LINUX_ROOTFS.md), run by the site
 # manager in the nfs container.
 
-- name: Check the nfs container image has python3 and python3-ldap
+- name: Check the disk size of the experiments
+  ansible.builtin.assert:
+    that:
+      - rootfs_experiment_size is match('^[0-9]+[KMG]?$')
+      - rootfs_experiment_size | human_to_bytes <= release_experiment_max_size | human_to_bytes
+    fail_msg: >-
+      rootfs_experiment_size ({{ rootfs_experiment_size }}): a size of truncate
+      (10G), {{ release_experiment_max_size }} at most
+    quiet: true
+
+- name: Check the nfs container image has python3, python3-ldap and the disk tools
   ansible.builtin.command:
     argv:
       - docker
@@ -13,7 +23,10 @@
       - python3
       - "{{ release_experiment_nfs_image }}"
       - -c
-      - import ldap
+      - >-
+        import ldap, shutil, sys;
+        missing = [cmd for cmd in ('mkfs.ext4', 'losetup', 'truncate') if not shutil.which(cmd)];
+        sys.exit('missing: ' + ' '.join(missing) if missing else 0)
   register: release_experiment_python3
   changed_when: false
   failed_when: false
@@ -21,9 +34,10 @@
 - name: Fail if the nfs container image can't run the scripts
   ansible.builtin.fail:
     msg: >-
-      {{ release_experiment_nfs_image }} has no python3 or python3-ldap
-      ({{ release_experiment_python3.stderr | default('') | trim }}): the
-      experiment scripts are python3. Deploy an nfs image with them first
+      {{ release_experiment_nfs_image }} has no python3, python3-ldap or
+      disk tools ({{ release_experiment_python3.stderr | default('') | trim }}):
+      the experiment scripts are python3 and create a disk per experiment
+      (mkfs.ext4, losetup). Deploy an nfs image with them first
       (doc/OPEN_LINUX_ROOTFS.md), the scripts of the site are left unchanged.
   when: release_experiment_python3.rc != 0
 

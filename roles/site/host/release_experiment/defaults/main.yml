@@ -4,6 +4,8 @@ release_experiment_ssh_config: "{{ iotlab_ssh_config }}"
 # The scripts run in the nfs container (site manager, ssh): they need
 # python3 and python3-ldap in its image
 release_experiment_nfs_image: "fitiotlab/iot-lab-nfs:{{ docker_nfs_version | default('latest') }}"
+# Largest rootfs_experiment_size accepted (open_linux_rootfs_vars.yml)
+release_experiment_max_size: 15G
 # Admin and servers ssh keys of root on the open Linux nodes, shared with the
 # gateway images (upload_yocto, deploy_rootfs_images)
 release_experiment_site_files: "{{ site_keys_dir }}"
