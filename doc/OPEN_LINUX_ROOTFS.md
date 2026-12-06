@@ -7,8 +7,12 @@ are deployed on the site host like the gateway images
 ([GATEWAY_ROOTFS.md](GATEWAY_ROOTFS.md)). Each node of an experiment gets its
 own writable root filesystem on top of the deployed version.
 
-The switch is per site and per node: the nodes without a selected tag keep
-booting the Yocto image, unchanged.
+The open A8 and Raspberry Pi 3 nodes choose their image per experiment: a
+Yocto open image of the site (`yocto:<distro>`), the root filesystem image
+(`oci`) where the site deploys one for the node, or an image of the user;
+each node has a default (see Image of an experiment). The other open Linux
+nodes (Jetson, Raspberry Pi 4 and 5) boot the root filesystem image of their
+tag.
 
 ## Overview
 
@@ -63,8 +67,8 @@ Linux images of a site:
 |---|---|
 | `rootfs_images_nodes` | `open_linux_rootfs_nodes`: open Linux nodes with a tag, their address, type, image platform |
 | `deploy_rootfs_images` | pulls each selected image, unpacks a new version in `/iotlab/data/oci/open/<flavour>/<version>/` (version = 12 first characters of the image ID), copies its boot files to `/iotlab/data/tftpd/oci/open/<flavour>/<version>/`, points the tag links to the version |
-| `configure_dhcp` | `filename "<ip>/uImage"` for the open A8 nodes booting an image (`"uImage"` for the others, the Yocto kernel) |
-| `setup_nodes` | per node: `/iotlab/data/images/<ip>/rootfs -> /iotlab/oci/open/<flavour>/<tag>` (path in the nfs container), `/iotlab/data/tftpd/<ip> -> oci/open/<flavour>/<tag>/a8`; both removed for the nodes back on Yocto |
+| `configure_dhcp` | `filename "<ip>/uImage"` for every open A8 node and `filename "<ip>/zImage"` for every open Raspberry Pi 3 node, with or without a tag (their kernel in their TFTP link) |
+| `setup_nodes` | per node with a tag: `/iotlab/data/images/<ip>/rootfs -> /iotlab/oci/open/<flavour>/<tag>` (path in the nfs container), removed for the nodes without; per open A8 and Raspberry Pi 3 node: `/iotlab/data/images/<ip>/boot.json` (Image of an experiment) and `/iotlab/data/tftpd/<ip>` created when missing, to the default of the node; the other types: `/iotlab/data/tftpd/<ip> -> oci/open/<flavour>/<tag>/<type>` |
 
 Unlike the gateway images, nothing of the site is added to an open Linux
 image (keys, udev rules): its versions are the image as built, the keys
@@ -86,11 +90,24 @@ The site manager runs, in the `nfs` container (ssh, `host_nfs`), as with the
 Yocto images:
 
 ```
-/iotlab/images/start_stop_experiment/start.py <yocto image> <user> <exp_id>_<n> <ip>...
+/iotlab/images/start_stop_experiment/start.py <image> <user> <exp_id>_<n> <ip>...
 ```
+
+`<image>` is the image chosen for the experiment: `default`,
+`yocto:<distro>`, `oci`, or the path of an image of the user
+(`/iotlab/user-images/...`, User images). An absolute path of another kind
+(the Yocto archive the site manager passed before the image choice) is read
+as `default`; any other value is invalid: the nodes with a `boot.json` boot
+their default, with the reason in the user image log of the experiment.
 
 `start.py`, for each node:
 
+- **node with a boot configuration** (`/iotlab/images/<ip>/boot.json`, open
+  A8 and Raspberry Pi 3): resolves the image to its build or version
+  (Image of an experiment), points `/iotlab/tftpd/<ip>` to its kernel
+  directory, then sets up the root filesystem of the same build or version
+  as below (the Yocto tree in
+  `/iotlab/images/experiments/<exp_id>/<distro>/<target>/`).
 - **node booting an image** (`/iotlab/images/<ip>/rootfs` link): resolves the
   tag to its version (a later deployment of the tag doesn't change a running
   experiment), and mounts on `/iotlab/images/<ip>/image`:
@@ -100,9 +117,10 @@ Yocto images:
     `/iotlab/images/experiments-rootfs/<exp_id>/<ip>/root`, bind mounted
 
   then writes the ssh keys in `/root/.ssh` of the node root filesystem.
-- **other nodes**: the Yocto image is extracted once in
-  `/iotlab/images/experiments/<exp_id>/`, keys in `home/root/.ssh`, bind
-  mounted on `/iotlab/images/<ip>/image` of each of these nodes (as before).
+- **other nodes without boot configuration**: `<image>` is a Yocto archive,
+  extracted once in `/iotlab/images/experiments/<exp_id>/`, keys in
+  `home/root/.ssh`, bind mounted on `/iotlab/images/<ip>/image` of each of
+  these nodes (as before the image choice).
 - binds `/iotlab/users/<user>/shared` on `/iotlab/images/<ip>/shared`.
 - exports to the node only: `image` (rw, `no_root_squash`, and an `fsid`
   per experiment and node for an overlay: nfsd needs one, an overlay has no
@@ -117,10 +135,17 @@ registered on the web portal (LDAP).
 
 The site manager powers the node on, as before:
 
-1. DHCP: `filename "<ip>/uImage"`, root path
-   `/iotlab/images/<ip>/image`.
-2. The NAND U-Boot loads `<ip>/uImage` from `tftp-open-linux` (same TFTP
-   directory as the gateways): the kernel of the deployed image.
+1. DHCP: `filename "<ip>/uImage"` (A8) or `"<ip>/zImage"` (Raspberry Pi
+   3), root path `/iotlab/images/<ip>/image`, for every open A8 and
+   Raspberry Pi 3 node.
+2. The NAND U-Boot of the A8 loads `<ip>/uImage` from `tftp-open-linux`
+   (same TFTP directory as the gateways). The boot script of the SD card of
+   the Raspberry Pi 3 (the one of their Yocto image) loads `rpi3/<file>`
+   (kernel, device tree): `tftp-open-linux` maps it to `<client ip>/<file>`
+   (`--map-file /etc/tftpd.map`, rule `r ^rpi3/(.*) \i/\1`,
+   `configure_docker`). `<ip>` is the link set by `start.py`: the kernel of
+   the Yocto build or of the deployed version of the image of the
+   experiment (Image of an experiment).
 3. The kernel mounts the root filesystem over NFS (`root=/dev/nfs ip=dhcp`),
    writable: the `/sbin/init` of the image starts systemd directly (no RAM
    overlay, unlike the gateways).
@@ -135,7 +160,8 @@ The site manager powers the node on, as before:
 
 `stop.py` (same arguments): unexports the node directories, unmounts
 `shared` and `image` (lazy), removes `experiments/<exp_id>` and
-`experiments-rootfs/<exp_id>`.
+`experiments-rootfs/<exp_id>`, and points the TFTP link of the nodes with a
+`boot.json` back to their default.
 
 ## Inventory
 
@@ -144,12 +170,28 @@ The site manager powers the node on, as before:
 - `open_linux_rootfs_image`: image name,
   `fitiotlab/iot-lab-open-linux-iotlab`
 - `open_linux_rootfs_tags`: tag per node type; by default the Jetson nodes
-  (`jetson-nano`, `jetson-orin`) boot `1.0.5`, the other types boot the
-  Yocto image until a site sets their tag
+  (`jetson-nano`, `jetson-orin`) boot `1.0.5`. For the open A8 and
+  Raspberry Pi 3 the tag offers the image (`oci`), it no longer makes it
+  the default (`open_linux_default_images`)
 - `open_linux_rootfs_targets`: inventory group, platform, flavour (directory
   of the base image family) and bootloader of each node type (`a8`:
-  `node_a8`, `linux/arm/v7`, `debian-armhf`, `uboot-nand`)
+  `node_a8`, `linux/arm/v7`, `debian-armhf`, `uboot-nand`; `rpi3`:
+  `node_rpi3`, `linux/arm/v7`, `debian-armhf`, `uboot-sd-legacy`, no tag by
+  default)
 - `open_linux_rootfs_mode`: `overlay` or `copy`
+
+`env/common/group_vars/all/open_linux_images_vars.yml` (linked in
+`env/<name>/group_vars/all` as the other shared files, README.md):
+
+- `open_linux_switch_targets`: the types choosing their image per
+  experiment, their inventory group, OAR archi and kernel (`a8`:
+  `node_a8`, `a8`, `uImage`; `rpi3`: `node_rpi3`, `rpi3`, `zImage`)
+- `open_linux_default_images`: default image per type, `yocto:walnascar`
+  for `a8`, `yocto:dunfell` for `rpi3` (until walnascar boots on them);
+  per node `node_properties.open_linux_default_image`
+- the distros offered per type are `yocto_open_distros` of the site
+  (`yocto_vars.yml`, `a8: [walnascar, dunfell]` by default, a site with
+  open Raspberry Pi 3 adds `rpi3: [dunfell, walnascar]`)
 
 Select the image of a site in its group_vars
 (`env/<env>/group_vars/<site>.yml`, dicts merged):
@@ -170,6 +212,97 @@ Or a single node (canary, rollback), in `nodes-properties.yml`:
 The tags are the tags of `fitiotlab/iot-lab-open-linux-iotlab`
 (iot-lab-open-linux, `make push-open-linux-iotlab TAG=<tag>`, built with the
 A8 kernels: `IOTLAB_YOCTO_DIR`).
+
+## Image of an experiment
+
+The open A8 nodes (`node_a8`) and Raspberry Pi 3 nodes (`node_rpi3`)
+switch their boot per experiment: kernel and root filesystem come from the
+same Yocto build or image version, so that the modules match the kernel.
+
+`setup_nodes` writes, for every node of these types of the site at once
+(a node without it boots the Yocto archive of the site manager), the boot
+configuration `/iotlab/data/images/<ip>/boot.json`:
+
+```json
+{"target": "a8", "kernel": "uImage", "default": "yocto:walnascar", "yocto": ["walnascar", "dunfell"], "oci": true}
+```
+
+- `target`: directory of the boot files in the Yocto builds and in the
+  image versions; `kernel`: the file of the DHCP filename
+- `default`: `open_linux_default_images[<type>]` or
+  `node_properties.open_linux_default_image`; `setup_nodes` fails when it
+  is not one of the offers of the node
+- `yocto`: `yocto_open_distros[<type>]` of the site; `oci`: the node has a
+  tag (its `rootfs` link)
+
+The site manager gets the offers per OAR archi (`open_linux_images_by_archi`,
+`rootfs_images_nodes`) and passes the image of the experiment as the first
+argument of `start.py` and `stop.py` (Experiment start).
+
+TFTP link `/iotlab/data/tftpd/<ip>` (`/iotlab/tftpd/<ip>` in the nfs
+container), relative to the TFTP root:
+
+- `yocto/<distro>/<target>.<image>-<time>`: the build `upload_yocto`
+  points `/iotlab/data/images/yocto/<distro>/<target>` to, resolved at the
+  start of the experiment. `tftp-open-linux` sees the builds in
+  `/var/tftpd/yocto` (volume of `/iotlab/data/images/yocto`, read only).
+- `oci/open/<flavour>/<version>/<target>`: the deployed version of the node
+  (never the tag: a new deployment doesn't move the kernel of a running
+  experiment).
+
+`start.py` sets it before the mounts, `stop.py` back to the default. A
+choice the node can't boot (not offered, not uploaded, not deployed) falls
+back to the default, with the reason in
+`~/.iot-lab/<exp_id>/log/user-image.log`. `setup_nodes` creates the link
+only when it is missing (first deployment), to the default resolved to its
+build or version, never under a running experiment; a default not on the
+site yet (not uploaded) leaves the node without link until its first
+experiment, with a warning. The cleanup of `upload_yocto` keeps the builds a
+link names. These nodes never get the `idle` marker.
+
+### Switch of a site
+
+The nfs container needs the `/iotlab/tftpd` volume before `setup_nodes`
+writes `boot.json` (it checks it): `restart_docker` keeps the nfs container
+(NFS clients of the running nodes), so it is recreated by hand, which drops
+every export: in a window without experiments on the open Linux nodes of the
+site. `tftp-open-linux` gets its map file when `restart_docker` recreates
+it, after `setup_nodes`: until the link of a Raspberry Pi 3 exists, its
+`rpi3/<file>` requests fail.
+
+1. Private inventory: link `open_linux_images_vars.yml` (README.md), set
+   `yocto_open_distros` of the site (Raspberry Pi 3: `rpi3: [dunfell,
+   walnascar]`).
+2. Images, scripts and compose file, nothing changes for the running nodes:
+
+   ```
+   ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
+       --tags download_yocto,upload_yocto,release_experiment,configure_docker
+   ```
+
+3. Window without experiments, on the site host: recreate the nfs container
+   (`idle.py --all` restores the idle nodes at its start) and check it:
+
+   ```
+   docker compose -f /iotlab/docker-compose.yml up -d --no-deps --force-recreate nfs
+   docker inspect --format '{{ json .Mounts }}' nfs | grep /iotlab/tftpd
+   ```
+
+4. Boot configuration, links, DHCP, then `tftp-open-linux` recreated with
+   its map file (`restart_docker`):
+
+   ```
+   ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
+       --tags configure_dhcp,setup_nodes,restart_docker
+   ```
+
+   Check: `boot.json` of every open A8 and Raspberry Pi 3 node, their
+   `/iotlab/data/tftpd/<ip>` links, `filename "<ip>/uImage"` and
+   `"<ip>/zImage"` in `/iotlab/conf/dhcp/dhcpd.conf`.
+
+`setup_host.yml` as a whole runs `setup_nodes` before `configure_docker`:
+on a site whose nfs container lacks the volume, it stops at the check of
+`setup_nodes` until step 3 is done.
 
 ## Prerequisites
 
@@ -234,7 +367,9 @@ privileged nfs container). Validate it on a test site first (below); use the
    With `--check`, the images are only listed (not pulled nor unpacked),
    with the DHCP and per-node link changes.
 
-4. Submit an experiment with the node: it boots the image.
+4. Submit an experiment with the node: it boots the image (open A8 and
+   Raspberry Pi 3: with `image=oci`, their default stays
+   `open_linux_default_images`, Image of an experiment).
 
 The open Linux nodes boot the deployed version at their next experiment, no
 reboot to schedule. The deployment fails if the image has no A8 kernel
@@ -292,8 +427,9 @@ group_vars and run `release_experiment` again.
 ### Rollback
 
 Remove the tag (node or site), run `deploy_rootfs_images.yml` again: the
-next experiments of the nodes boot the Yocto image (DHCP `uImage`, no
-`rootfs` link). A running experiment keeps its root filesystem until it
+open A8 and Raspberry Pi 3 nodes no longer offer `oci` (`boot.json`, no
+`rootfs` link), their default must then be a Yocto distro (checked by
+`setup_nodes`). A running experiment keeps its root filesystem until it
 stops.
 
 ### Cleanup
@@ -302,7 +438,10 @@ As for the gateway images (GATEWAY_ROOTFS.md, Cleanup), the same command
 also removes the open Linux versions no tag points to anymore, keeping the
 `rootfs_images_keep` most recent ones. A version mounted as lower layer of
 a running experiment overlay is never removed (checked in the nfs
-container). Copies (`copy` mode) don't depend on the version.
+container). Copies (`copy` mode) don't depend on the version. The versions
+named by the TFTP link of an open A8 or Raspberry Pi 3 node outside the
+experiments (default `oci`) are not checked: run the cleanup with no such
+node, or point their links to a kept version first.
 
 ## Linux nodes without gateway (PoE)
 
@@ -594,10 +733,11 @@ Boot delay and timeout per archi: `POWER_BOOT_DELAYS`,
 `POWER_BOOT_TIMEOUTS` (`configure_sm_power_boot_delays`,
 `configure_sm_power_boot_timeouts`).
 
-A8 nodes: no change for the official image: the site manager passes the Yocto image
-path of the A8 driver (`_LINUX_DIST_PATH`), `start.py` ignores it for the
-nodes booting an image. The Yocto image path must stay valid as long as a
-node of the site boots it.
+Open A8 and Raspberry Pi 3 nodes: the site manager passes the image of the
+experiment (`default`, `yocto:<distro>`, `oci`, or the path of the user
+image it pulled), `start.py` and `stop.py` read the boot of each node from
+its `boot.json` (Image of an experiment). An older site manager passing the
+Yocto archive of its driver gets the default of each node.
 
 User images: see User images. The site manager doesn't pass one yet.
 
@@ -648,9 +788,10 @@ In place, on the site:
 - `start.py <user image path> <user> <exp_id>_<n> <ips>`: the user image is
   the lower layer of the overlay of the nodes, instead of their deployed
   version. Refused (error): image of another user or another experiment,
-  incomplete image, node without a deployed version (all the open Linux
-  nodes, open A8 included, boot root filesystem images: no Yocto image).
-  Nodes of another flavour or base version than the image boot their
+  incomplete image, node without a deployed version. An open A8 or
+  Raspberry Pi 3 node (`boot.json`) without a deployed version, or that
+  can't boot the image, boots its default, with the reason in the user
+  image log. Nodes of another flavour or base version than the image boot their
   deployed version (warning in `journalctl -t nfsd`). A node booting the image boots the
   kernel and initrd of its deployed version (TFTP): the modules of the
   image must match, and the restrictions of the experiments (UEFI nodes)
@@ -686,7 +827,6 @@ and iot-lab-site-manager):
 
 Not done yet (plans in `/work/iot-lab/plans`):
 
-- Web portal: the image field of the experiment form.
 - Private images and a registry of IoT-LAB as a cache of the user images
   (pull time within the 480 s of the OAR prologue, Docker Hub limits).
 - Images of experiments that never stopped cleanly stay in

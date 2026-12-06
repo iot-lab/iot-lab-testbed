@@ -78,8 +78,16 @@ services:
   tftp-open-linux:
     image: fitiotlab/iot-lab-tftp:{{ docker_tftp_version }}
     container_name: tftp-open-linux
+    # CMD of the image with the map file: the boot script of the SD card of
+    # the open Raspberry Pi 3 nodes loads rpi3/<file>, mapped to <client
+    # ip>/<file>, the TFTP link of the node (doc/OPEN_LINUX_ROOTFS.md)
+    command: ["/usr/sbin/in.tftpd", "--foreground", "--listen", "--user", "tftp", "--address", "0.0.0.0:69", "--secure", "--map-file", "/etc/tftpd.map", "/var/tftpd"]
     volumes:
       - {{ data_root_path }}/tftpd:/var/tftpd
+      # Yocto open images (upload_yocto), the targets of yocto/<distro>/<build>
+      # TFTP links of the open A8 and Raspberry Pi 3 nodes
+      - {{ data_root_path }}/images/yocto:/var/tftpd/yocto:ro
+      - {{ conf_root_path }}/tftp/open-linux.map:/etc/tftpd.map:ro
     networks:
       iotlab_nodes:
         ipv4_address: {{ brnodes_a8_srvtftp_ipaddr }}
@@ -109,6 +117,11 @@ services:
       # boot state of the UEFI open Linux nodes on the TFTP server
       # (start_stop_experiment: restrictions of the experiments)
       - {{ data_root_path }}/tftpd/iotlab-state:/iotlab/tftpd-state
+      # TFTP links of the open A8 and Raspberry Pi 3 nodes, set by start.py
+      # and stop.py (boot.json of the node). A new volume needs the container
+      # recreated: restart_docker keeps it (NFS clients), by hand in a window
+      # without experiments (doc/OPEN_LINUX_ROOTFS.md)
+      - {{ data_root_path }}/tftpd:/iotlab/tftpd
       - {{ data_root_path }}/nbd:/iotlab/nbd
       - {{ data_root_path }}/oci:/iotlab/oci:ro
       - {{ data_root_path }}/user-images:/iotlab/user-images

@@ -1,0 +1,6 @@
+# Managed by Ansible - do not edit manually
+# Remap rules of tftp-open-linux (tftpd-hpa --map-file): the boot script of
+# the SD card of the open Raspberry Pi 3 nodes loads rpi3/<file> from the
+# TFTP root, served from the TFTP link of the node, <client ip>/<file> (the
+# image of its experiment, doc/OPEN_LINUX_ROOTFS.md)
+r ^rpi3/(.*) \i/\1

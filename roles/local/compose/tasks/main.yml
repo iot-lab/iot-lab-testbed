@@ -10,6 +10,26 @@
     group: root
     mode: "0600"
 
+# Remap rules of tftp-open-linux (site services): the template of
+# site/host/configure_docker
+- name: Create the tftp conf directory
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/tftp"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: local_compose_kind == 'site'
+
+- name: Deploy the map file of tftp-open-linux
+  ansible.builtin.template:
+    src: "{{ testbed_root }}/roles/site/host/configure_docker/templates/tftp-open-linux.map.j2"
+    dest: "{{ conf_root_path }}/tftp/open-linux.map"
+    owner: root
+    group: root
+    mode: "0644"
+  when: local_compose_kind == 'site'
+
 - name: Start the services
   community.docker.docker_compose_v2:
     project_src: "{{ docker_compose_path | dirname }}"

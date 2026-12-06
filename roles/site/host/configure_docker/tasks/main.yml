@@ -7,6 +7,24 @@
     group: root
     mode: "0644"
 
+# Remap rules of tftp-open-linux (--map-file of its command), read at the
+# start of the container: restarted by restart_docker
+- name: Create the tftp conf directory
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/tftp"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the map file of tftp-open-linux
+  ansible.builtin.template:
+    src: tftp-open-linux.map.j2
+    dest: "{{ conf_root_path }}/tftp/open-linux.map"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Create websocket conf directory
   ansible.builtin.file:
     path: "{{ conf_root_path }}/websocket"

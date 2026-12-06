@@ -1,0 +1,35 @@
+---
+# Image of an experiment on the open A8 and Raspberry Pi 3 nodes
+# (doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment"): these nodes switch
+# their boot per experiment between the Yocto open images of the site
+# (yocto:<distro>, yocto_open_distros) and the root filesystem image (oci,
+# offered where open_linux_rootfs_tags sets a tag for the type, or
+# node_properties.open_linux_rootfs_tag for the node). setup_nodes writes
+# <images>/<ip>/boot.json for each node of these types, start.py reads it.
+#
+# Node types switching their boot per experiment:
+#   group:  inventory group suffix of the nodes (<site>_nodes_<group>)
+#   archi:  OAR archi of the booked node, key of the offers of the site
+#           manager (open_linux_images_by_archi)
+#   kernel: file loaded from the TFTP directory of the node, <ip>/<kernel>
+#           (DHCP filename), in the Yocto build or the deployed version
+open_linux_switch_targets:
+  a8:
+    group: node_a8
+    archi: a8
+    kernel: uImage
+  rpi3:
+    group: node_rpi3
+    archi: rpi3
+    kernel: zImage
+
+# Image booted by the nodes of a switch type when the experiment doesn't
+# choose one, and outside the experiments: yocto:<distro> (one of
+# yocto_open_distros[<type>] of the site) or oci (the node needs a tag). A
+# node overrides it with node_properties.open_linux_default_image (setup_nodes
+# checks it is offered to the node). The tag of open_linux_rootfs_tags no
+# longer chooses the default of these types: it offers oci.
+# The Raspberry Pi 3 keep dunfell until walnascar boots on them.
+open_linux_default_images:
+  a8: "yocto:walnascar"
+  rpi3: "yocto:dunfell"

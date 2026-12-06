@@ -1,7 +1,8 @@
 ---
 # Test configuration of the local testbed (playbooks/local/render.yml, CI):
-# poe mode, a Raspberry Pi gateway, an A8 gateway and its open node, a Jetson
-# without gateway with an alias. The ssh key of the default user is created
+# poe mode, a Raspberry Pi gateway, an A8 gateway and its open node, a
+# Raspberry Pi 3 gateway and its open node, a Jetson without gateway with an
+# alias. The ssh key of the default user is created
 # by the CI in the state directory.
 nodes_interface: enxci0
 power:
@@ -36,6 +37,16 @@ nodes:
     node_id: 3
     hwaddr: "aa:bb:cc:00:01:03"
     archi: a8:at86rf231
+  - group: custom
+    node_id: 9
+    hwaddr: "b8:27:eb:00:00:09"
+    archi: rpi3:at86rf233
+    gw_type: rpi3
+    port: 9
+  - group: node_rpi3
+    node_id: 9
+    hwaddr: "b8:27:eb:00:01:09"
+    archi: rpi3:at86rf233
   - group: node_custom
     node_id: 7
     alias: jetson-nano-1

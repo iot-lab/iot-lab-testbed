@@ -203,6 +203,7 @@ submodule, as `env/example` does inside this repository:
 cd env/<name>/group_vars/all
 ln -s ../../../../iot-lab-testbed/env/common/group_vars/all/global_vars common_vars
 ln -s ../../../../iot-lab-testbed/env/common/group_vars/all/gateway_rootfs_vars.yml .
+ln -s ../../../../iot-lab-testbed/env/common/group_vars/all/open_linux_images_vars.yml .
 ln -s ../../../../iot-lab-testbed/env/common/group_vars/all/open_linux_rootfs_vars.yml .
 ln -s ../../../../iot-lab-testbed/env/common/group_vars/all/yocto_vars.yml .
 ```

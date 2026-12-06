@@ -105,6 +105,7 @@
         - nfs
         - network
         - site-manager/conf
+        - tftp
 
     - name: Find docker (network script)
       ansible.builtin.command:
@@ -125,6 +126,8 @@
           dest: "{{ docker_compose_path }}"
         - src: site/host/configure_dhcp/templates/dhcpd.conf.j2
           dest: "{{ conf_root_path }}/dhcp/dhcpd.conf"
+        - src: site/host/configure_docker/templates/tftp-open-linux.map.j2
+          dest: "{{ conf_root_path }}/tftp/open-linux.map"
         - src: site/host/configure_nfs/templates/exports.j2
           dest: "{{ conf_root_path }}/nfs/exports"
         - src: site/host/configure_nfs/templates/hosts.allow.j2

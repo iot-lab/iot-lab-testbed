@@ -200,3 +200,79 @@
       {{ open_linux_rootfs_nodes | length }} open Linux nodes boot a root
       filesystem image: {{ open_linux_rootfs_images | map(attribute='flavour') | zip(open_linux_rootfs_images
       | map(attribute='tag')) | map('join', ':') | list }}
+
+- name: Check the variables of the open Linux images
+  ansible.builtin.assert:
+    that:
+      - open_linux_switch_targets is defined
+      - open_linux_default_images is defined
+    fail_msg: >-
+      open_linux_switch_targets and open_linux_default_images are undefined:
+      link env/common/group_vars/all/open_linux_images_vars.yml of
+      iot-lab-testbed in env/<name>/group_vars/all (README.md)
+    quiet: true
+
+# Open A8 and Raspberry Pi 3 nodes (open_linux_switch_targets): every node of
+# these groups switches its boot per experiment, with or without a tag (doc/
+# OPEN_LINUX_ROOTFS.md, "Image of an experiment"). boot: the content of
+# <images>/<ip>/boot.json (setup_nodes), read by start.py: the target (boot
+# files directory of the Yocto builds and of the image versions), the
+# kernel, the default image of the node and its offers (Yocto distros of the
+# site for the target, oci when the node has a tag).
+- name: Build the list of the open Linux nodes switching their boot per experiment
+  ansible.builtin.set_fact:
+    open_linux_switch_nodes: >-
+      {%- set result = [] -%}
+      {%- for target, target_cfg in open_linux_switch_targets.items() -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ target_cfg.group -%}
+        {%- if group_name in groups -%}
+          {%- set archi_cfg = nodes_archi[target_cfg.group] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- if props.production | default('YES') != 'NO' -%}
+              {%- set node_id = props.node_id | int -%}
+              {%- set ip_addr = archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256) -%}
+              {%- set _ = result.append({
+                'hostname': node.split('.')[0],
+                'ip_addr': ip_addr,
+                'boot': {
+                  'target': target,
+                  'kernel': target_cfg.kernel,
+                  'default': props.open_linux_default_image | default(open_linux_default_images[target]) | string,
+                  'yocto': yocto_open_distros[target] | default([]) | list,
+                  'oci': ip_addr in open_linux_rootfs_by_ip,
+                },
+              }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
+- name: Index the switching open Linux nodes by address
+  ansible.builtin.set_fact:
+    open_linux_switch_by_ip: "{{ dict(open_linux_switch_nodes | map(attribute='ip_addr') | zip(open_linux_switch_nodes)) }}"
+
+# Images offered per OAR archi on the site (the site manager): the switch
+# types with nodes on the site (their type default, distros and tag; a
+# node override of its default or tag is not in it, start.py applies it),
+# and the other open Linux types with nodes booting an image (oci only).
+- name: List the open Linux images offered per archi
+  ansible.builtin.set_fact:
+    open_linux_images_by_archi: >-
+      {%- set result = {} -%}
+      {%- for node in open_linux_rootfs_nodes if node.target not in open_linux_switch_targets -%}
+        {%- set target_cfg = open_linux_rootfs_targets[node.target] -%}
+        {%- set _ = result.update({target_cfg.archi | default(node.target): {
+              'default': 'oci', 'yocto': [], 'oci': true}}) -%}
+      {%- endfor -%}
+      {%- for node in open_linux_switch_nodes -%}
+        {%- set target = node.boot.target -%}
+        {%- set _ = result.update({open_linux_switch_targets[target].archi: {
+              'default': open_linux_default_images[target],
+              'yocto': yocto_open_distros[target] | default([]) | list,
+              'oci': (open_linux_rootfs_tags[target] | default('')) | string | length > 0}}) -%}
+      {%- endfor -%}
+      {{ result }}

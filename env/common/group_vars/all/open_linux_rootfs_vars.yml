@@ -7,7 +7,10 @@
 open_linux_rootfs_image: fitiotlab/iot-lab-open-linux-iotlab
 
 # Image tag deployed per open Linux node type. A type missing from this
-# mapping keeps booting the Yocto image of the experiment. Sites override or
+# mapping keeps booting the Yocto image of the experiment. For the types
+# switching their boot per experiment (a8, rpi3: open_linux_switch_targets,
+# open_linux_images_vars.yml), the tag offers the image (image=oci), the
+# default image of the nodes is open_linux_default_images. Sites override or
 # extend it in their group_vars (hash_behaviour = merge), e.g. in
 # env/prod/group_vars/<site>.yml:
 #
@@ -39,6 +42,12 @@ open_linux_rootfs_tags:
 #               Raspberry Pi gateways, roles/nodes/rpi_gateway), DHCP
 #               filename <ip>/<kernel>, first stage script loading
 #               <ip>/boot.scr
+#               uboot-sd-legacy: U-Boot of the SD card with the boot
+#               script of the Yocto image of the board (open Raspberry Pi
+#               3 nodes), which loads rpi3/<file> from the TFTP root:
+#               tftp-open-linux maps rpi3/<file> to <client ip>/<file>
+#               (open-linux.map of configure_docker), DHCP filename
+#               <ip>/<kernel>
 #               uboot-script: dhcp boot target of U-Boot (no SD card), no
 #               DHCP filename: boot.scr.uimg at the TFTP root, first stage
 #               script of the image, then <ip>/boot.scr
@@ -65,6 +74,18 @@ open_linux_rootfs_targets:
     flavour: debian-armhf
     bootloader: uboot-nand
     kernel: uImage
+    idle: false
+    docker_disk: false
+  # Raspberry Pi 3 open nodes behind a custom gateway (node-rpi3-<id>): no
+  # archi selector, the custom-<id> gateways have the archi rpi3 too. No tag
+  # by default: the image boots the board once iot-lab-open-linux builds it
+  rpi3:
+    group: node_rpi3
+    image: "{{ open_linux_rootfs_image }}"
+    platform: linux/arm/v7
+    flavour: debian-armhf
+    bootloader: uboot-sd-legacy
+    kernel: zImage
     idle: false
     docker_disk: false
   # NVIDIA Jetson Nano (P3450), not behind a gateway (gw_type: none),

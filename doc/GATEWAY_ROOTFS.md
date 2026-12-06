@@ -443,8 +443,10 @@ curl -s http://<ip>:8080/status
   root, overlayfs module, Ethernet driver built in), `${fdtfile}` set by
   the U-Boot of the SD cards, the serial console, and the A8 kernel with
   `CONFIG_OVERLAY_FS=y`.
-- The A8 open nodes (`node_a8`, user images and `start_stop_experiment`)
-  are not concerned: they keep their Yocto images.
+- The open A8 and Raspberry Pi 3 nodes (`node_a8`, `node_rpi3`) are not
+  concerned: they choose their image per experiment, Yocto or root
+  filesystem image ([OPEN_LINUX_ROOTFS.md](OPEN_LINUX_ROOTFS.md), Image of
+  an experiment).
 - Segger J-Link is not in the published images (not redistributable): the
   deployment adds it (`gateway_rootfs_jlink_archives`, Segger J-Link
   software above).
