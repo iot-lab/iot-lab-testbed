@@ -26,6 +26,16 @@
     - nfs
     - nfsd
 
+# Disks of the experiments (start_stop_experiment): the nfs container gets
+# /dev/loop-control in its copy of /dev only if the module is loaded when it
+# is created (configure_docker, restart_docker run after this role), at
+# boot too (/etc/modules-load.d, persistent of community.general 6.6.0+)
+- name: Load the loop module, now and at boot
+  community.general.modprobe:
+    name: loop
+    state: present
+    persistent: present
+
 - name: Create nfs directories
   ansible.builtin.file:
     path: "{{ item }}"

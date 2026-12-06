@@ -172,7 +172,10 @@ busy) are not in it. Before each mount, `start.py` creates the missing
 `rootfs_experiment_loop_devices`, 128 by default); the kernel still picks
 the free device. The `loop` module must be loaded on the site host before
 the nfs container is created (`/dev/loop-control` in its copy of `/dev`):
-check it on each site host, `lsmod | grep loop` (or
+`configure_nfs` loads it and makes it load at boot
+(`community.general.modprobe`, `persistent: present`, a file in
+`/etc/modules-load.d/`), before `configure_docker` and `restart_docker`.
+Check it on each site host, `lsmod | grep loop` (or
 `ls /sys/module/loop`, built in), and `docker exec nfs ls -l
 /dev/loop-control`.
 
@@ -406,7 +409,7 @@ nodes of the site. Until then the types are not ready and nothing changes.
 
    ```
    ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
-       --tags download_yocto,upload_yocto,release_experiment,configure_docker
+       --tags download_yocto,upload_yocto,release_experiment,configure_nfs,configure_docker
    ```
 
 3. Window without experiments, before the experiments resume, steps 3 and 4
