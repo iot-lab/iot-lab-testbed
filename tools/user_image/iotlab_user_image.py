@@ -36,7 +36,8 @@ gc also removes the unpacked images left by the experiments that didn't
 stop cleanly (stop.py never run, or run without the image path: a pull
 finished after the site manager gave up). The images of an experiment are
 in use while start.py's experiment root filesystems exist
-(experiments_rootfs_dir/<exp_id>_<n>, from its start to its stop), or
+(experiments_rootfs_dir/<exp_id>, the disk of the experiment, or
+<exp_id>_<n> before the disks, from its start to its stop), or
 during the first hour after the pull (start.py not run yet). If the
 experiment root filesystems can't be listed, nothing is removed.
 

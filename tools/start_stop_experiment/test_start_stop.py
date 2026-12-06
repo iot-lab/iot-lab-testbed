@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 from pathlib import Path
 
 import pytest
@@ -76,7 +77,16 @@ def fixture_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                         lambda url, user: ["ssh-ed25519 PORTAL"])
     monkeypatch.setattr(start_stop, "get_user", lambda user: (1000, 1000))
     monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: False)
-    monkeypatch.setattr(start_stop, "loop_devices", lambda disk: [])
+    monkeypatch.setattr(start_stop, "loop_devices", lambda disk: ["/dev/loop3"])
+    # loop device nodes: regular files, the major and minor in them
+    (tmp_path / "dev").mkdir()
+    monkeypatch.setattr(start_stop, "DEV_DIR", str(tmp_path / "dev"))
+
+    def mknod(path: str, mode: int, device: int) -> None:
+        with open(path, "x") as node:
+            node.write(f"{mode:o} {os.major(device)}:{os.minor(device)}\n")
+
+    monkeypatch.setattr(os, "mknod", mknod)
     # cleanups unexport the three directories of a node unless a test says
     monkeypatch.setattr(start_stop, "exported_paths",
                         lambda ip_addr: set(start_stop.node_exports(ip_addr)))
@@ -109,15 +119,16 @@ def config(mode: str = "overlay") -> start_stop.Config:
     return start_stop.Config(ldap_url="ldap://ldap", rootfs_mode=mode)
 
 
-def disk_commands(site: Path, exp_id: str = "42_0", size: str = "10G") -> list[list[str]]:
-    """Creation and mount of the disk of an experiment"""
-    mount_point = site / "images" / "experiments-rootfs" / exp_id
+def disk_commands(site: Path, exp: str = "42", size: str = "10G") -> list[list[str]]:
+    """Creation and mount of the disk of an experiment, direct I/O"""
+    mount_point = site / "images" / "experiments-rootfs" / exp
     disk = f"{mount_point}.img"
     return [
         ["truncate", "-s", size, disk],
         ["mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1,lazy_journal_init=1", "-m", "0",
          disk],
         ["mount", "-o", "loop", disk, str(mount_point)],
+        ["losetup", "--direct-io=on", "/dev/loop3"],
     ]
 
 
@@ -202,7 +213,7 @@ def test_start_overlay(site: Path, commands: list[list[str]]) -> None:
     assert ret == 0
     images = site / "images"
     version = site / "oci" / "open" / "debian-armhf" / VERSION
-    node_exp = images / "experiments-rootfs" / "42_0" / IP_ROOTFS
+    node_exp = images / "experiments-rootfs" / "42" / "42_0" / IP_ROOTFS
     yocto = images / "experiments" / "42_0"
     fsid = start_stop.export_fsid("42_0", IP_ROOTFS)
     assert commands == [
@@ -243,13 +254,13 @@ def test_start_copy(site: Path, commands: list[list[str]]) -> None:
     assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config("copy")) == 0
     images = site / "images"
     version = site / "oci" / "open" / "debian-armhf" / VERSION
-    copy = images / "experiments-rootfs" / "42_0" / IP_ROOTFS / "root"
-    assert commands[:5] == [
+    copy = images / "experiments-rootfs" / "42" / "42_0" / IP_ROOTFS / "root"
+    assert commands[:6] == [
         *disk_commands(site),
         ["cp", "-a", "--reflink=auto", str(version), str(copy)],
         ["mount", "--bind", str(copy), str(images / IP_ROOTFS / "image")],
     ]
-    assert commands[6] == ["exportfs", "-o", "rw,no_root_squash,sync,no_subtree_check",
+    assert commands[7] == ["exportfs", "-o", "rw,no_root_squash,sync,no_subtree_check",
                            f"{IP_ROOTFS}:{images / IP_ROOTFS / 'image'}"]
 
 
@@ -261,7 +272,7 @@ def test_start_ldap_error(site: Path, commands: list[list[str]],
 
     monkeypatch.setattr(start_stop, "ldap_user_public_keys", ldap_error)
     assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 1
-    assert len(commands) == 8
+    assert len(commands) == 9
 
 
 def test_start_mount_error(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -274,16 +285,16 @@ def test_start_mount_error(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(start_stop, "run", run)
     assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 1
-    assert commands[:3] == disk_commands(site)
-    assert [argv[0] for argv in commands[3:]] == ["mount"]
+    assert commands[:4] == disk_commands(site)
+    assert [argv[0] for argv in commands[4:]] == ["mount"]
 
 
 def test_stop(site: Path, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
     """Unexport, unmount, remove the root filesystems of the experiment"""
     images = site / "images"
     (images / "experiments" / "42_0").mkdir(parents=True)
-    (images / "experiments-rootfs" / "42_0" / IP_ROOTFS / "upper").mkdir(parents=True)
-    (images / "experiments-rootfs" / "42_0.img").write_text("disk")
+    (images / "experiments-rootfs" / "42" / "42_0" / IP_ROOTFS / "upper").mkdir(parents=True)
+    (images / "experiments-rootfs" / "42.img").write_text("disk")
     monkeypatch.setattr(start_stop, "mount_count", lambda path: 1)
     assert start_stop.stop("42_0", [IP_ROOTFS]) == 0
     # overlays unmounted and unexported, then the disk unmounted, then its
@@ -294,11 +305,11 @@ def test_stop(site: Path, commands: list[list[str]], monkeypatch: pytest.MonkeyP
         ["exportfs", "-u", f"{IP_ROOTFS}:{images / IP_ROOTFS / 'shared'}"],
         ["umount", "-l", str(images / IP_ROOTFS / "shared")],
         ["umount", "-l", str(images / IP_ROOTFS / "image")],
-        ["umount", str(images / "experiments-rootfs" / "42_0")],
+        ["umount", str(images / "experiments-rootfs" / "42")],
     ]
     assert not (images / "experiments" / "42_0").exists()
-    assert not (images / "experiments-rootfs" / "42_0").exists()
-    assert not (images / "experiments-rootfs" / "42_0.img").exists()
+    assert not (images / "experiments-rootfs" / "42").exists()
+    assert not (images / "experiments-rootfs" / "42.img").exists()
 
 
 def test_start_idle_node(site: Path, commands: list[list[str]],
@@ -313,14 +324,14 @@ def test_start_idle_node(site: Path, commands: list[list[str]],
     assert start_stop.start("unused", "alice", "42_0", [IP_IDLE], config()) == 0
     assert not idle_dir.exists()
     assert not (site / "nbd" / f"{IP_IDLE}.img").exists()
-    assert commands[:3] == disk_commands(site)
-    assert commands[3:6] == [
+    assert commands[:4] == disk_commands(site)
+    assert commands[4:7] == [
         ["exportfs", "-u", f"{IP_IDLE}:{images / IP_IDLE / 'image'}"],
         ["exportfs", "-u", f"{IP_IDLE}:{images / IP_IDLE / 'conf'}"],
         ["exportfs", "-u", f"{IP_IDLE}:{images / IP_IDLE / 'shared'}"],
     ]
     assert ["truncate", "-s", "16G", str(site / "nbd" / f"{IP_IDLE}.img")] in commands
-    node_exp = images / "experiments-rootfs" / "42_0" / IP_IDLE
+    node_exp = images / "experiments-rootfs" / "42" / "42_0" / IP_IDLE
     assert any(argv[:4] == ["mount", "-t", "overlay", "overlay"]
                and f"upperdir={node_exp}/upper" in argv[5] for argv in commands)
 
@@ -336,14 +347,14 @@ def test_stop_idle_node(site: Path, commands: list[list[str]],
     """Back to the idle root filesystem, with the admin keys only, Docker
     disk removed"""
     images = site / "images"
-    (images / "experiments-rootfs" / "42_0" / IP_IDLE / "upper").mkdir(parents=True)
+    (images / "experiments-rootfs" / "42" / "42_0" / IP_IDLE / "upper").mkdir(parents=True)
     (site / "nbd" / f"{IP_IDLE}.img").write_text("disk")
     monkeypatch.setattr(start_stop, "mount_count", lambda path: 0)
     fsid = "00000000-0000-4000-8000-000000000001"
     monkeypatch.setattr(start_stop, "idle_fsid", lambda: fsid)
     assert start_stop.stop("42_0", [IP_IDLE], config()) == 0
     assert not (site / "nbd" / f"{IP_IDLE}.img").exists()
-    assert not (images / "experiments-rootfs" / "42_0").exists()
+    assert not (images / "experiments-rootfs" / "42").exists()
     version = site / "oci" / "open" / "debian-armhf" / VERSION
     idle_dir = images / "experiments-rootfs" / "idle" / IP_IDLE
     assert commands[-3:] == [
@@ -476,7 +487,7 @@ def journal(site: Path, ip_addr: str = IP_ROOTFS, rootfs: bool = True) -> Path:
     node booted a root filesystem image in the experiment 42_0."""
     images = site / "images"
     if rootfs:
-        (images / "experiments-rootfs" / "42_0" / ip_addr / "upper").mkdir(parents=True)
+        (images / "experiments-rootfs" / "42" / "42_0" / ip_addr / "upper").mkdir(parents=True)
     (images / ip_addr / "conf" / "hostname").write_text("jetson-nano-1\n")
     machine = images / ip_addr / "image" / "var" / "log" / "journal" / "abcd"
     machine.mkdir(parents=True)
@@ -727,9 +738,9 @@ def test_start_user_image(site: Path, user_image: Path, commands: list[list[str]
     """The user image is the lower layer of the node, no Yocto image"""
     ret = start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS], config())
     assert ret == 0
-    node_exp = site / "images" / "experiments-rootfs" / "42_0" / IP_ROOTFS
-    assert commands[:3] == disk_commands(site)
-    assert commands[3] == [
+    node_exp = site / "images" / "experiments-rootfs" / "42" / "42_0" / IP_ROOTFS
+    assert commands[:4] == disk_commands(site)
+    assert commands[4] == [
         "mount", "-t", "overlay", "overlay", "-o",
         f"lowerdir={user_image},upperdir={node_exp}/upper,workdir={node_exp}/work,"
         "index=on,nfs_export=on,metacopy=off", str(site / "images" / IP_ROOTFS / "image")]
@@ -745,7 +756,7 @@ def test_start_user_image_default_image(site: Path, user_image: Path,
     assert ret == 1
     version = site / "oci" / "open" / "debian-armhf" / VERSION
     assert not any(argv[0] == "tar" for argv in commands)
-    assert f"lowerdir={version}," in commands[3][5]
+    assert f"lowerdir={version}," in commands[4][5]
     assert not any(IP_YOCTO in " ".join(argv) for argv in commands)
 
 
@@ -1047,7 +1058,7 @@ def overlays(commands: list[list[str]]) -> dict[str, str]:
 
 def overlay_of(site: Path, lower: Path, exp_id: str, ip_addr: str) -> str:
     """Overlay options of the root of a node in an experiment"""
-    upper = site / "images" / "experiments-rootfs" / exp_id / ip_addr
+    upper = site / "images" / "experiments-rootfs" / exp_id.split("_")[0] / exp_id / ip_addr
     return start_stop.overlay_options(str(lower), str(upper / "upper"), str(upper / "work"))
 
 
@@ -1108,7 +1119,7 @@ def test_start_default_yocto(boot: Path, commands: list[list[str]]) -> None:
 def test_start_yocto_copy_mode(boot: Path, commands: list[list[str]]) -> None:
     """rootfs_mode copy: a full copy of the root of the build, bind mounted"""
     assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config("copy")) == 0
-    copy = boot / "images" / "experiments-rootfs" / "42_0" / IP_A8 / "root"
+    copy = boot / "images" / "experiments-rootfs" / "42" / "42_0" / IP_A8 / "root"
     image = boot / "images" / IP_A8 / "image"
     assert ["cp", "-a", "--reflink=auto", str(build_rootfs(boot, "dunfell")), str(copy)] in commands
     assert ["mount", "--bind", str(copy), str(image)] in commands
@@ -1127,7 +1138,7 @@ def test_stop_removes_yocto_overlay(boot: Path, commands: list[list[str]],
     assert start_stop.stop("42_0", [IP_A8], config(), user="alice") == 0
     assert ["exportfs", "-u", f"{IP_A8}:{image}"] in commands
     assert ["umount", "-l", image] in commands
-    assert not (boot / "images" / "experiments-rootfs" / "42_0").exists()
+    assert not (boot / "images" / "experiments-rootfs" / "42").exists()
     assert build_rootfs(boot, "dunfell").is_dir()
     assert tftp_link(boot) == yocto_tftp("walnascar")
 
@@ -1382,7 +1393,7 @@ def test_stop_resets_boot_to_default(boot: Path, commands: list[list[str]]) -> N
     assert tftp_link(boot) == OCI_TFTP
     assert start_stop.stop("42_0", [IP_A8], config(), user="alice", image_path="oci") == 0
     assert tftp_link(boot) == yocto_tftp("walnascar")
-    assert not (boot / "images" / "experiments-rootfs" / "42_0").exists()
+    assert not (boot / "images" / "experiments-rootfs" / "42").exists()
 
 
 def test_stop_reset_boot_failure_goes_on(boot: Path, commands: list[list[str]]) -> None:
@@ -1512,6 +1523,12 @@ def test_config_experiment_size(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="experiment disk size"):
         start_stop.Config(ldap_url="ldap://ldap", rootfs_mode="overlay",
                           experiment_size="10G -o x")
+    with pytest.raises(ValueError, match="1G at least"):
+        start_stop.Config(ldap_url="ldap://ldap", rootfs_mode="overlay",
+                          experiment_size="512M")
+    assert config().loop_devices == 128
+    ini.write_text("[start_stop]\nldap_url = ldap://ldap\nloop_devices = 16\n")
+    assert start_stop.Config.load(str(ini)).loop_devices == 16
 
 
 def test_start_disk_size(site: Path, commands: list[list[str]]) -> None:
@@ -1519,20 +1536,20 @@ def test_start_disk_size(site: Path, commands: list[list[str]]) -> None:
     conf = start_stop.Config(ldap_url="ldap://ldap", rootfs_mode="overlay",
                              experiment_size="15G")
     assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], conf) == 0
-    assert commands[:3] == disk_commands(site, size="15G")
+    assert commands[:4] == disk_commands(site, size="15G")
 
 
 def test_start_no_disk_without_overlay(site: Path, commands: list[list[str]]) -> None:
     """The nodes on the Yocto tree of the experiment need no disk"""
     assert start_stop.start("/images/yocto.tar.gz", "alice", "42_0", [IP_YOCTO], config()) == 0
     assert not any(argv[0] in ("truncate", "mkfs.ext4") for argv in commands)
-    assert not (site / "images" / "experiments-rootfs" / "42_0.img").exists()
+    assert not (site / "images" / "experiments-rootfs" / "42.img").exists()
 
 
 def test_start_disk_kept_when_mounted(site: Path, commands: list[list[str]],
                                       monkeypatch: pytest.MonkeyPatch) -> None:
     """A start run again keeps the disk mounted by the first one"""
-    mount_point = str(site / "images" / "experiments-rootfs" / "42_0")
+    mount_point = str(site / "images" / "experiments-rootfs" / "42")
     monkeypatch.setattr(start_stop, "mount_count", lambda path: int(path == mount_point))
     assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 0
     assert not any(argv[0] in ("truncate", "mkfs.ext4") for argv in commands)
@@ -1556,7 +1573,7 @@ def test_start_disk_failure(boot: Path, monkeypatch: pytest.MonkeyPatch,
     assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8, IP_A8_2], config()) == 1
     assert not any(argv[:3] == ["mount", "-t", "overlay"] for argv in commands)
     assert not any(argv[:2] == ["exportfs", "-o"] for argv in commands)
-    assert not os.listdir(images / "experiments-rootfs")
+    assert os.listdir(images / "experiments-rootfs") == [".disks.lock"]
     log = user_log(boot)
     assert "a8-4: not set up: no disk for the root filesystems of the experiment" in log
     assert "a8-5: not set up: no disk" in log
@@ -1588,31 +1605,31 @@ def test_stop_disk_busy(site: Path, commands: list[list[str]],
                         monkeypatch: pytest.MonkeyPatch) -> None:
     """A busy disk is unmounted lazily, its file deleted"""
     rootfs = site / "images" / "experiments-rootfs"
-    (rootfs / "42_0").mkdir(parents=True)
-    (rootfs / "42_0.img").write_text("disk")
-    mount_point = str(rootfs / "42_0")
+    (rootfs / "42").mkdir(parents=True)
+    (rootfs / "42.img").write_text("disk")
+    mount_point = str(rootfs / "42")
     monkeypatch.setattr(start_stop, "mount_count", lambda path: int(path == mount_point))
     monkeypatch.setattr(start_stop, "run", lambda argv: commands.append(argv) or int(
         argv == ["umount", mount_point]))
     assert start_stop.stop("42_0", [IP_ROOTFS]) == 0
     assert commands[-2:] == [["umount", mount_point], ["umount", "-l", mount_point]]
-    assert not (rootfs / "42_0.img").exists()
-    assert not (rootfs / "42_0").exists()
+    assert not (rootfs / "42.img").exists()
+    assert not (rootfs / "42").exists()
 
 
 def test_stop_disk_not_unmounted(site: Path, commands: list[list[str]],
                                  monkeypatch: pytest.MonkeyPatch) -> None:
     """A disk that can't be unmounted is kept: error"""
     rootfs = site / "images" / "experiments-rootfs"
-    (rootfs / "42_0" / IP_ROOTFS).mkdir(parents=True)
-    (rootfs / "42_0.img").write_text("disk")
-    mount_point = str(rootfs / "42_0")
+    (rootfs / "42" / "lost+found").mkdir(parents=True)
+    (rootfs / "42.img").write_text("disk")
+    mount_point = str(rootfs / "42")
     monkeypatch.setattr(start_stop, "mount_count", lambda path: int(path == mount_point))
     monkeypatch.setattr(start_stop, "run", lambda argv: commands.append(argv) or int(
         argv[0] == "umount"))
     assert start_stop.stop("42_0", [IP_ROOTFS]) == 1
-    assert (rootfs / "42_0.img").exists()
-    assert (rootfs / "42_0" / IP_ROOTFS).exists()
+    assert (rootfs / "42.img").exists()
+    assert (rootfs / "42" / "lost+found").exists()
 
 
 def test_stop_without_disk(site: Path, commands: list[list[str]]) -> None:
@@ -1635,13 +1652,13 @@ def fixture_mountinfo(boot: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     them; experiment 41_0 left mounted by a missed stop on IP_A8"""
     path = boot / "mountinfo"
     rootfs = boot / "images" / "experiments-rootfs"
-    upper = rootfs / "41_0" / IP_A8
+    upper = rootfs / "41" / "41_0" / IP_A8
     path.write_text(
-        mountinfo_line(30, "7:3", str(rootfs / "41_0"), "ext4", "rw")
+        mountinfo_line(30, "7:3", str(rootfs / "41"), "ext4", "rw")
         + mountinfo_line(31, "0:50", str(boot / "images" / IP_A8 / "image"), "overlay",
                          f"rw,lowerdir=/l,upperdir={upper}/upper,workdir={upper}/work"))
     (upper / "upper").mkdir(parents=True)
-    (rootfs / "41_0.img").write_text("disk")
+    (rootfs / "41.img").write_text("disk")
     monkeypatch.setattr(start_stop, "MOUNTINFO_PATH", str(path))
     monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: True)
     return path
@@ -1674,27 +1691,27 @@ def test_start_after_missed_stop_removes_disk(boot: Path, umount_commands: list[
     image = str(boot / "images" / IP_A8 / "image")
     assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
     node_umount = umount_commands.index(["umount", "-l", image])
-    disk_umount = umount_commands.index(["umount", str(rootfs / "41_0")])
+    disk_umount = umount_commands.index(["umount", str(rootfs / "41")])
     overlay = [index for index, argv in enumerate(umount_commands)
                if argv[:3] == ["mount", "-t", "overlay"]]
     assert node_umount < disk_umount < overlay[0]
-    assert not (rootfs / "41_0.img").exists()
-    assert not (rootfs / "41_0").exists()
-    assert (rootfs / "42_0").is_dir()
+    assert not (rootfs / "41.img").exists()
+    assert not (rootfs / "41").exists()
+    assert (rootfs / "42").is_dir()
 
 
 def test_start_after_missed_stop_disk_used(boot: Path, mountinfo: Path,
                                            umount_commands: list[list[str]]) -> None:
     """The disk of 41 is kept while another node still has its root on it"""
     rootfs = boot / "images" / "experiments-rootfs"
-    upper = rootfs / "41_0" / IP_A8_2
+    upper = rootfs / "41" / "41_0" / IP_A8_2
     with mountinfo.open("a") as info:
         info.write(mountinfo_line(
             32, "0:51", str(boot / "images" / IP_A8_2 / "image"), "overlay",
             f"rw,lowerdir=/l,upperdir={upper}/upper,workdir={upper}/work"))
     assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
-    assert ["umount", str(rootfs / "41_0")] not in umount_commands
-    assert (rootfs / "41_0.img").exists()
+    assert ["umount", str(rootfs / "41")] not in umount_commands
+    assert (rootfs / "41.img").exists()
 
 
 def test_release_node_removes_disk(boot: Path, umount_commands: list[list[str]]) -> None:
@@ -1702,20 +1719,135 @@ def test_release_node_removes_disk(boot: Path, umount_commands: list[list[str]])
     stop of 41 removed"""
     rootfs = boot / "images" / "experiments-rootfs"
     assert start_stop.release_node(IP_A8, "42_0") == 0
-    assert ["umount", str(rootfs / "41_0")] in umount_commands
-    assert not (rootfs / "41_0.img").exists()
+    assert ["umount", str(rootfs / "41")] in umount_commands
+    assert not (rootfs / "41.img").exists()
 
 
 def test_node_experiment_copy_mode(boot: Path, mountinfo: Path) -> None:
     """copy mode: the root of the node is a bind mount from the disk"""
     rootfs = boot / "images" / "experiments-rootfs"
     mountinfo.write_text(
-        mountinfo_line(30, "7:3", str(rootfs / "41_0"), "ext4", "rw")
+        mountinfo_line(30, "7:3", str(rootfs / "41"), "ext4", "rw")
         + mountinfo_line(31, "7:3", str(boot / "images" / IP_A8 / "image"), "ext4", "rw")
         + mountinfo_line(32, "0:52", str(boot / "images" / IP_A8_2 / "image"), "overlay",
                          f"rw,upperdir={rootfs}/idle/{IP_A8_2}/upper"))
-    assert start_stop.node_experiment(IP_A8) == "41_0"
-    assert start_stop.experiment_disk_used("41_0")
+    assert start_stop.node_disk(IP_A8) == "41"
+    assert start_stop.disk_used("41")
     # idle roots have no disk
-    assert start_stop.node_experiment(IP_A8_2) is None
-    assert start_stop.node_experiment(IP_ROOTFS) is None
+    assert start_stop.node_disk(IP_A8_2) is None
+    assert start_stop.node_disk(IP_ROOTFS) is None
+
+
+def test_start_creates_loop_nodes(site: Path, commands: list[list[str]]) -> None:
+    """The missing loop device nodes are created before the mount, block
+    devices of major 7; the existing ones are kept"""
+    dev = site / "dev"
+    (dev / "loop1").write_text("host\n")
+    conf = start_stop.Config(ldap_url="ldap://ldap", rootfs_mode="overlay", loop_devices=4)
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], conf) == 0
+    assert sorted(os.listdir(dev)) == ["loop0", "loop1", "loop2", "loop3"]
+    assert (dev / "loop1").read_text() == "host\n"
+    mode = f"{stat.S_IFBLK | 0o660:o}"
+    assert (dev / "loop0").read_text() == f"{mode} 7:0\n"
+    assert (dev / "loop3").read_text() == f"{mode} 7:3\n"
+
+
+def test_start_loop_nodes_not_created(site: Path, commands: list[list[str]],
+                                      monkeypatch: pytest.MonkeyPatch,
+                                      caplog: pytest.LogCaptureFixture) -> None:
+    """mknod refused: logged, the mount is still tried"""
+    def mknod(path: str, mode: int, device: int) -> None:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(os, "mknod", mknod)
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 0
+    assert "loop device nodes" in caplog.text
+    assert commands[:4] == disk_commands(site)
+
+
+def test_start_no_direct_io(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Direct I/O refused by the kernel: cached I/O, the start goes on"""
+    commands: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        return 1 if argv[0] == "losetup" else 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.start("unused", "alice", "42_0", [IP_ROOTFS], config()) == 0
+    assert commands[:4] == disk_commands(site)
+    assert any(argv[:3] == ["mount", "-t", "overlay"] for argv in commands)
+
+
+@pytest.fixture(name="fake_mounts")
+def fixture_fake_mounts(boot: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Commands run, the mounts and unmounts kept in a fake mountinfo"""
+    path = boot / "mountinfo"
+    path.write_text("")
+    monkeypatch.setattr(start_stop, "MOUNTINFO_PATH", str(path))
+    commands: list[list[str]] = []
+    devices = {}
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        lines = path.read_text().splitlines(keepends=True)
+        if argv[:3] == ["mount", "-o", "loop"]:
+            devices[argv[4]] = f"7:{len(devices)}"
+            lines.append(mountinfo_line(30 + len(lines), devices[argv[4]], argv[4],
+                                        "ext4", "rw"))
+        elif argv[:3] == ["mount", "-t", "overlay"]:
+            lines.append(mountinfo_line(30 + len(lines), "0:99", argv[-1], "overlay",
+                                        f"rw,{argv[5]}"))
+        elif argv[0] == "umount":
+            for index in reversed(range(len(lines))):
+                if lines[index].split()[4] == argv[-1]:
+                    del lines[index]
+                    break
+        path.write_text("".join(lines))
+        return 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    return commands
+
+
+def test_start_groups_share_the_disk(boot: Path, fake_mounts: list[list[str]]) -> None:
+    """The start groups of an experiment share its disk: created by the
+    first, kept at the stop of the first, removed with the last"""
+    rootfs = boot / "images" / "experiments-rootfs"
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert start_stop.start("oci", "alice", "42_1", [IP_A8_2], config()) == 0
+    assert [argv[0] for argv in fake_mounts].count("truncate") == 1
+    overlays_ = overlays(fake_mounts)
+    assert f"upperdir={rootfs}/42/42_0/{IP_A8}/upper" in overlays_[
+        str(boot / "images" / IP_A8 / "image")]
+    assert f"upperdir={rootfs}/42/42_1/{IP_A8_2}/upper" in overlays_[
+        str(boot / "images" / IP_A8_2 / "image")]
+
+    fake_mounts.clear()
+    assert start_stop.stop("42_0", [IP_A8], config()) == 0
+    assert ["umount", str(rootfs / "42")] not in fake_mounts
+    assert start_stop.is_mounted(str(rootfs / "42"))
+    assert not (rootfs / "42" / "42_0").exists()
+    assert (rootfs / "42" / "42_1" / IP_A8_2).is_dir()
+
+    assert start_stop.stop("42_1", [IP_A8_2], config()) == 0
+    node_umount = fake_mounts.index(["umount", "-l", str(boot / "images" / IP_A8_2 / "image")])
+    assert node_umount < fake_mounts.index(["umount", str(rootfs / "42")])
+    assert not start_stop.is_mounted(str(rootfs / "42"))
+    assert not (rootfs / "42").exists()
+
+
+def test_cleanup_disks(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start of the nfs container: the disks not mounted removed, the
+    mounted ones, the idle roots and the directories of before the disks
+    kept"""
+    rootfs = site / "images" / "experiments-rootfs"
+    for name in ("41", "42", "idle", "40_0"):
+        (rootfs / name / "x").mkdir(parents=True)
+    for name in ("41.img", "42.img"):
+        (rootfs / name).write_text("disk")
+    mounted = str(rootfs / "42")
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: int(path == mounted))
+    assert start_stop.cleanup_disks() == 0
+    assert sorted(os.listdir(rootfs)) == [".disks.lock", "40_0", "42", "42.img", "idle"]
+    assert (rootfs / "42" / "x").is_dir()

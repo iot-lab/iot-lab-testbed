@@ -156,6 +156,11 @@ open_linux_docker_disk_size: 16G
 # Disk of the root filesystems of an experiment (overlay upper layers, or
 # copies), a sparse ext4 file loop mounted per experiment on the site host
 # (truncate size): caps the writes of all the nodes of the experiment
-# together ("No space left on device" on the nodes once full). 15G at most
-# to start with (asserted by release_experiment)
+# together ("No space left on device" on the nodes once full). The start
+# groups of an experiment share its disk. 1G at least, 15G at most to start
+# with (asserted by release_experiment)
 rootfs_experiment_size: 10G
+# Loop device nodes /dev/loop0 to /dev/loop<N-1> created by start.py in the
+# nfs container when missing (its /dev is a copy of the one of the host at
+# its creation): at most this many disks at once
+rootfs_experiment_loop_devices: 128

@@ -369,3 +369,13 @@ def test_unpack_xattrs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert xattrs == ["--xattrs", "--xattrs-include=security.capability",
                       "--xattrs-include=user.*"]
     assert calls[-1][:3] == ["docker", "rm", "-f"]
+
+
+def test_running_experiments(tmp_path: Path) -> None:
+    """The disks of the experiments (<exp_id>/, <exp_id>.img), the roots of
+    before the disks (<exp_id>_<n>), not the idle roots nor the lock"""
+    for name in ("42", "43_0", "idle"):
+        (tmp_path / name).mkdir()
+    for name in ("42.img", ".disks.lock"):
+        (tmp_path / name).write_text("")
+    assert tool.running_experiments(str(tmp_path)) == {"42", "43"}

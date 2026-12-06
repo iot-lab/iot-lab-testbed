@@ -45,6 +45,7 @@ RUN printf '%s\n' "PubkeyAcceptedAlgorithms +ssh-rsa" > /etc/ssh/sshd_config.d/i
 COPY supervisor-rpc.nfsd /usr/local/bin/
 RUN chmod +x /usr/local/bin/supervisor-rpc.nfsd
 
+COPY supervisord/cleanup-disks.conf /etc/supervisor/conf.d/
 COPY supervisord/nbd-server.conf /etc/supervisor/conf.d/
 COPY supervisord/nfs-server.conf /etc/supervisor/conf.d/
 COPY supervisord/nslcd.conf /etc/supervisor/conf.d/

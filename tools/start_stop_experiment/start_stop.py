@@ -10,13 +10,14 @@ only, with the ssh keys of the user and of the administrators:
   with a boot configuration): one root filesystem per node, an overlay on
   top of the deployed version or of the unpacked root of the build,
   <yocto>/<distro>/<target>.<build>/rootfs/ (or a full copy of it,
-  rootfs_mode of start_stop.ini), in <experiments rootfs>/<exp_id>/<ip>/.
-  <experiments rootfs>/<exp_id>/ is the disk of the experiment: an ext4
-  filesystem in the sparse file <experiments rootfs>/<exp_id>.img, loop
-  mounted, of rootfs_experiment_size (start_stop.ini): the writes of all
-  the nodes of the experiment are capped by it ("No space left on device"
-  on the nodes once full). No disk, no node set up: never an unbounded
-  directory.
+  rootfs_mode of start_stop.ini), in
+  <experiments rootfs>/<exp>/<exp_id>/<ip>/ (<exp> the OAR id, exp_id
+  <exp>_<n> the start group). <experiments rootfs>/<exp>/ is the disk of the
+  experiment, shared by its start groups: an ext4 filesystem in the sparse
+  file <experiments rootfs>/<exp>.img, loop mounted, of
+  rootfs_experiment_size (start_stop.ini): the writes of all the nodes of
+  the experiment are capped by it ("No space left on device" on the nodes
+  once full). No disk, no node set up: never an unbounded directory.
 - the nodes without boot configuration booting a Yocto image: extracted
   once per experiment from the archive argument of start.py, shared by
   these nodes, in <experiments>/<exp_id>/
@@ -66,6 +67,7 @@ script (root on the site host) read or write a file out of these trees.
 from __future__ import annotations
 
 import configparser
+import contextlib
 import errno
 import fcntl
 import json
@@ -90,9 +92,18 @@ IMAGES_DIR = "/iotlab/images"
 EXP_DIR = os.path.join(IMAGES_DIR, "experiments")
 # Root filesystems of the nodes booting a root filesystem image
 EXP_ROOTFS_DIR = os.path.join(IMAGES_DIR, "experiments-rootfs")
-# Disk of an experiment: <EXP_ROOTFS_DIR>/<exp_id><EXP_DISK_SUFFIX>, loop
-# mounted on <EXP_ROOTFS_DIR>/<exp_id>/
+# Disk of an experiment (OAR id, shared by its start groups):
+# <EXP_ROOTFS_DIR>/<exp><EXP_DISK_SUFFIX>, loop mounted on <EXP_ROOTFS_DIR>/<exp>/
 EXP_DISK_SUFFIX = ".img"
+# Lock of the creation and removal of the disks, in EXP_ROOTFS_DIR
+EXP_DISK_LOCK = ".disks.lock"
+# Smallest disk of an experiment, in bytes
+EXP_DISK_MIN_SIZE = 1024 ** 3
+# Loop device nodes: the /dev of a privileged container is a copy of the one
+# of the host at its creation, without the loop devices the kernel creates
+# later; /dev/loop0 to /dev/loop<N-1> are created when missing
+DEV_DIR = "/dev"
+LOOP_MAJOR = 7
 EXP_DISK_MKFS = ["mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1,lazy_journal_init=1",
                  "-m", "0"]
 # Deployed root filesystem images, as seen in the nfs container
@@ -190,18 +201,24 @@ class Config:
 
     def __init__(self, ldap_url: str, rootfs_mode: str,
                  docker_disk_size: str = "16G",
-                 experiment_size: str = "10G") -> None:
+                 experiment_size: str = "10G", loop_devices: int = 128) -> None:
         if rootfs_mode not in ROOTFS_MODES:
             raise ValueError(f"invalid rootfs mode: {rootfs_mode!r}")
         if not SIZE_RE.match(docker_disk_size):
             raise ValueError(f"invalid docker disk size: {docker_disk_size!r}")
-        if not SIZE_RE.match(experiment_size):
-            raise ValueError(f"invalid experiment disk size: {experiment_size!r}")
+        if (not SIZE_RE.match(experiment_size)
+                or size_bytes(experiment_size) < EXP_DISK_MIN_SIZE):
+            raise ValueError(f"invalid experiment disk size: {experiment_size!r}, "
+                             "1G at least")
+        if not 0 < loop_devices <= 1024:
+            raise ValueError(f"invalid loop device count: {loop_devices!r}")
         self.ldap_url = ldap_url
         self.rootfs_mode = rootfs_mode
         self.docker_disk_size = docker_disk_size
         # disk of the root filesystems of an experiment (truncate size)
         self.experiment_size = experiment_size
+        # loop device nodes /dev/loop0 to /dev/loop<loop_devices - 1>
+        self.loop_devices = loop_devices
 
     @classmethod
     def load(cls, path: str = CONFIG_PATH) -> "Config":
@@ -215,7 +232,22 @@ class Config:
             rootfs_mode=section.get("rootfs_mode", "overlay"),
             docker_disk_size=section.get("docker_disk_size", "16G"),
             experiment_size=section.get("rootfs_experiment_size", "10G"),
+            loop_devices=section.getint("loop_devices", 128),
         )
+
+
+def size_bytes(size: str) -> int:
+    """Bytes of a truncate size (SIZE_RE)
+
+    >>> size_bytes('10G')
+    10737418240
+    >>> size_bytes('512M') < EXP_DISK_MIN_SIZE
+    True
+    """
+    units = {"K": 1, "M": 2, "G": 3, "T": 4}
+    if size[-1] in units:
+        return int(size[:-1]) * 1024 ** units[size[-1]]
+    return int(size)
 
 
 def setup_logging() -> None:
@@ -387,11 +419,13 @@ def check_user_image(user_dir: str, version_dir: str) -> None:
 
 def node_has_rootfs(exp_id: str, ip_addr: str) -> bool:
     """The node booted a root filesystem image (not a Yocto image) in this
-    experiment: its root filesystem directory of the experiment exists,
-    without the marker of a Yocto build"""
-    exp_node_dir = node_exp_dir(exp_id, ip_addr)
-    return (os.path.isdir(exp_node_dir)
-            and not os.path.lexists(os.path.join(exp_node_dir, YOCTO_ROOT_MARKER)))
+    experiment: its root filesystem directory of the experiment exists
+    (or the one of before the disks), without the marker of a Yocto build"""
+    for exp_node_dir in (node_exp_dir(exp_id, ip_addr),
+                         os.path.join(EXP_ROOTFS_DIR, exp_id, ip_addr)):
+        if os.path.isdir(exp_node_dir):
+            return not os.path.lexists(os.path.join(exp_node_dir, YOCTO_ROOT_MARKER))
+    return False
 
 
 def node_has(ip_addr: str, marker: str) -> bool:
@@ -407,12 +441,29 @@ def docker_disk_path(ip_addr: str) -> str:
     return os.path.join(NBD_DIR, f"{ip_addr}.img")
 
 
+def disk_id(exp_id: str) -> str:
+    """Disk of the experiment of a start group: the OAR id
+
+    >>> disk_id('42_1')
+    '42'
+    >>> disk_id('42')
+    '42'
+    """
+    return exp_id.split("_")[0]
+
+
 def node_exp_dir(exp_id: str, ip_addr: str) -> str:
-    """
+    """Root filesystem directory of a node: on the disk of its experiment,
+    in the directory of its start group; idle ones out of any disk
+
     >>> node_exp_dir('42_1', '10.0.12.3')
-    '/iotlab/images/experiments-rootfs/42_1/10.0.12.3'
+    '/iotlab/images/experiments-rootfs/42/42_1/10.0.12.3'
+    >>> node_exp_dir('idle', '10.0.12.3')
+    '/iotlab/images/experiments-rootfs/idle/10.0.12.3'
     """
-    return os.path.join(EXP_ROOTFS_DIR, exp_id, ip_addr)
+    if exp_id == IDLE_ID:
+        return os.path.join(EXP_ROOTFS_DIR, IDLE_ID, ip_addr)
+    return os.path.join(EXP_ROOTFS_DIR, disk_id(exp_id), exp_id, ip_addr)
 
 
 def overlay_options(lower: str, upper: str, work: str) -> str:
@@ -785,13 +836,13 @@ def remove_docker_disk(ip_addr: str) -> None:
 #
 
 
-def experiment_disk_paths(exp_id: str) -> tuple[str, str]:
-    """File and mount point of the disk of an experiment
+def experiment_disk_paths(disk: str) -> tuple[str, str]:
+    """File and mount point of the disk of an experiment (disk_id)
 
-    >>> experiment_disk_paths('42_1')
-    ('/iotlab/images/experiments-rootfs/42_1.img', '/iotlab/images/experiments-rootfs/42_1')
+    >>> experiment_disk_paths('42')
+    ('/iotlab/images/experiments-rootfs/42.img', '/iotlab/images/experiments-rootfs/42')
     """
-    mount_point = os.path.join(EXP_ROOTFS_DIR, exp_id)
+    mount_point = os.path.join(EXP_ROOTFS_DIR, disk)
     return f"{mount_point}{EXP_DISK_SUFFIX}", mount_point
 
 
@@ -807,37 +858,82 @@ def remove_file(path: str) -> int:
     return 0
 
 
-def setup_experiment_disk(config: Config, exp_id: str) -> Optional[str]:
-    """Create the disk of the experiment and mount it, before the root
-    filesystems of its nodes: a sparse file of config.experiment_size,
-    ext4, loop mounted (mount -o loop: the loop device is detached by the
-    unmount). Kept when already mounted (start run again). Returns None, or
-    why it can't be set up, nothing left behind."""
-    disk, mount_point = experiment_disk_paths(exp_id)
-    if is_mounted(mount_point):
-        LOGGER.warning("%s: disk of a previous start of the experiment kept", exp_id)
-        return None
-    # not mounted: leftovers of a previous start
-    if remove_tree(mount_point) or remove_file(disk):
-        return f"leftovers of a previous start in {mount_point} not removed"
+@contextlib.contextmanager
+def disk_lock() -> Iterator[None]:
+    """Creation, use check and removal of the disks, one script at a time:
+    the start groups of an experiment share its disk"""
     os.makedirs(EXP_ROOTFS_DIR, mode=0o755, exist_ok=True)
-    os.mkdir(mount_point, 0o700)
-    steps = (
-        (["truncate", "-s", config.experiment_size, disk], "creating"),
-        ([*EXP_DISK_MKFS, disk], "formatting"),
-        (["mount", "-o", "loop", disk, mount_point], "loop mounting (no free loop device?)"),
-    )
-    for argv, step in steps:
-        if run(argv) != 0:
-            remove_file(disk)
-            remove_tree(mount_point)
-            return f"{step} {disk} failed"
+    lock_fd = os.open(os.path.join(EXP_ROOTFS_DIR, EXP_DISK_LOCK),
+                      os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock_fd)
+
+
+def create_loop_nodes(count: int) -> None:
+    """/dev/loop0 to /dev/loop<count - 1> when missing: the kernel creates
+    the loop devices on demand (/dev/loop-control), the /dev of the
+    container is not updated. The kernel still chooses the free device."""
+    for index in range(count):
+        path = os.path.join(DEV_DIR, f"loop{index}")
+        if os.path.lexists(path):
+            continue
+        try:
+            os.mknod(path, stat.S_IFBLK | 0o660, os.makedev(LOOP_MAJOR, index))
+        except FileExistsError:
+            continue
+        except OSError as err:
+            LOGGER.warning("loop device nodes from %s not created: %r", path, err)
+            return
+
+
+def set_direct_io(disk: str) -> None:
+    """Direct I/O of the loop device of a disk: the writes of the overlays
+    are not cached twice (the ext4 of the disk and its file). Cached I/O
+    when the kernel refuses it."""
+    for device in loop_devices(disk):
+        if run(["losetup", "--direct-io=on", device]) != 0:
+            LOGGER.info("%s: no direct I/O, cached I/O", device)
+
+
+def setup_experiment_disk(config: Config, exp_id: str) -> Optional[str]:
+    """Create the disk of the experiment of a start group and mount it,
+    before the root filesystems of its nodes: a sparse file of
+    config.experiment_size, ext4, loop mounted (mount -o loop: the loop
+    device is detached by the unmount), direct I/O. Kept when already
+    mounted (another start group, or a start run again). Returns None, or
+    why it can't be set up, nothing left behind."""
+    disk_name = disk_id(exp_id)
+    disk, mount_point = experiment_disk_paths(disk_name)
+    with disk_lock():
+        if is_mounted(mount_point):
+            LOGGER.info("%s: disk of the experiment already mounted", exp_id)
+            return None
+        # not mounted: leftovers of a previous start
+        if remove_tree(mount_point) or remove_file(disk):
+            return f"leftovers of a previous start in {mount_point} not removed"
+        os.mkdir(mount_point, 0o700)
+        steps = (
+            (["truncate", "-s", config.experiment_size, disk], "creating"),
+            ([*EXP_DISK_MKFS, disk], "formatting"),
+            (["mount", "-o", "loop", disk, mount_point], "loop mounting (no free loop device?)"),
+        )
+        for argv, step in steps:
+            if argv[0] == "mount":
+                create_loop_nodes(config.loop_devices)
+            if run(argv) != 0:
+                remove_file(disk)
+                remove_tree(mount_point)
+                return f"{step} {disk} failed"
+        set_direct_io(disk)
     LOGGER.info("%s: disk of the experiment mounted (%s)", exp_id, config.experiment_size)
     return None
 
 
 def loop_devices(disk: str) -> list[str]:
-    """Loop devices still attached to a file (losetup), [] if unknown"""
+    """Loop devices attached to a file (losetup), [] if unknown"""
     try:
         proc = subprocess.run(["losetup", "--list", "--noheadings", "--output", "NAME",
                                "--associated", disk], stdout=subprocess.PIPE,
@@ -847,24 +943,64 @@ def loop_devices(disk: str) -> list[str]:
     return proc.stdout.split()
 
 
-def remove_experiment_disk(exp_id: str) -> int:
-    """After the overlays of its nodes are unmounted and unexported: unmount
-    the disk of the experiment (the loop device is detached with it), delete
-    its file, remove the mount point. An experiment started before the
-    disks (a plain directory) is removed the same way. A disk that can't be
+def remove_experiment_disk(disk_name: str) -> int:
+    """Once no root filesystem of a node is mounted from it (disk_lock
+    held): unmount the disk of an experiment (the loop device is detached
+    with it), delete its file, remove the mount point. A directory of the
+    same name without disk is removed the same way. A disk that can't be
     unmounted is kept (error)."""
-    disk, mount_point = experiment_disk_paths(exp_id)
+    disk, mount_point = experiment_disk_paths(disk_name)
     if is_mounted(mount_point) and run(["umount", mount_point]) != 0:
         # still referenced (an overlay lazily unmounted, nfsd): detached
         # once released
-        LOGGER.warning("%s: disk busy, unmounted lazily", exp_id)
+        LOGGER.warning("%s: disk busy, unmounted lazily", disk_name)
         if run(["umount", "-l", mount_point]) != 0:
-            LOGGER.error("%s: disk not unmounted, %s kept", exp_id, disk)
+            LOGGER.error("%s: disk not unmounted, %s kept", disk_name, disk)
             return 1
     for device in loop_devices(disk):
         LOGGER.warning("%s: %s still attached to %s (busy), detached once released",
-                       exp_id, device, disk)
+                       disk_name, device, disk)
     return remove_file(disk) | remove_tree(mount_point)
+
+
+def release_experiment_disk(exp_id: str) -> int:
+    """End of a start group, its nodes cleaned up: its directory on the disk
+    removed (and the one of before the disks); the disk unmounted and
+    deleted once no other start group has a node on it"""
+    disk_name = disk_id(exp_id)
+    _, mount_point = experiment_disk_paths(disk_name)
+    result = 0
+    if exp_id != disk_name:
+        result |= remove_tree(os.path.join(EXP_ROOTFS_DIR, exp_id))
+    with disk_lock():
+        if exp_id != disk_name:
+            result |= remove_tree(os.path.join(mount_point, exp_id))
+        if disk_used(disk_name):
+            LOGGER.info("%s: disk of the experiment kept, used by other start groups", exp_id)
+            return result
+        return result | remove_experiment_disk(disk_name)
+
+
+def cleanup_disks() -> int:
+    """Start of the nfs container: the disks not mounted (their mounts went
+    with the previous container) deleted, with their mount point"""
+    result = 0
+    try:
+        names = sorted(os.listdir(EXP_ROOTFS_DIR))
+    except FileNotFoundError:
+        return 0
+    with disk_lock():
+        for name in names:
+            disk_name = name[:-len(EXP_DISK_SUFFIX)]
+            if (not name.endswith(EXP_DISK_SUFFIX) or disk_name == IDLE_ID
+                    or not EXP_ID_RE.match(disk_name)):
+                continue
+            disk, mount_point = experiment_disk_paths(disk_name)
+            if is_mounted(mount_point):
+                continue
+            LOGGER.warning("%s: disk left by the previous nfs container removed", disk_name)
+            result |= remove_file(disk) | remove_tree(mount_point)
+    return result
 
 
 #
@@ -934,11 +1070,12 @@ def mount_count(path: str) -> int:
     return sum(1 for entry in mount_entries() if entry.point == path)
 
 
-def entry_experiment(entry: MountEntry, entries: list[MountEntry]) -> Optional[str]:
-    """Experiment whose disk holds a mount: an overlay with its upper layer
-    in <EXP_ROOTFS_DIR>/<exp_id>/, a bind mount (copy mode) of the device
-    of the disk mounted on <EXP_ROOTFS_DIR>/<exp_id>. None otherwise (idle
-    root filesystems included)."""
+def entry_disk(entry: MountEntry, entries: list[MountEntry]) -> Optional[str]:
+    """Disk (disk_id) holding a mount: an overlay with its upper layer in
+    <EXP_ROOTFS_DIR>/<disk>/, a bind mount (copy mode) of the device of the
+    disk mounted on <EXP_ROOTFS_DIR>/<disk>. None otherwise (idle root
+    filesystems included). A root of before the disks gives its <exp_id>
+    directory (removed the same way)."""
     exp_id = None
     if entry.fstype == "overlay":
         for option in entry.options.split(","):
@@ -956,21 +1093,20 @@ def entry_experiment(entry: MountEntry, entries: list[MountEntry]) -> Optional[s
     return exp_id
 
 
-def node_experiment(ip_addr: str) -> Optional[str]:
-    """Experiment whose disk holds the root filesystem mounted for a node
-    (the top mount of <images>/<ip>/image), None if none"""
+def node_disk(ip_addr: str) -> Optional[str]:
+    """Disk holding the root filesystem mounted for a node (the top mount of
+    <images>/<ip>/image), None if none"""
     target = os.path.join(node_dir(ip_addr), "image")
     entries = mount_entries()
     on_target = [entry for entry in entries if entry.point == target]
-    return entry_experiment(on_target[-1], entries) if on_target else None
+    return entry_disk(on_target[-1], entries) if on_target else None
 
 
-def experiment_disk_used(exp_id: str) -> bool:
-    """A root filesystem of a node is still mounted from the disk of the
-    experiment"""
-    _, mount_point = experiment_disk_paths(exp_id)
+def disk_used(disk_name: str) -> bool:
+    """A root filesystem of a node is still mounted from the disk"""
+    _, mount_point = experiment_disk_paths(disk_name)
     entries = mount_entries()
-    return any(entry.point != mount_point and entry_experiment(entry, entries) == exp_id
+    return any(entry.point != mount_point and entry_disk(entry, entries) == disk_name
                for entry in entries)
 
 
@@ -1580,16 +1716,18 @@ def cleanup_previous(ip_addr: str, exp_id: str) -> int:
     (missed stop, or its idle root filesystem). The disk of that previous
     experiment is then unmounted and its file deleted, once no root
     filesystem of another node uses it."""
-    previous = node_experiment(ip_addr)
+    previous = node_disk(ip_addr)
     result = cleanup_node(ip_addr)
-    if previous is None or previous == exp_id:
+    if previous is None or previous == disk_id(exp_id):
         return result
-    if experiment_disk_used(previous):
-        LOGGER.info("%s: disk of the experiment %s kept, used by other nodes",
-                    ip_addr, previous)
-        return result
-    LOGGER.warning("%s: removing the disk of the experiment %s (missed stop)", ip_addr, previous)
-    return result | remove_experiment_disk(previous)
+    with disk_lock():
+        if disk_used(previous):
+            LOGGER.info("%s: disk of the experiment %s kept, used by other nodes",
+                        ip_addr, previous)
+            return result
+        LOGGER.warning("%s: removing the disk of the experiment %s (missed stop)",
+                       ip_addr, previous)
+        return result | remove_experiment_disk(previous)
 
 
 def release_node(ip_addr: str, exp_id: str) -> int:
@@ -2019,7 +2157,7 @@ def stop(exp_id: str, ip_addrs: list[str], config: Optional[Config] = None,
         remove_docker_disk(ip_addr)
     result |= remove_tree(os.path.join(EXP_DIR, exp_id))
     # once the overlays of the nodes are unmounted and unexported
-    result |= remove_experiment_disk(exp_id)
+    result |= release_experiment_disk(exp_id)
     if user is not None and image_path is not None:
         result |= remove_user_image(image_path, user, exp_id)
     idle_addrs = []
