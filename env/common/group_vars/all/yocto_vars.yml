@@ -16,7 +16,9 @@ yocto_local_dir: download/yocto
 yocto_targets:
   a8:
     img_dir: var-som-am35
-    build_prefix: build
+    # build directory of the A8 images (gateway and open) in iot-lab-yocto
+    # since 2026-10-05 (Makefile BUILD_DIR); the 2020-era trees used build
+    build_prefix: build-a8
     kernel_dirs:
       var-som-am35: linux
       var-som-am35-mtd-rw: linux-mtd-rw
