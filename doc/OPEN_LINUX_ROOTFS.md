@@ -187,6 +187,16 @@ experiments running at once on the open Linux nodes of the site (one disk
 per experiment, whatever its start groups). The files are sparse: an
 experiment uses what its nodes write.
 
+Free space: `start.py` creates a new disk only if the filesystem of
+`experiments-rootfs` has the disk size plus `rootfs_experiment_free_margin`
+(20G by default) available (`statvfs`, as `df`); a start group reusing the
+disk of its experiment is not checked. Otherwise the overlay nodes of the
+start group are not set up: "<node>: not set up: not enough disk space on
+the site for the root filesystems of the experiment" in the user image
+log, the free and needed bytes in the script log. The disks are sparse:
+the running ones may still grow up to their size, the margin is a safety
+net for that, not a reservation.
+
 ### Boot of the node
 
 The site manager powers the node on, as before:
@@ -289,6 +299,10 @@ experiment). At most 2 distros per site.
 - `rootfs_experiment_size`: size of the disk of an experiment (Disk of an
   experiment), `10G` by default, a `truncate` size; 15G at most to start
   with (`release_experiment_max_size`, asserted by `release_experiment`)
+- `rootfs_experiment_loop_devices`: loop device nodes created in the nfs
+  container (128)
+- `rootfs_experiment_free_margin`: free space left beyond a new disk (Disk
+  of an experiment), `20G` by default, 0 or more
 
 `env/common/group_vars/all/open_linux_images_vars.yml` (linked in
 `env/<name>/group_vars/all` as the other shared files, README.md):

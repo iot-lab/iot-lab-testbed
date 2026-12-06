@@ -11,12 +11,15 @@
       - rootfs_experiment_size | human_to_bytes >= release_experiment_min_size | human_to_bytes
       - rootfs_experiment_loop_devices | int > 0
       - rootfs_experiment_loop_devices | int <= 1024
+      - rootfs_experiment_free_margin is match('^[0-9]+[KMG]?$')
+      - rootfs_experiment_free_margin | human_to_bytes >= 0
     fail_msg: >-
       rootfs_experiment_size ({{ rootfs_experiment_size }}): a size of truncate
       (10G), {{ release_experiment_min_size }} at least,
       {{ release_experiment_max_size }} at most;
       rootfs_experiment_loop_devices ({{ rootfs_experiment_loop_devices }}):
-      1 to 1024
+      1 to 1024; rootfs_experiment_free_margin
+      ({{ rootfs_experiment_free_margin }}): a size of truncate (20G), 0 or more
     quiet: true
 
 - name: Check the nfs container image has python3, python3-ldap and the disk tools

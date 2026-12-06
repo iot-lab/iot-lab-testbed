@@ -164,3 +164,9 @@ rootfs_experiment_size: 10G
 # nfs container when missing (its /dev is a copy of the one of the host at
 # its creation): at most this many disks at once
 rootfs_experiment_loop_devices: 128
+# Free space left on the filesystem of the experiment disks (site host
+# data) beyond a new disk: start.py creates a disk only with
+# rootfs_experiment_size + this margin free; else the overlay nodes of the
+# experiment are not set up. The disks are sparse and the running ones may
+# still grow: a safety net, not a reservation (truncate size, 0 or more)
+rootfs_experiment_free_margin: 20G

@@ -80,6 +80,9 @@ def fixture_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(start_stop, "loop_devices", lambda disk: ["/dev/loop3"])
     # the disk of the experiment mounted (mount mocked) unless a test says
     monkeypatch.setattr(start_stop, "disk_mounted", lambda exp_id: True)
+    # plenty of free space on the site host unless a test says
+    monkeypatch.setattr(os, "statvfs", lambda path: os.statvfs_result(
+        (4096, 4096, 1 << 40, 1 << 40, 1 << 40, 0, 0, 0, 0, 255)))
     # loop device nodes: regular files, the major and minor in them
     (tmp_path / "dev").mkdir()
     monkeypatch.setattr(start_stop, "DEV_DIR", str(tmp_path / "dev"))
@@ -1912,3 +1915,47 @@ def test_user_image_kept_for_other_groups(boot: Path, fake_mounts: list[list[str
                            image_path=str(image)) == 0
     assert not image.exists()
     assert not (user_images / "alice" / "42").exists()
+
+
+def statvfs(free: int) -> object:
+    """os.statvfs with free bytes available (4 KiB fragments)"""
+    return lambda path: os.statvfs_result((4096, 4096, 1 << 40, free // 4096, free // 4096,
+                                           0, 0, 0, 0, 255))
+
+
+@pytest.mark.parametrize("free, created", [(30 * 1024 ** 3, True), (30 * 1024 ** 3 - 1, False)])
+def test_start_free_space(boot: Path, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch,
+                          caplog: pytest.LogCaptureFixture, free: int, created: bool) -> None:
+    """A new disk needs its size (10G) and the margin (20G) free: else no
+    disk, no overlay node, the user and the operator told"""
+    monkeypatch.setattr(os, "statvfs", statvfs(free))
+    ret = start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config())
+    assert ret == (0 if created else 1)
+    assert any(argv[0] == "truncate" for argv in commands) == created
+    assert bool(overlays(commands)) == created
+    if not created:
+        assert ("a8-4: not set up: not enough disk space on the site for the root "
+                "filesystems of the experiment") in user_log(boot)
+        assert f"{free // 4096 * 4096} bytes free, {30 * 1024 ** 3} needed" in caplog.text
+        assert tftp_link(boot) == yocto_tftp("walnascar")
+        assert os.listdir(boot / "images" / "experiments-rootfs") == [".disks.lock"]
+
+
+def test_start_reused_disk_no_free_space_check(site: Path, commands: list[list[str]],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """A later start group reuses the disk: no free space needed"""
+    mount_point = str(site / "images" / "experiments-rootfs" / "42")
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: int(path == mount_point))
+    monkeypatch.setattr(os, "statvfs", statvfs(0))
+    assert start_stop.start("unused", "alice", "42_1", [IP_ROOTFS], config()) == 0
+    assert not any(argv[0] == "truncate" for argv in commands)
+
+
+def test_config_free_margin(tmp_path: Path) -> None:
+    """20G by default, read from start_stop.ini, size syntax"""
+    assert config().free_margin == "20G"
+    ini = tmp_path / "start_stop.ini"
+    ini.write_text("[start_stop]\nldap_url = ldap://ldap\nrootfs_experiment_free_margin = 0\n")
+    assert start_stop.Config.load(str(ini)).free_margin == "0"
+    with pytest.raises(ValueError, match="free space margin"):
+        start_stop.Config(ldap_url="ldap://ldap", rootfs_mode="overlay", free_margin="-1G")

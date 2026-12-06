@@ -201,7 +201,8 @@ class Config:
 
     def __init__(self, ldap_url: str, rootfs_mode: str,
                  docker_disk_size: str = "16G",
-                 experiment_size: str = "10G", loop_devices: int = 128) -> None:
+                 experiment_size: str = "10G", loop_devices: int = 128,
+                 free_margin: str = "20G") -> None:
         if rootfs_mode not in ROOTFS_MODES:
             raise ValueError(f"invalid rootfs mode: {rootfs_mode!r}")
         if not SIZE_RE.match(docker_disk_size):
@@ -212,6 +213,8 @@ class Config:
                              "1G at least")
         if not 0 < loop_devices <= 1024:
             raise ValueError(f"invalid loop device count: {loop_devices!r}")
+        if not SIZE_RE.match(free_margin):
+            raise ValueError(f"invalid free space margin: {free_margin!r}")
         self.ldap_url = ldap_url
         self.rootfs_mode = rootfs_mode
         self.docker_disk_size = docker_disk_size
@@ -219,6 +222,8 @@ class Config:
         self.experiment_size = experiment_size
         # loop device nodes /dev/loop0 to /dev/loop<loop_devices - 1>
         self.loop_devices = loop_devices
+        # free space left on the site host beyond a new disk (size syntax)
+        self.free_margin = free_margin
 
     @classmethod
     def load(cls, path: str = CONFIG_PATH) -> "Config":
@@ -233,6 +238,7 @@ class Config:
             docker_disk_size=section.get("docker_disk_size", "16G"),
             experiment_size=section.get("rootfs_experiment_size", "10G"),
             loop_devices=section.getint("loop_devices", 128),
+            free_margin=section.get("rootfs_experiment_free_margin", "20G"),
         )
 
 
@@ -913,13 +919,35 @@ def set_direct_io(disk: str) -> None:
             LOGGER.info("%s: no direct I/O, cached I/O", device)
 
 
+class DiskSpaceError(Exception):
+    """Not enough free space on the site host for a new disk"""
+
+
+def free_space(path: str) -> int:
+    """Bytes available to unprivileged users (f_bavail, as df)"""
+    info = os.statvfs(path)
+    return info.f_bavail * info.f_frsize
+
+
+def check_free_space(config: Config) -> None:
+    """A new disk needs its size plus the margin free on the filesystem
+    of EXP_ROOTFS_DIR: the disks are sparse, the existing ones may still
+    grow to their size; the margin is a safety net, not a reservation"""
+    free = free_space(EXP_ROOTFS_DIR)
+    needed = size_bytes(config.experiment_size) + size_bytes(config.free_margin)
+    if free < needed:
+        raise DiskSpaceError(f"{free} bytes free, {needed} needed (disk "
+                             f"{config.experiment_size} + margin {config.free_margin})")
+
+
 def setup_experiment_disk(config: Config, exp_id: str) -> Optional[str]:
     """Create the disk of the experiment of a start group and mount it,
     before the root filesystems of its nodes: a sparse file of
     config.experiment_size, ext4, loop mounted (mount -o loop: the loop
     device is detached by the unmount), direct I/O. Kept when already
-    mounted (another start group, or a start run again). Returns None, or
-    why it can't be set up, nothing left behind."""
+    mounted (another start group, or a start run again): only a new disk
+    needs free space on the site host (check_free_space, DiskSpaceError).
+    Returns None, or why it can't be set up, nothing left behind."""
     disk_name = disk_id(exp_id)
     disk, mount_point = experiment_disk_paths(disk_name)
     with disk_lock():
@@ -929,6 +957,7 @@ def setup_experiment_disk(config: Config, exp_id: str) -> Optional[str]:
         # not mounted: leftovers of a previous start
         if remove_tree(mount_point) or remove_file(disk):
             return f"leftovers of a previous start in {mount_point} not removed"
+        check_free_space(config)
         os.mkdir(mount_point, 0o700)
         steps = (
             (["truncate", "-s", config.experiment_size, disk], "creating"),
@@ -1910,8 +1939,13 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
     # the disk of the experiment, before the root filesystems on it
     on_disk = [ip_addr for ip_addr, root in roots.items() if root.kind in ("rootfs", "yocto")]
     if on_disk:
+        user_reason = "no disk for the root filesystems of the experiment on the site"
         try:
             reason = setup_experiment_disk(config, exp_id)
+        except DiskSpaceError as err:
+            reason = f"not enough free space: {err}"
+            user_reason = ("not enough disk space on the site for the root "
+                           "filesystems of the experiment")
         except OSError as err:
             reason = repr(err)
         if reason is not None:
@@ -1920,9 +1954,7 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
             result |= 1
             for ip_addr in on_disk:
                 del roots[ip_addr]
-                node_user_log(user, exp_id, ip_addr,
-                              "not set up: no disk for the root filesystems of the "
-                              "experiment on the site")
+                node_user_log(user, exp_id, ip_addr, f"not set up: {user_reason}")
 
     for ip_addr in ip_addrs:
         if ip_addr not in roots:
