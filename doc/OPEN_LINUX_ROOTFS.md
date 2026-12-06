@@ -311,7 +311,7 @@ experiment). At most 2 distros per site.
   experiment, their inventory group, OAR archi and kernel (`a8`:
   `node_a8`, `a8`, `uImage`; `rpi3`: `node_rpi3`, `rpi3`, `zImage`)
 - `open_linux_default_images`: default image per type, `yocto:walnascar`
-  for `a8`, `yocto:dunfell` for `rpi3` (until walnascar boots on them);
+  for `a8` and `rpi3` (dunfell and oci are options);
   per node `node_properties.open_linux_default_image`
 - the Yocto distros of the site are `yocto_open_distros` (`yocto_vars.yml`,
   `[walnascar, dunfell]` by default, 2 at most: asserted by

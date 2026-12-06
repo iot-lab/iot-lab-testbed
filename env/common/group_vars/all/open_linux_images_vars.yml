@@ -29,7 +29,8 @@ open_linux_switch_targets:
 # node overrides it with node_properties.open_linux_default_image (setup_nodes
 # checks it is offered to the node). The tag of open_linux_rootfs_tags no
 # longer chooses the default of these types: it offers oci.
-# The Raspberry Pi 3 keep dunfell until walnascar boots on them.
+# walnascar is the default of every open Linux node that boots Yocto; dunfell
+# and oci are options.
 open_linux_default_images:
   a8: "yocto:walnascar"
-  rpi3: "yocto:dunfell"
+  rpi3: "yocto:walnascar"
