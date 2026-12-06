@@ -72,3 +72,8 @@ rpi_gateway_generic_script: "{{ rpi_gateway_rootfs | bool or not rpi_gateway_mod
 rpi_boot_assertions_rootfs:
   - "'tftp ${scriptaddr} ${ipaddr}/boot.scr || reset' in boot_scr.stdout_lines"
   - "'source ${scriptaddr}' in boot_scr.stdout_lines"
+
+# true: check.yml only prints the model and the boot.scr strings of the SD card
+# and asserts nothing (check_open_rpi.yml: the open Raspberry Pi 3 nodes of
+# Grenoble, whose gw_detail may not be in the inventory yet)
+rpi_gateway_report_only: false

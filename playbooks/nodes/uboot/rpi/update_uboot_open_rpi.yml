@@ -1,0 +1,27 @@
+# Fallback only: write the boot files and the first stage boot.scr on the SD
+# card of the open Raspberry Pi 3 nodes of Grenoble, then check the result.
+# Run it only if the TFTP log shows that the boards do not ask for
+# rpi3/zImage (check_open_rpi.yml first). Needs node_properties.gw_detail
+# (rpi3b or rpi3bplus) in the Grenoble inventory.
+# The first stage (boot.scr.rootfs) loads <ip>/boot.scr from the TFTP server:
+# boot.scr.yocto of the per distro directory, or the boot.scr of the OCI version.
+- hosts: grenoble_nodes_node_rpi3
+  user: root
+  gather_facts: false
+  any_errors_fatal: false
+  strategy: free
+  vars:
+    gw_detail: "{{ hostvars[ansible_host | default(inventory_hostname)]['node_properties']['gw_detail'] | default('') }}"
+    rpi_gateway_generic_script: true
+  tasks:
+    - name: Update the SD card
+      ansible.builtin.include_role:
+        name: nodes/rpi_gateway
+        tasks_from: update_uboot
+      tags: update
+
+    - name: Check the SD card
+      ansible.builtin.include_role:
+        name: nodes/rpi_gateway
+        tasks_from: check
+      tags: update

@@ -1,0 +1,17 @@
+# Report the SD card of the open Raspberry Pi 3 nodes of Grenoble (model,
+# files, boot.scr strings), read only: the card is mounted and unmounted,
+# nothing is written and nothing is asserted. The nodes must boot by TFTP
+# (rpi3/zImage) for the per experiment Yocto or OCI images.
+- hosts: grenoble_nodes_node_rpi3
+  user: root
+  gather_facts: false
+  any_errors_fatal: false
+  vars:
+    gw_detail: "{{ hostvars[ansible_host | default(inventory_hostname)]['node_properties']['gw_detail'] | default('') }}"
+    rpi_gateway_report_only: true
+  tasks:
+    - name: Report the SD card
+      ansible.builtin.include_role:
+        name: nodes/rpi_gateway
+        tasks_from: check
+      tags: check

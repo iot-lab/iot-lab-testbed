@@ -2,7 +2,9 @@
 - name: Validate gw_detail is a known rpi variant
   ansible.builtin.fail:
     msg: "{{ inventory_hostname }} has gw_detail='{{ gw_detail }}', expected one of {{ rpi_models.keys() | list }}"
-  when: gw_detail not in rpi_models
+  when:
+    - not rpi_gateway_report_only | bool
+    - gw_detail not in rpi_models
 
 - name: Check the script of the model of the gateway exists
   ansible.builtin.fail:
@@ -11,6 +13,7 @@
       only the generic first stage script (boot.scr.rootfs): do not set
       rpi_gateway_model_script=true for a Raspberry Pi 4
   when:
+    - not rpi_gateway_report_only | bool
     - not rpi_gateway_generic_script | bool
     - gw_detail in rpi_generic_script_only
 
@@ -21,6 +24,7 @@
   changed_when: false
 
 - name: Assert hardware model matches inventory
+  when: not rpi_gateway_report_only | bool
   ansible.builtin.assert:
     that:
       - >-
@@ -49,6 +53,7 @@
   changed_when: false
 
 - name: Assert the boot files of the model are on the SD card
+  when: not rpi_gateway_report_only | bool
   ansible.builtin.assert:
     that: rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) | length == 0
     fail_msg: >-
@@ -64,10 +69,19 @@
   changed_when: false
 
 - name: Assert boot.scr content is up to date
+  when: not rpi_gateway_report_only | bool
   ansible.builtin.assert:
     that: "{{ rpi_boot_assertions_rootfs if rpi_gateway_generic_script | bool else rpi_boot_assertions[gw_detail] }}"
     fail_msg: "{{ inventory_hostname }}: boot.scr content is not up to date for {{ gw_detail }}"
     success_msg: "{{ inventory_hostname }}: boot.scr is up to date for {{ gw_detail }}"
+
+- name: Report the model and the boot.scr strings
+  when: rpi_gateway_report_only | bool
+  ansible.builtin.debug:
+    msg:
+      - "{{ inventory_hostname }}: model '{{ hw_model.stdout }}' (inventory gw_detail '{{ gw_detail }}')"
+      - "SD card files: {{ sd_files.stdout_lines | sort }}"
+      - "boot.scr strings: {{ boot_scr.stdout_lines }}"
 
 - name: Unmount SD-card
   ansible.posix.mount:

@@ -1035,6 +1035,32 @@ Not done yet (plans in `/work/iot-lab/plans`):
   layer paths follow directory links, e.g. an image with `/etc` as a
   link), see User images.
 
+## Raspberry Pi 3 open nodes
+
+The five open Raspberry Pi 3 nodes of Grenoble (`node-rpi3-1` to
+`node-rpi3-5`, group `grenoble_nodes_node_rpi3`) must boot by TFTP
+(`rpi3/zImage`) for the Yocto or OCI image of their experiment. Their SD card
+is checked first, read only (model, files, `boot.scr` strings, nothing
+written, nothing asserted):
+
+```
+ansible-playbook playbooks/nodes/uboot/rpi/check_open_rpi.yml
+```
+
+The check relies on the report only switch `rpi_gateway_report_only: true` of
+the `nodes/rpi_gateway` role (default false: the other playbooks still
+assert). The fallback update writes the boot files and the first stage script
+(`boot.scr.rootfs`, which loads `<ip>/boot.scr` from the TFTP server) on the
+cards, then checks them:
+
+```
+ansible-playbook playbooks/nodes/uboot/rpi/update_uboot_open_rpi.yml
+```
+
+Run it only if the TFTP log shows that the boards do not ask for
+`rpi3/zImage`. It needs `node_properties.gw_detail` (`rpi3b` or `rpi3bplus`)
+in the Grenoble inventory first.
+
 ## Limitations and open points
 
 - **Raspberry Pi 3 open nodes**: not supported yet.
