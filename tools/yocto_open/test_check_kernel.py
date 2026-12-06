@@ -76,21 +76,25 @@ def test_kernel_matches_modules_longer_release(tmp_path: Path) -> None:
     assert main([str(archive), "uImage--5.4.1+gitAUTOINC+x-r0-var-som-am35-1.bin"]) == 1
 
 
-def test_archive_without_modules(tmp_path: Path) -> None:
+def test_archive_without_modules(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     archive = make_archive(tmp_path / "rootfs.tar.gz", ["./lib/"])
-    assert main([str(archive), KERNEL_WALNASCAR]) == 1
+    assert main([str(archive), KERNEL_WALNASCAR]) == 0
+    assert "warning" in capsys.readouterr().err
 
 
-def test_archive_without_modules_same_build(tmp_path: Path) -> None:
+def test_archive_without_modules_same_build(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # dunfell A8: no modules, kernel and image of the same bitbake run
     archive = make_archive(tmp_path / "iotlab-image-open-a8-var-som-am35-20221007140106.rootfs.tar.gz", ["./lib/"])
     assert main([str(archive), KERNEL_DUNFELL]) == 0
+    assert capsys.readouterr().err == ""
 
 
 def test_archive_without_modules_other_build(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # kernel reused from the sstate cache by a later image build
     archive = make_archive(tmp_path / "iotlab-image-open-a8-var-som-am35-20221008000000.rootfs.tar.gz", ["./lib/"])
-    assert main([str(archive), KERNEL_DUNFELL]) == 1
+    assert main([str(archive), KERNEL_DUNFELL]) == 0
     err = capsys.readouterr().err
+    assert "warning" in err
     assert "20221008000000" in err
     assert "5.4.114" in err
 

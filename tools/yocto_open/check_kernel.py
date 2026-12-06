@@ -15,10 +15,10 @@ directory of the archive (lib/modules/<release>, a local version such as
 -v7 allowed), 1 otherwise with the two values on stderr, 2 on a usage
 error.
 
-An archive without modules directory (the dunfell A8 image: kernel without
-modules) is checked on the build time instead: the 14 digits time of the
-kernel name must be the one of the archive name, as for a kernel and an
-image of the same bitbake run.
+An archive without modules directory (the A8 images: kernel without
+modules) can't mismatch its kernel: accepted, with a warning on stderr
+when the build times of the kernel and the archive names differ (a kernel
+reused from the sstate cache by a later image build keeps its own time).
 """
 
 from __future__ import annotations
@@ -109,11 +109,12 @@ def main(argv: list[str]) -> int:
         modules = modules_release(tar.getnames())
     if modules is None:
         kernel_time = build_time(kernel_name)
-        if kernel_time is not None and kernel_time == build_time(archive):
-            return 0
-        print(f"no modules directory in {archive} and kernel {kernel} ({kernel_name})"
-              f" of another build time than the archive ({build_time(archive)})", file=sys.stderr)
-        return 1
+        if kernel_time is None or kernel_time != build_time(archive):
+            print(f"warning: no modules directory in {archive}, kernel {kernel}"
+                  f" ({kernel_name}) of another build time than the archive"
+                  f" ({build_time(archive)}): accepted, no modules to mismatch",
+                  file=sys.stderr)
+        return 0
     if not release_matches(kernel, modules):
         print(f"kernel {kernel} ({kernel_name}) does not match the modules {modules}"
               f" of {archive}", file=sys.stderr)

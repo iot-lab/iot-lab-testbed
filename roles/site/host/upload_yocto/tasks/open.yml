@@ -142,6 +142,14 @@
   when: item.rc != 0
   ignore_errors: true  # noqa: ignore-errors
 
+- name: Show the warnings of the accepted open images (no modules, other build time)
+  ansible.builtin.debug:
+    msg: "{{ item.stderr }}"
+  loop: "{{ yocto_open_checks.results }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.target }}"
+  when: item.rc == 0 and item.stderr | length > 0
+
 - name: Keep the open images whose kernel matches
   ansible.builtin.set_fact:
     yocto_open_uploads: "{{ yocto_open_checks.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
