@@ -220,8 +220,9 @@ switch their boot per experiment: kernel and root filesystem come from the
 same Yocto build or image version, so that the modules match the kernel.
 
 A type switches on a site once it is ready (`rootfs_images_nodes`, read
-only, at every deployment): the nfs container has the `/iotlab/tftpd`
-volume (or doesn't exist yet), and the default of every node of the type is
+only, at every deployment): the nfs container exists with the
+`/iotlab/tftpd` volume (a new site switches at its second deployment, once
+`restart_docker` created the container), and the default of every node of the type is
 on the site host (the Yocto build complete with its kernel, or the deployed
 version with the kernel of the target). Then `setup_nodes` writes, for
 every node of the type at once, the boot configuration
@@ -239,12 +240,17 @@ every node of the type at once, the boot configuration
 - `yocto`: `yocto_open_distros[<type>]` of the site; `oci`: the node has a
   tag (its `rootfs` link)
 
-A type not ready keeps the boot of before the image choice, with a warning
-of the deployment naming the reason, never a failure: no `boot.json`
-(removed if there was one, as for the nodes out of production), DHCP
+A type never switched on the host (no `boot.json` for any of its nodes)
+and not ready keeps the boot of before the image choice, with a warning of
+the deployment naming the reason, never a failure: no `boot.json`, DHCP
 `filename "uImage"` for an A8 without tag (`"<ip>/uImage"` and the tag link
 with one), `"uImage"` for a Raspberry Pi 3, no remap rule in
 `tftp-open-linux` (the Raspberry Pi 3 load the shared `rpi3/` directory).
+A type already switched (a `boot.json` on the host) that is no longer
+ready fails the deployment, naming the nodes whose default is not on the
+site or the missing nfs volume: going back silently would take the
+`boot.json` of nodes in experiments (their `stop.py` resets the TFTP link
+from it). Upload or deploy the default again, or change the default.
 
 The site manager gets the offers per OAR archi (`open_linux_images_by_archi`,
 `rootfs_images_nodes`) and passes the image of the experiment as the first

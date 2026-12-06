@@ -255,7 +255,8 @@
 # TFTP link of a node with a boot.json in /iotlab/tftpd of the nfs
 # container, a volume the container only gets when it is recreated (kept by
 # restart_docker, by hand in a window without experiments). No container
-# yet (new site): created with the volume. Any other error of docker fails.
+# yet (new site): not ready, the type switches at the next run once the
+# container exists with the volume. Any other error of docker fails.
 - name: Read the volumes of the nfs container
   ansible.builtin.command:
     argv:
@@ -308,9 +309,9 @@
   ansible.builtin.set_fact:
     rootfs_images_switch_nfs_ready: >-
       {{ not rootfs_images_switch_nfs_check | bool
-         or rootfs_images_switch_nfs_mounts.rc | default(1) != 0
-         or rootfs_images_switch_tftp_nfs_dir in (rootfs_images_switch_nfs_mounts.stdout | default('[]', true)
-                                                 | from_json | map(attribute='Destination') | list) }}
+         or (rootfs_images_switch_nfs_mounts.rc | default(1) == 0
+             and rootfs_images_switch_tftp_nfs_dir in (rootfs_images_switch_nfs_mounts.stdout | default('[]', true)
+                                                      | from_json | map(attribute='Destination') | list)) }}
     open_linux_switch_nodes: >-
       {%- set result = [] -%}
       {%- for node, probe in rootfs_images_switch_candidates | zip(rootfs_images_switch_defaults.results) -%}
@@ -332,6 +333,51 @@
       {%- endfor -%}
       {{ result }}
 
+# A type is switched on the host once one of its nodes has a boot.json
+# (setup_nodes). Read only, also in check mode.
+- name: Find the boot configurations of the open Linux nodes on the host
+  ansible.builtin.command:
+    argv: >-
+      {{ ['sh', '-c', 'cd -- "${1:?}" 2>/dev/null || exit 0; shift;
+                       for ip; do if [ -f "$ip/boot.json" ]; then printf "%s\\n" "$ip"; fi; done',
+          'find', rootfs_images_switch_images_dir]
+         + rootfs_images_switch_candidates | map(attribute='ip_addr') | list }}
+  register: rootfs_images_switch_boot_files
+  changed_when: false
+  check_mode: false
+  when: rootfs_images_switch_candidates | length > 0
+
+# A switched type that is no longer ready (nfs container without the
+# volume, a default removed from the site) is not put back to the boot of
+# before the image choice: its nodes may be in experiments started with
+# their boot.json (stop.py resets their TFTP link from it). The run fails
+# with the reason; a type never switched on the host stays as it is.
+- name: Check that the switched types are still ready
+  ansible.builtin.assert:
+    that: demoted | length == 0
+    fail_msg: >-
+      Open Linux nodes switching their boot, no longer ready:
+      {{ demoted | join('; ') }}. Upload or deploy the default image again, or
+      recreate the nfs container with the {{ rootfs_images_switch_tftp_nfs_dir }}
+      volume (doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment").
+    quiet: true
+  vars:
+    switched_ips: "{{ rootfs_images_switch_boot_files.stdout_lines | default([]) }}"
+    demoted: >-
+      {%- set result = [] -%}
+      {%- for target in open_linux_switch_targets if target not in open_linux_switch_ready_types -%}
+        {%- set nodes = open_linux_switch_nodes | selectattr('boot.target', 'equalto', target) | list -%}
+        {%- if nodes | selectattr('ip_addr', 'in', switched_ips) | list | length > 0 -%}
+          {%- set reasons = [] if rootfs_images_switch_nfs_ready
+                else ['the nfs container has no ' ~ rootfs_images_switch_tftp_nfs_dir ~ ' volume'] -%}
+          {%- for node in nodes | rejectattr('resolved') -%}
+            {%- set _ = reasons.append(node.hostname ~ ': ' ~ node.boot.default ~ ' not on the site') -%}
+          {%- endfor -%}
+          {%- set _ = result.append(target ~ ' (' ~ reasons | join(', ') ~ ')') -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result }}
+
 - name: Index the open Linux nodes switching their boot by address
   ansible.builtin.set_fact:
     open_linux_switch_by_ip: >-
@@ -344,7 +390,7 @@
     msg: >-
       The open {{ item }} nodes keep their boot of before the image choice (no
       boot.json):
-      {{ 'the nfs container has no ' ~ rootfs_images_switch_tftp_nfs_dir ~ ' volume (recreate it in a window without experiments)'
+      {{ 'the nfs container has no ' ~ rootfs_images_switch_tftp_nfs_dir ~ ' volume or does not exist (recreate it in a window without experiments)'
          if not rootfs_images_switch_nfs_ready else
          'default image not on the site (upload_yocto, deploy_rootfs_images) for '
          ~ (open_linux_switch_nodes | selectattr('boot.target', 'equalto', item) | rejectattr('resolved')

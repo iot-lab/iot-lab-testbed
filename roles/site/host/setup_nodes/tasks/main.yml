@@ -464,7 +464,9 @@
   check_mode: false
 
 # ln -s without -f: never replaces a link start.py set meanwhile (exit 3,
-# left as is; the message of ln differs between coreutils). The target is
+# left as is; the message of ln differs between coreutils); -T: an existing
+# link to a directory is not followed (the new link would land inside the
+# boot files directory it names). The target is
 # relative to the TFTP root and the Yocto builds are not under it on the
 # host (volume of tftp-open-linux only): no check of the target here, the
 # resolution above did it.
@@ -474,7 +476,7 @@
       - sh
       - -c
       - |
-        ln -s -- "${1:?}" "${2:?}" && exit 0
+        ln -sT -- "${1:?}" "${2:?}" && exit 0
         if [ -L "$2" ]; then exit 3; fi
         exit 1
       - link
