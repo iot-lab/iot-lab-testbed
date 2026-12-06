@@ -60,3 +60,29 @@ def test_removable_prefix_name_does_not_keep() -> None:
 def test_removable_without_current_keeps_everything() -> None:
     # no link in place (first upload failed): nothing is removed
     assert yocto_open.removable_builds([OLD, NEW], "", [], "walnascar") == []
+
+
+def test_removable_current_absolute_link() -> None:
+    # a link made by hand with an absolute target: its basename is the build
+    current = f"/iotlab/data/images/yocto/walnascar/{NEW}/"
+    assert yocto_open.removable_builds([OLD, NEW], current, [], "walnascar") == [OLD]
+
+
+def test_removable_keeps_overlay_lower_layer() -> None:
+    mounts = [
+        "512 480 0:61 / /iotlab/images/experiments-rootfs/42_1/10.0.12.3 rw,relatime - overlay overlay"
+        f" rw,lowerdir=/iotlab/images/yocto/walnascar/{OLD}/rootfs:/iotlab/oci/open/a8/x,upperdir=/u,workdir=/w",
+    ]
+    assert yocto_open.removable_builds([OLD, NEW, OTHER], NEW, [], "walnascar", mounts) == [OTHER]
+
+
+def test_removable_keeps_bind_mount_source() -> None:
+    # mountinfo of a bind mount: the root of the mount is the path in the
+    # filesystem of the site host
+    mounts = [f"600 480 8:3 /data/images/yocto/walnascar/{OTHER} /iotlab/images/10.0.12.3/image rw - ext4 /dev/sda3 rw"]
+    assert yocto_open.removable_builds([OLD, NEW, OTHER], NEW, [], "walnascar", mounts) == [OLD]
+
+
+def test_removable_mount_of_another_distro_does_not_keep() -> None:
+    mounts = [f"600 480 8:3 /data/images/yocto/dunfell/{OLD} /iotlab/images/10.0.12.3/image rw - ext4 /dev/sda3 rw"]
+    assert yocto_open.removable_builds([OLD, NEW], NEW, [], "walnascar", mounts) == [OLD]

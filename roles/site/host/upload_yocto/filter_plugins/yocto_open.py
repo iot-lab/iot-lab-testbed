@@ -13,6 +13,10 @@ from typing import Iterable
 # (walnascar): both give <image>-<time>
 ARCHIVE_SUFFIX = re.compile(r"\.rootfs(-[0-9]+)?\.tar\.gz$")
 
+# Separators of the paths of a mount table line: fields, mount options,
+# overlay layers
+MOUNT_SEPARATORS = re.compile(r"[\s,=:]+")
+
 
 def build_name(target: str, archive: str) -> str:
     """Name of the build directory of an archive: <target>.<image>-<time>
@@ -39,19 +43,32 @@ def used_builds(link_targets: Iterable[str], distro: str) -> set[str]:
     return used
 
 
+def mounted_builds(mounts: Iterable[str], distro: str) -> set[str]:
+    """Build directories of a distro seen in a mount table (lines of
+    /proc/self/mountinfo of the nfs container): the root of a bind mount,
+    the layers of an overlay (lowerdir=a:b,upperdir=...)
+
+    >>> sorted(mounted_builds(["1 0 0:1 / /m rw - overlay overlay rw,lowerdir=/i/yocto/dunfell/a8.x/r:/o"], "dunfell"))
+    ['a8.x']
+    """
+    return used_builds((token for line in mounts for token in MOUNT_SEPARATORS.split(line)), distro)
+
+
 def removable_builds(builds: Iterable[str], current: str, link_targets: Iterable[str],
-                     distro: str) -> list[str]:
+                     distro: str, mounts: Iterable[str] = ()) -> list[str]:
     """Build directories of a pair that can be removed: neither the current
-    one (target of the <target> link) nor one a node link points into. No
-    current build (no link in place): nothing is removed.
+    one (basename of the target of the <target> link), nor one a node link
+    points into, nor one in the mount table of the nfs container (running
+    experiment). No current build (no link in place): nothing is removed.
 
     >>> removable_builds(["a8.1", "a8.2", "a8.3"], "a8.3", ["yocto/walnascar/a8.1"], "walnascar")
     ['a8.2']
     """
-    if not current:
+    current_build = os.path.basename(current.rstrip("/"))
+    if not current_build:
         return []
-    used = used_builds(link_targets, distro)
-    return sorted(build for build in builds if build != current and build not in used)
+    used = used_builds(link_targets, distro) | mounted_builds(mounts, distro)
+    return sorted(build for build in builds if build != current_build and build not in used)
 
 
 class FilterModule:

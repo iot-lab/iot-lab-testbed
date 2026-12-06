@@ -8,8 +8,8 @@
 # boots a node on its target for image=yocto:<distro>, only when .complete
 # is there. A build is put together in <build>.new/ then renamed. The
 # previous builds are removed unless the TFTP link of a node
-# (<data>/tftpd/<ip>) points into one (running experiment); the current
-# one is always kept.
+# (<data>/tftpd/<ip>) points into one or the nfs container mounts one
+# (running experiment); the current one is always kept.
 #
 # A pair whose kernel and root are of different builds is skipped with a
 # warning, its current link left in place.
@@ -294,14 +294,20 @@
   loop_control:
     label: "{{ item.distro }}/{{ item.target }}"
 
-# Atomic: a new link renamed over the old one
+# Atomic: a new link renamed over the old one. A <target> that is not a
+# link (directory of an older layout) is moved aside first as
+# <target>.legacy-<time>, then removed by the cleanup below like a build
+# when no node uses it.
 - name: Switch the links of the open images to their build
   ansible.builtin.command:
     argv:
       - sh
       - -ec
       - |
-        ln -sfn -- "$2" "${1:?}.tmp"
+        if [ -e "${1:?}" ] && [ ! -L "${1:?}" ]; then
+            mv -T -- "${1:?}" "${1:?}.legacy-$(date +%Y%m%d%H%M%S)"
+        fi
+        ln -sfn -- "${2:?}" "${1:?}.tmp"
         mv -T -- "${1:?}.tmp" "${1:?}"
       - switch
       - "{{ item.item.distro_dir }}/{{ item.item.target }}"
@@ -309,7 +315,9 @@
   loop: "{{ yocto_open_current.results }}"
   loop_control:
     label: "{{ item.item.distro }}/{{ item.item.target }} -> {{ item.item.build }}"
-  when: item.stat.lnk_target | default('') != item.item.build
+  when: >-
+    not item.stat.islnk | default(false)
+    or item.stat.lnk_target | regex_replace('/+$', '') | basename != item.item.build
   changed_when: true
 
 # Cleanup of every pair of the site, the skipped ones included
@@ -350,18 +358,37 @@
   failed_when: false
   check_mode: false
 
-# Kept: the current build (link target) and the builds a node link points
-# into; nothing removed for a pair without link or without TFTP listing
+# The nfs container mounts the roots of the experiments (start_stop.py: bind
+# mounts, overlays) in its own mount namespace: its mount table, not the one
+# of the host. Read only, also in check mode.
+- name: Read the mount table of the nfs container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - nfs
+      - cat
+      - /proc/self/mountinfo
+  register: yocto_open_mounts
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Kept: the current build (basename of the link target), the builds a node
+# link points into and the builds in the mount table of the nfs container;
+# nothing removed for a pair without link, nor when the TFTP links or the
+# mount table can't be read (nfs container down: next run)
 - name: Remove the previous open image builds no node uses
   ansible.builtin.file:
     path: "{{ item.0.distro_dir }}/{{ item.1 }}"
     state: absent
   loop: >-
     {%- set result = [] -%}
-    {%- if yocto_open_tftp_links.rc | default(1) == 0 -%}
+    {%- if yocto_open_tftp_links.rc | default(1) == 0 and yocto_open_mounts.rc | default(1) == 0 -%}
       {%- for pair, link, found in yocto_open_pairs | zip(yocto_open_links_after.results, yocto_open_builds.results) -%}
         {%- for build in found.files | map(attribute='path') | map('basename')
-              | yocto_open_removable(link.stat.lnk_target | default(''), yocto_open_tftp_links.stdout_lines, pair.distro) -%}
+              | yocto_open_removable(link.stat.lnk_target | default(''), yocto_open_tftp_links.stdout_lines,
+                                     pair.distro, yocto_open_mounts.stdout_lines) -%}
           {%- set _ = result.append([pair, build]) -%}
         {%- endfor -%}
       {%- endfor -%}
