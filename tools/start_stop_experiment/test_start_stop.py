@@ -448,10 +448,13 @@ def test_start_leaves_idle_without_shared(site: Path, commands: list[list[str]],
                          f"{IP_IDLE}:{images / IP_IDLE / 'conf'}"]
 
 
-def journal(site: Path, ip_addr: str = IP_ROOTFS) -> Path:
+def journal(site: Path, ip_addr: str = IP_ROOTFS, rootfs: bool = True) -> Path:
     """Journal of a node in its root filesystem, log directory of the
-    experiment of the user (created by the site manager)"""
+    experiment of the user (created by the site manager). With rootfs, the
+    node booted a root filesystem image in the experiment 42_0."""
     images = site / "images"
+    if rootfs:
+        (images / "experiments-rootfs" / "42_0" / ip_addr / "upper").mkdir(parents=True)
     (images / ip_addr / "conf" / "hostname").write_text("jetson-nano-1\n")
     machine = images / ip_addr / "image" / "var" / "log" / "journal" / "abcd"
     machine.mkdir(parents=True)
@@ -520,7 +523,7 @@ def test_stop_journal_symlinks(site: Path, commands: list[list[str]], tmp_path: 
 
 def test_stop_journal_yocto_node(site: Path, commands: list[list[str]]) -> None:
     """No journal copy for the nodes booting the Yocto image"""
-    log_dir = journal(site, IP_YOCTO)
+    log_dir = journal(site, IP_YOCTO, rootfs=False)
     assert start_stop.stop("42_0", [IP_YOCTO], user="alice") == 0
     assert list(log_dir.iterdir()) == []
 
@@ -941,3 +944,345 @@ def test_shell_known_hosts_error(site: Path, commands: list[list[str]],
 
     monkeypatch.setattr(start_stop, "add_known_host", failed)
     assert start_stop.start("/image.tar", "alice", "42_0", [IP_ROOTFS], config()) == 0
+
+
+#
+# Boot of the nodes with a boot configuration (boot.json): Yocto distro, OCI
+# or user image per experiment
+#
+
+IP_A8 = "10.0.12.4"
+IP_A8_2 = "10.0.12.5"
+BOOT_CONFIG = ('{"target": "a8", "kernel": "uImage", "default": "yocto:walnascar", '
+               '"yocto": ["walnascar", "dunfell"], "oci": true}')
+BUILDS = {"walnascar": "a8.iotlab-image-open-a8-var-som-am35-20261203101738",
+          "dunfell": "a8.iotlab-image-open-a8-var-som-am35-20220831115257"}
+OCI_TFTP = f"oci/open/debian-armhf/{VERSION}/a8"
+
+
+def yocto_tftp(distro: str) -> str:
+    """TFTP link of a node booting the current build of a distro"""
+    return f"yocto/{distro}/{BUILDS[distro]}"
+
+
+@pytest.fixture(name="boot")
+def fixture_boot(site: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Two A8 nodes with a boot configuration (Yocto walnascar by default,
+    dunfell, OCI), the Yocto builds of the site, the OCI kernel in the TFTP
+    root, the log directory of the experiment of alice"""
+    images = site / "images"
+    tftpd = site / "tftpd"
+    monkeypatch.setattr(start_stop, "YOCTO_DIR", str(images / "yocto"))
+    monkeypatch.setattr(start_stop, "TFTP_DIR", str(tftpd))
+    for distro, build in BUILDS.items():
+        build_dir = images / "yocto" / distro / build
+        build_dir.mkdir(parents=True)
+        (build_dir / f"{build}.rootfs.tar.gz").write_text("archive\n")
+        (build_dir / "rootfs.tar.gz").symlink_to(f"{build}.rootfs.tar.gz")
+        (build_dir / "uImage").write_text("kernel\n")
+        (build_dir / ".complete").write_text("")
+        (images / "yocto" / distro / "a8").symlink_to(build)
+    (tftpd / OCI_TFTP).mkdir(parents=True)
+    (tftpd / OCI_TFTP / "uImage").write_text("kernel\n")
+    for index, ip_addr in enumerate((IP_A8, IP_A8_2), start=4):
+        for name in ("image", "conf", "shared"):
+            (images / ip_addr / name).mkdir(parents=True)
+        (images / ip_addr / "conf" / "name").write_text(f"a8-{index}\n")
+        (images / ip_addr / "conf" / "hostname").write_text(f"node-a8-{index}\n")
+        (images / ip_addr / "boot.json").write_text(BOOT_CONFIG)
+        (images / ip_addr / "rootfs").symlink_to(site / "oci" / "open" / "debian-armhf" / "1.0")
+        keys_dir = images / ip_addr / "ssh-host-keys"
+        keys_dir.mkdir(mode=0o700)
+        for key_type in start_stop.HOST_KEY_TYPES:
+            for suffix in ("", ".pub"):
+                (keys_dir / f"ssh_host_{key_type}_key{suffix}").write_text(f"{key_type}\n")
+    log_dir = site / "users" / "alice" / ".senslab" / "42" / "log"
+    log_dir.mkdir(parents=True)
+    (site / "users" / "alice" / ".iot-lab").symlink_to(".senslab")
+    return site
+
+
+def user_log(site: Path) -> str:
+    """User image log of the experiment 42 of alice"""
+    path = site / "users" / "alice" / ".senslab" / "42" / "log" / "user-image.log"
+    return path.read_text() if path.exists() else ""
+
+
+def tftp_link(site: Path, ip_addr: str = IP_A8) -> str:
+    """Target of the TFTP link of a node"""
+    return os.readlink(site / "tftpd" / ip_addr)
+
+
+def test_parse_choice(site: Path) -> None:
+    """Image argument of start.py and stop.py"""
+    assert start_stop.parse_choice("default") == start_stop.Choice("default", "")
+    assert start_stop.parse_choice("yocto:dunfell") == start_stop.Choice("yocto", "dunfell")
+    assert start_stop.parse_choice("oci") == start_stop.Choice("oci", "")
+    # the Yocto archive of the site manager of today
+    assert (start_stop.parse_choice("/iotlab/images/open_a8_images/x.tar.gz")
+            == start_stop.Choice("default", ""))
+    image = f"{start_stop.USER_IMAGES_DIR}/alice/42/debian-armhf/{USER_VERSION}"
+    assert start_stop.parse_choice(image) == start_stop.Choice("user", image)
+    for value in ("yocto:../x", "yocto:", "yocto:Dunfell", "yocto:a/b"):
+        with pytest.raises(ValueError):
+            start_stop.parse_choice(value)
+
+
+def test_read_boot_config(boot: Path) -> None:
+    """None for a node without boot configuration, an invalid one refused"""
+    assert start_stop.read_boot_config(IP_A8)["default"] == "yocto:walnascar"
+    assert start_stop.read_boot_config(IP_ROOTFS) is None
+    path = boot / "images" / IP_A8 / "boot.json"
+    for content in ('{"target": "../a8", "kernel": "uImage", "default": "oci", "oci": true}',
+                    '{"target": "a8", "kernel": "a/uImage", "default": "oci", "oci": true}',
+                    '{"target": "a8", "kernel": "uImage", "default": "default"}',
+                    '{"target": "a8", "kernel": "uImage", "default": "oci", "yocto": ["../x"]}',
+                    "not json"):
+        path.write_text(content)
+        with pytest.raises(ValueError):
+            start_stop.read_boot_config(IP_A8)
+
+
+def test_start_default_yocto(boot: Path, commands: list[list[str]]) -> None:
+    """The default of the node: the current walnascar build, kernel and root
+    of the same build"""
+    assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    build = boot / "images" / "yocto" / "walnascar" / BUILDS["walnascar"]
+    tree = boot / "images" / "experiments" / "42_0" / "walnascar" / "a8"
+    assert commands[0] == ["tar", "xf", str(build / "rootfs.tar.gz"), "-C", str(tree)]
+    assert ["mount", "--bind", str(tree), str(boot / "images" / IP_A8 / "image")] in commands
+    assert (tree / "home" / "root" / ".ssh" / "authorized_keys").is_file()
+    assert user_log(boot) == ""
+
+
+def test_start_old_archive_argument_is_default(boot: Path, commands: list[list[str]]) -> None:
+    """The archive of the site manager of today is read as the default"""
+    archive = "/iotlab/images/open_a8_images/iotlab-image-open-a8-var-som-am35.tar.gz"
+    assert start_stop.start(archive, "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert not any(archive in argv for argv in commands)
+
+
+def test_start_yocto_dunfell(boot: Path, commands: list[list[str]]) -> None:
+    """Another offered distro"""
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("dunfell")
+    build = boot / "images" / "yocto" / "dunfell" / BUILDS["dunfell"]
+    assert commands[0][:3] == ["tar", "xf", str(build / "rootfs.tar.gz")]
+
+
+def test_start_yocto_reupload_keeps_build(boot: Path, commands: list[list[str]]) -> None:
+    """The link of the node names the build resolved at the start, never the
+    <target> link that a new upload moves"""
+    start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config())
+    link = boot / "images" / "yocto" / "dunfell" / "a8"
+    link.unlink()
+    link.symlink_to("a8.iotlab-image-open-a8-var-som-am35-20991231000000")
+    assert tftp_link(boot) == yocto_tftp("dunfell")
+
+
+def test_start_oci_on_yocto_default_node(boot: Path, commands: list[list[str]]) -> None:
+    """Kernel and root of the deployed OCI version"""
+    assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    version = boot / "oci" / "open" / "debian-armhf" / VERSION
+    mounts = [argv for argv in commands if argv[:3] == ["mount", "-t", "overlay"]]
+    assert len(mounts) == 1 and f"lowerdir={version}," in mounts[0][5]
+    assert not any(argv[0] == "tar" for argv in commands)
+    assert (boot / "images" / IP_A8 / "image" / "etc" / "ssh"
+            / "ssh_host_ed25519_key.pub").is_file()
+
+
+def test_start_user_image_on_yocto_default_node(boot: Path, user_image: Path,
+                                                commands: list[list[str]]) -> None:
+    """The kernel of the deployed version, the user image as lower layer"""
+    assert start_stop.start(str(user_image), "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    mounts = [argv for argv in commands if argv[:3] == ["mount", "-t", "overlay"]]
+    assert len(mounts) == 1 and f"lowerdir={user_image}," in mounts[0][5]
+
+
+def test_start_user_image_refused_falls_back(boot: Path, user_image: Path,
+                                             commands: list[list[str]]) -> None:
+    """A user image of another base version: the default of the node"""
+    (boot / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.3.0\n")
+    assert start_stop.start(str(user_image), "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: image built on base version 1.2.0" in user_log(boot)
+
+
+def test_start_yocto_not_offered_falls_back(boot: Path, commands: list[list[str]]) -> None:
+    """A distro the node does not offer: the default, the user log says why"""
+    assert start_stop.start("yocto:kirkstone", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: yocto:kirkstone not offered" in user_log(boot)
+
+
+def test_start_yocto_incomplete_falls_back(boot: Path, commands: list[list[str]]) -> None:
+    """A build without .complete (upload interrupted) is never booted"""
+    (boot / "images" / "yocto" / "dunfell" / BUILDS["dunfell"] / ".complete").unlink()
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: yocto:dunfell not uploaded on the site" in user_log(boot)
+    assert not any("dunfell" in " ".join(argv) for argv in commands)
+
+
+def test_start_yocto_not_uploaded_falls_back(boot: Path, commands: list[list[str]]) -> None:
+    """An offered distro without <target> link on the site"""
+    (boot / "images" / "yocto" / "dunfell" / "a8").unlink()
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: yocto:dunfell not uploaded on the site" in user_log(boot)
+
+
+def test_start_yocto_link_out_of_distro_refused(boot: Path, commands: list[list[str]]) -> None:
+    """The <target> link of a distro must name a build of the distro"""
+    link = boot / "images" / "yocto" / "dunfell" / "a8"
+    link.unlink()
+    link.symlink_to(boot / "images" / "yocto" / "walnascar" / BUILDS["walnascar"])
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert "a8-4: default image: yocto:dunfell not uploaded on the site" in user_log(boot)
+
+
+def test_start_oci_not_deployed_falls_back(boot: Path, commands: list[list[str]]) -> None:
+    """No OCI kernel in the TFTP root: the default"""
+    shutil.rmtree(boot / "tftpd" / "oci")
+    assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: oci: kernel not deployed" in user_log(boot)
+    assert not any(argv[:3] == ["mount", "-t", "overlay"] for argv in commands)
+
+
+def test_start_oci_not_offered_falls_back(boot: Path, commands: list[list[str]]) -> None:
+    """A node without OCI image (no rootfs link, oci false)"""
+    (boot / "images" / IP_A8 / "boot.json").write_text(BOOT_CONFIG.replace("true", "false"))
+    assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: default image: oci not offered" in user_log(boot)
+
+
+def test_start_default_not_bootable(boot: Path, commands: list[list[str]]) -> None:
+    """The default can't boot either: the node is not set up, the start
+    fails"""
+    shutil.rmtree(boot / "images" / "yocto" / "walnascar")
+    assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 1
+    assert not (boot / "tftpd" / IP_A8).exists()
+    assert not any(IP_A8 in " ".join(argv) for argv in commands)
+
+
+def test_stop_resets_boot_to_default(boot: Path, commands: list[list[str]]) -> None:
+    """The node boots its default again after the experiment"""
+    assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    assert start_stop.stop("42_0", [IP_A8], config(), user="alice", image_path="oci") == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert not (boot / "images" / "experiments-rootfs" / "42_0").exists()
+
+
+def test_stop_reset_boot_failure_goes_on(boot: Path, commands: list[list[str]]) -> None:
+    """A reset failure is counted, the other nodes are stopped"""
+    (boot / "tftpd" / IP_A8).mkdir(parents=True)
+    assert start_stop.stop("42_0", [IP_A8, IP_A8_2], config()) == 1
+    assert tftp_link(boot, IP_A8_2) == yocto_tftp("walnascar")
+    assert ["exportfs", "-u", f"{IP_A8_2}:{boot / 'images' / IP_A8_2 / 'image'}"] in commands
+
+
+def test_stop_journal_of_the_experiment_root(boot: Path, commands: list[list[str]]) -> None:
+    """The journal is copied when the node booted a root filesystem image in
+    the experiment, not when it booted Yocto (rootfs link or not)"""
+    machine = boot / "images" / IP_A8 / "image" / "var" / "log" / "journal" / "abcd"
+    machine.mkdir(parents=True)
+    (machine / "system.journal").write_bytes(b"active")
+    copy = boot / "users" / "alice" / ".senslab" / "42" / "journal" / "a8-4"
+    assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 0
+    assert start_stop.stop("42_0", [IP_A8], config(), user="alice") == 0
+    assert not copy.exists()
+    assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
+    assert start_stop.stop("42_0", [IP_A8], config(), user="alice") == 0
+    assert (copy / "abcd" / "system.journal").read_bytes() == b"active"
+
+
+def test_start_after_missed_stop_switches_boot(boot: Path, commands: list[list[str]],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Experiment 43 starts on a node whose stop of 42 never ran: its own
+    kernel link and root, the mounts and exports of 42 removed first"""
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    commands.clear()
+    image = str(boot / "images" / IP_A8 / "image")
+    monkeypatch.setattr(start_stop, "mount_count",
+                        lambda path: 1 if path.startswith(str(boot / "images" / IP_A8)) else 0)
+    monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: True)
+    assert start_stop.start("oci", "alice", "43_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    umount = commands.index(["umount", "-l", image])
+    unexport = commands.index(["exportfs", "-u", f"{IP_A8}:{image}"])
+    overlay = [index for index, argv in enumerate(commands)
+               if argv[:3] == ["mount", "-t", "overlay"]]
+    assert len(overlay) == 1 and unexport < umount < overlay[0]
+
+
+def test_tftp_link_not_a_link_refused(boot: Path, commands: list[list[str]]) -> None:
+    """<tftpd>/<ip> that is not a link is left alone, the node not set up"""
+    (boot / "tftpd" / IP_A8).mkdir()
+    assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 1
+    assert (boot / "tftpd" / IP_A8).is_dir()
+    assert not os.path.lexists(boot / "tftpd" / f".{IP_A8}.new")
+    assert not any(argv[0] == "mount" and IP_A8 in " ".join(argv) for argv in commands)
+
+
+def test_set_tftp_link_replaces(boot: Path) -> None:
+    """An existing link (or a stale temporary one) is replaced"""
+    (boot / "tftpd" / IP_A8).symlink_to("uImage")
+    (boot / "tftpd" / f".{IP_A8}.new").symlink_to("stale")
+    assert start_stop.set_tftp_link(IP_A8, OCI_TFTP) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    assert not os.path.lexists(boot / "tftpd" / f".{IP_A8}.new")
+
+
+def test_node_without_boot_config_unchanged(boot: Path, commands: list[list[str]]) -> None:
+    """Nodes without boot.json: the archive argument and the commands of
+    today, no TFTP change"""
+    images = boot / "images"
+    assert start_stop.start("/images/yocto.tar.gz", "alice", "42_0",
+                            [IP_ROOTFS, IP_YOCTO], config()) == 0
+    assert commands[0] == ["tar", "xf", "/images/yocto.tar.gz", "-C",
+                           str(images / "experiments" / "42_0")]
+    assert ["mount", "--bind", str(images / "experiments" / "42_0"),
+            str(images / IP_YOCTO / "image")] in commands
+    assert sorted(os.listdir(boot / "tftpd")) == ["oci"]
+    assert start_stop.stop("42_0", [IP_ROOTFS, IP_YOCTO], config()) == 0
+    assert sorted(os.listdir(boot / "tftpd")) == ["oci"]
+
+
+def test_node_without_boot_config_no_archive(boot: Path, commands: list[list[str]]) -> None:
+    """A Yocto node without boot.json and a choice instead of an archive:
+    not set up, the others are"""
+    assert start_stop.start("default", "alice", "42_0", [IP_YOCTO, IP_A8], config()) == 1
+    assert not any(argv[0] == "mount" and IP_YOCTO in " ".join(argv) for argv in commands)
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+
+
+def test_start_mixed_choices_one_yocto_tree_per_distro(boot: Path,
+                                                       commands: list[list[str]]) -> None:
+    """Two A8 nodes booting dunfell in one experiment: one tar, two bind
+    mounts of the same tree"""
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8, IP_A8_2], config()) == 0
+    tree = boot / "images" / "experiments" / "42_0" / "dunfell" / "a8"
+    assert [argv[0] for argv in commands].count("tar") == 1
+    binds = [argv[-1] for argv in commands if argv[:3] == ["mount", "--bind", str(tree)]]
+    assert binds == [str(boot / "images" / ip_addr / "image") for ip_addr in (IP_A8, IP_A8_2)]
+    assert tftp_link(boot, IP_A8) == tftp_link(boot, IP_A8_2) == yocto_tftp("dunfell")
+
+
+def test_start_mixed_fallback_and_choice(boot: Path, commands: list[list[str]]) -> None:
+    """One node falls back to walnascar, the other boots dunfell: one tree
+    per distro"""
+    (boot / "images" / IP_A8_2 / "boot.json").write_text(
+        BOOT_CONFIG.replace(', "dunfell"', ""))
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8, IP_A8_2], config()) == 0
+    exp = boot / "images" / "experiments" / "42_0"
+    assert [argv[-1] for argv in commands if argv[0] == "tar"] == [
+        str(exp / "dunfell" / "a8"), str(exp / "walnascar" / "a8")]
+    assert tftp_link(boot, IP_A8_2) == yocto_tftp("walnascar")
+    assert "a8-5: default image: yocto:dunfell not offered" in user_log(boot)

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Stop an experiment: teardown the open Linux nodes (start_stop.py)
 
-Usage: stop.py <image_path> <user> <exp_id> <ip_addr_1> [ip_addr_2] ...
+Usage: stop.py <image> <user> <exp_id> <ip_addr_1> [ip_addr_2] ...
 
-Same arguments as start.py. Returns 0 on success. The journal of the nodes
-booting a root filesystem image is copied to the log directory of the
-experiment of the user.
+Same arguments as start.py: an image of the user is removed, the other
+values are not used. Returns 0 on success. The journal of the nodes that
+booted a root filesystem image in the experiment is copied to the log
+directory of the experiment of the user. The nodes with a boot
+configuration boot their default again.
 """
 
 from __future__ import annotations

@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Start an experiment: setup the open Linux nodes (start_stop.py)
 
-Usage: start.py <image_path> <user> <exp_id> <ip_addr_1> [ip_addr_2] ...
+Usage: start.py <image> <user> <exp_id> <ip_addr_1> [ip_addr_2] ...
 
-image_path: Yocto image (tar archive) of the nodes booting the Yocto image,
-unused by the nodes booting a root filesystem image. Returns 0 on success.
+image: the image chosen for the experiment: default, yocto:<distro>, oci or
+an image of the user (/iotlab/user-images/...). The nodes with a boot
+configuration (boot.json) boot it, or their default when they can't (the
+reason in the user image log). Any other value (the Yocto archive of the
+site manager before the image choice) is the default for them, and the
+Yocto archive of the nodes without boot configuration and without a
+deployed root filesystem version. Returns 0 on success.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ import sys
 
 import start_stop
 
-USAGE = "Usage: {} <image_path> <user> <exp_id> <ip_addr_1> [ip_addr_2] ..."
+USAGE = "Usage: {} <image> <user> <exp_id> <ip_addr_1> [ip_addr_2] ..."
 
 
 def parse_args(argv: list[str]) -> tuple[str, str, str, list[str]]:

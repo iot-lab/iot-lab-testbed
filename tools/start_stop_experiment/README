@@ -21,12 +21,48 @@ Usage
 
 Scripts return 0 on success and 1 on failure
 
-        ./start.py  <yocto image>  <user>  <exp_id>  <ip_addr> [ip_addr...]
-        ./stop.py   <yocto image>  <user>  <exp_id>  <ip_addr> [ip_addr...]
+        ./start.py  <image>  <user>  <exp_id>  <ip_addr> [ip_addr...]
+        ./stop.py   <image>  <user>  <exp_id>  <ip_addr> [ip_addr...]
 
-The Yocto image (tar archive) is only used for the nodes not booting a root
-filesystem image (no /iotlab/images/<ip_addr>/rootfs link).
+<image> is the image chosen for the experiment: `default`,
+`yocto:<distro>`, `oci`, or an image of the user
+(/iotlab/user-images/<user>/<exp>/<flavour>/<version>). Any other value is
+read as `default`.
 
+Nodes with a boot configuration (/iotlab/images/<ip_addr>/boot.json, the
+open A8 and RPi 3, written by setup_nodes):
+
+        {"target": "a8", "kernel": "uImage", "default": "yocto:walnascar",
+         "yocto": ["walnascar", "dunfell"], "oci": true}
+
+`start.py` points /iotlab/tftpd/<ip_addr> (the TFTP root, DHCP filename
+`<ip_addr>/<kernel>`) to the kernel directory of the choice, before the
+mounts, and sets up the root filesystem of the same build or version:
+
+* `yocto:<distro>`: the build /iotlab/images/yocto/<distro>/<target>
+  links to, resolved at the start (a new upload during the experiment
+  changes neither the kernel nor the modules of the node); the link is
+  `yocto/<distro>/<target>.<image>-<time>`, the root its rootfs.tar.gz,
+  extracted once per experiment, distro and target in
+  /iotlab/images/experiments/<exp_id>/<distro>/<target>/ and shared by the
+  nodes. A build without `.complete` is not booted.
+* `oci`: the deployed version (`rootfs` link of the node), link
+  `oci/open/<flavour>/<version>/<target>`, overlay root filesystem.
+* a user image: the kernel of the deployed version, the user image as lower
+  layer (same flavour and base version).
+
+A choice the node can't boot (not offered, not uploaded, not deployed,
+other base version) falls back to the default of the node, with a line in
+/iotlab/users/<user>/.iot-lab/<exp>/log/user-image.log. A node that can't
+boot its default, or whose TFTP entry is not a link, is not set up.
+`stop.py` points the link to the default again.
+
+Nodes without boot configuration boot as before the image choice: the
+argument is the Yocto archive of the nodes without a deployed root
+filesystem version (no /iotlab/images/<ip_addr>/rootfs link), extracted in
+/iotlab/images/experiments/<exp_id>/.
+
+        ./start.py yocto:dunfell alice 42_0 10.0.12.1 10.0.12.2
         ./start.py /iotlab/images/open_a8_images/iotlab-image-open-a8-var-som-am35.tar.gz alice 42_0 10.0.12.1 10.0.12.2
 
 Idle nodes (`idle` marker in /iotlab/images/<ip_addr>, nodes without
@@ -48,7 +84,8 @@ node keeps its file handles.
 Nodes with the `docker-disk` marker get an empty Docker disk per
 experiment, /iotlab/nbd/<ip_addr>.img (nbd-server of the nfs container).
 
-At the stop, the journal of the nodes booting a root filesystem image
+At the stop, the journal of the nodes that booted a root filesystem image
+in the experiment
 (var/log/journal of their root filesystem) is copied to the directory of the
 experiment of the user, /iotlab/users/<user>/.iot-lab/<exp>/journal/<node>/
 (`journalctl -D <directory>/<machine id>`), 128 MB at most, before the
