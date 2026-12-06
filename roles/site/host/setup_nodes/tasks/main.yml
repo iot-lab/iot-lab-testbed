@@ -57,9 +57,9 @@
       {%- endfor -%}
       {{ result }}
 
-# Open A8 and Raspberry Pi 3 nodes (open_linux_switch_nodes): the default
-# image of each node must be one of its offers, yocto:<distro> of the
-# distros of the site for its target, or oci with a tag
+# Open A8 and Raspberry Pi 3 nodes (open_linux_switch_nodes, ready or not):
+# the default image of each node must be one of its offers, yocto:<distro>
+# of the distros of the site for its target, or oci with a tag
 - name: Check the default image of the open Linux nodes switching their boot
   ansible.builtin.assert:
     that: invalid | length == 0
@@ -72,8 +72,8 @@
   vars:
     invalid: >-
       {%- set result = [] -%}
-      {%- for node in setup_nodes_list if node.switch -%}
-        {%- set boot = node.switch.boot -%}
+      {%- for node in open_linux_switch_nodes -%}
+        {%- set boot = node.boot -%}
         {%- if not ((boot.default.startswith('yocto:') and boot.default[6:] in boot.yocto)
                     or (boot.default == 'oci' and boot.oci)) -%}
           {%- set _ = result.append(node.hostname ~ ' (' ~ boot.default ~ ', offers yocto '
@@ -81,43 +81,6 @@
         {%- endif -%}
       {%- endfor -%}
       {{ result }}
-
-# start.py sets the TFTP link of these nodes (<tftpd>/<ip>, /iotlab/tftpd in
-# the nfs container) from their boot.json: the nfs container must have the
-# volume before boot.json is written, else their experiments fail. The
-# container is kept by restart_docker (NFS clients): recreated by hand in a
-# window without experiments (doc/OPEN_LINUX_ROOTFS.md, "Image of an
-# experiment"). No container yet (new site): created with it. The local
-# testbed recreates it with its compose file (local/compose).
-- name: Read the volumes of the nfs container
-  ansible.builtin.command:
-    argv:
-      - docker
-      - inspect
-      - --format
-      - "{% raw %}{{ json .Mounts }}{% endraw %}"
-      - "{{ setup_nodes_nfs_container }}"
-  register: setup_nodes_nfs_mounts
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - setup_nodes_list | selectattr('switch') | list | length > 0
-    - iotlab_mode | default('testbed') != 'local'
-
-- name: Check that the nfs container sees the TFTP root
-  ansible.builtin.assert:
-    that: >-
-      setup_nodes_tftp_nfs_dir in (setup_nodes_nfs_mounts.stdout | from_json
-                                   | map(attribute='Destination') | list)
-    fail_msg: >-
-      The nfs container has no {{ setup_nodes_tftp_nfs_dir }} volume: deploy
-      the compose file (setup_host.yml --tags configure_docker) and recreate
-      the nfs container in a window without experiments before setup_nodes
-      (doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment").
-    quiet: true
-  when:
-    - setup_nodes_nfs_mounts.rc | default(1) == 0
 
 # Node conf trees are built locally (delegate_to: localhost) instead of via a
 # remote loop (SSH exec + per node), and a single rsync then pushes
@@ -377,8 +340,9 @@
 # Boot configuration of the open A8 and Raspberry Pi 3 nodes, read by
 # start.py and stop.py (tools/start_stop_experiment): the image of each
 # experiment sets the kernel (TFTP link of the node) and the root
-# filesystem. Written for all the nodes of these types of the site at once:
-# a node without it boots the Yocto archive of the site manager.
+# filesystem. Written for all the nodes of a type at once, once the type is
+# ready (rootfs_images_nodes: nfs volume, defaults on the site): a node
+# without it boots the Yocto archive of the site manager.
 - name: Write boot.json of the open Linux nodes switching their boot
   ansible.builtin.copy:
     content: "{{ item.switch.boot | to_json }}\n"
@@ -475,33 +439,21 @@
   loop_control:
     label: "{{ item.hostname }}"
 
-# Prints the build or version directory name, fails when the default is not
-# on the site (not uploaded, incomplete, not deployed). Read only.
-- name: Resolve the default image of the nodes without TFTP link
+# The current build or version of the default (an upload since
+# rootfs_images_nodes may have moved <target>), as start.py resolves it.
+# Read only.
+- name: Resolve the default image of the switch nodes without TFTP link
   ansible.builtin.command:
-    argv:
-      - sh
-      - -ec
-      - |
-        dir=$(readlink -e -- "${1:?}")
-        name=$(basename -- "$dir")
-        test -f "$dir/${2:?}"
-        if [ "${3:?}" = yocto ]; then
-            test -f "$dir/.complete"
-            case "$name" in "${4:?}".*) ;; *) exit 1 ;; esac
-        fi
-        printf '%s\n' "$name"
-      - resolve
-      - >-
-        {{ setup_nodes_yocto_dir ~ '/' ~ boot.default[6:] ~ '/' ~ boot.target
-           if boot.default.startswith('yocto:')
-           else setup_nodes_tftp_dir ~ '/oci/open/' ~ rootfs.flavour ~ '/' ~ rootfs.tag }}
-      - "{{ boot.kernel if boot.default.startswith('yocto:') else boot.target ~ '/' ~ boot.kernel }}"
-      - "{{ 'yocto' if boot.default.startswith('yocto:') else 'oci' }}"
-      - "{{ boot.target }}"
+    argv: "{{ ['sh', '-ec', rootfs_images_switch_resolve_script, 'resolve'] + resolve_args }}"
   vars:
     boot: "{{ item.item.switch.boot }}"
-    rootfs: "{{ item.item.open_linux_rootfs }}"
+    resolve_args: >-
+      {{ [setup_nodes_yocto_dir ~ '/' ~ boot.default[6:] ~ '/' ~ boot.target,
+          boot.kernel, 'yocto', boot.target]
+         if boot.default.startswith('yocto:')
+         else [setup_nodes_tftp_dir ~ '/oci/open/' ~ item.item.open_linux_rootfs.flavour
+               ~ '/' ~ item.item.open_linux_rootfs.tag,
+               boot.target ~ '/' ~ boot.kernel, 'oci', boot.target] }}
   register: setup_nodes_switch_defaults
   loop: "{{ setup_nodes_switch_links.results }}"
   loop_control:
@@ -511,24 +463,38 @@
   failed_when: false
   check_mode: false
 
+# ln -s without -f: never replaces a link start.py set meanwhile (exit 3,
+# left as is; the message of ln differs between coreutils). The target is
+# relative to the TFTP root and the Yocto builds are not under it on the
+# host (volume of tftp-open-linux only): no check of the target here, the
+# resolution above did it.
 - name: Create the TFTP link of the switch nodes when missing
-  ansible.builtin.file:
-    src: >-
-      {{ 'yocto/' ~ boot.default[6:] ~ '/' ~ item.stdout
-         if boot.default.startswith('yocto:')
-         else 'oci/open/' ~ item.item.item.open_linux_rootfs.flavour ~ '/' ~ item.stdout ~ '/' ~ boot.target }}
-    dest: "{{ setup_nodes_tftp_dir }}/{{ item.item.item.ip_addr }}"
-    state: link
-    force: false
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - |
+        ln -s -- "${1:?}" "${2:?}" && exit 0
+        if [ -L "$2" ]; then exit 3; fi
+        exit 1
+      - link
+      - >-
+        {{ 'yocto/' ~ boot.default[6:] ~ '/' ~ item.stdout
+           if boot.default.startswith('yocto:')
+           else 'oci/open/' ~ item.item.item.open_linux_rootfs.flavour ~ '/' ~ item.stdout ~ '/' ~ boot.target }}
+      - "{{ setup_nodes_tftp_dir }}/{{ item.item.item.ip_addr }}"
   vars:
     boot: "{{ item.item.item.switch.boot }}"
+  register: setup_nodes_switch_link_created
   loop: "{{ setup_nodes_switch_defaults.results | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | list }}"
   loop_control:
     label: "{{ item.item.item.hostname }} -> {{ item.stdout }}"
+  changed_when: setup_nodes_switch_link_created.rc == 0
+  failed_when: setup_nodes_switch_link_created.rc not in [0, 3]
 
-# The node boots nothing until start.py sets its link: the default must be
-# uploaded (upload_yocto) or deployed (deploy_rootfs_images)
-- name: Warn about the switch nodes whose default image is not on the site
+# Removed by an upload or a cleanup since rootfs_images_nodes: the node
+# boots nothing until start.py sets its link
+- name: Warn about the switch nodes whose default image is no longer on the site
   ansible.builtin.debug:
     msg: >-
       No TFTP link for {{ item.item.item.hostname }}: its default image
@@ -585,6 +551,10 @@
       {%- endif -%}
     {%- endfor -%}
     {%- for node in setup_nodes_list if not node.is_gateway -%}
+      {#- a node of a type not ready (or of another type) boots as before the image choice -#}
+      {%- if not node.switch -%}
+        {%- set _ = result.append([node.hostname, setup_nodes_images_dir ~ '/' ~ node.ip_addr ~ '/boot.json']) -%}
+      {%- endif -%}
       {%- if node.ip_addr not in setup_nodes_idle_list | map(attribute='ip_addr') -%}
         {%- set _ = result.append([node.hostname, setup_nodes_images_dir ~ '/' ~ node.ip_addr ~ '/idle']) -%}
       {%- endif -%}
@@ -596,6 +566,28 @@
     {{ result }}
   loop_control:
     label: "{{ item.1 }}"
+
+# Open A8 and Raspberry Pi 3 nodes out of production (not in
+# setup_nodes_list): no boot.json left, start.py would switch their boot
+- name: Remove the boot.json of the open Linux nodes out of production
+  ansible.builtin.file:
+    path: "{{ setup_nodes_images_dir }}/{{ item }}/boot.json"
+    state: absent
+  loop: >-
+    {%- set result = [] -%}
+    {%- for target, target_cfg in open_linux_switch_targets.items() -%}
+      {%- set archi_cfg = nodes_archi[target_cfg.group] -%}
+      {%- for node in groups[site_name ~ '_nodes_' ~ target_cfg.group] | default([]) -%}
+        {%- set props = hostvars[node].node_properties -%}
+        {%- if props.production | default('YES') == 'NO' -%}
+          {%- set node_id = props.node_id | int -%}
+          {%- set _ = result.append(archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256)) -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ result }}
 
 - name: Remove the TFTP directory link of the other gateways
   ansible.builtin.file:

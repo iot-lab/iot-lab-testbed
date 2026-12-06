@@ -1,0 +1,5 @@
+---
+# open_linux_switch_ready_types: the remap rule of the open Raspberry Pi 3
+# nodes in the map file of tftp-open-linux
+dependencies:
+  - role: site/host/rootfs_images_nodes

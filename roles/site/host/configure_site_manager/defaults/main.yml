@@ -49,10 +49,13 @@ configure_sm_power_boot_delays:
 # open_linux_rootfs_targets (A8: archi a8, the type has no archi). The nodes
 # of the other archis boot their default image; so do the nodes of these
 # archis that can't boot the image (start.py: another flavour or base
-# version than their deployed version).
+# version than their deployed version). The Raspberry Pi 3 type only with a
+# tag for the type (open_linux_rootfs_tags.rpi3): without one, no node of
+# the type has a deployed version to boot the kernel of.
 configure_sm_user_image_flavours: >-
   {%- set result = {} -%}
-  {%- for target, target_cfg in open_linux_rootfs_targets.items() -%}
+  {%- for target, target_cfg in open_linux_rootfs_targets.items()
+        if target != 'rpi3' or (open_linux_rootfs_tags[target] | default('')) | string | length > 0 -%}
     {%- set _ = result.update({target_cfg.archi | default(target): target_cfg.flavour}) -%}
   {%- endfor -%}
   {{ result }}

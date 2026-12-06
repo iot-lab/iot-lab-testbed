@@ -9,8 +9,6 @@ setup_nodes_nfs_images_dir: /iotlab/images
 # <dir>/gw/<flavour>/<tag>, <dir>/open/<flavour>/<tag>
 setup_nodes_nfs_oci_dir: /iotlab/oci
 setup_nodes_tftp_dir: "{{ iotlab_root }}/data/tftpd"
-# TFTP root as seen by the nfs container (start_stop_experiment TFTP_DIR)
-setup_nodes_tftp_nfs_dir: /iotlab/tftpd
 # Yocto open images of the site (upload_yocto open.yml):
 # <dir>/<distro>/<target> links to the current build
 setup_nodes_yocto_dir: "{{ iotlab_root }}/data/images/yocto"

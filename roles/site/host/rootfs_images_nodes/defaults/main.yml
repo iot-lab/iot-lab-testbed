@@ -1,3 +1,26 @@
 ---
 # host.brnodes_subnet overrides the derived value (e.g. 64, legacy addressing)
 brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
+
+# Readiness of the open A8 and Raspberry Pi 3 nodes to switch their boot per
+# experiment (tasks/main.yml): the nfs container must see the TFTP root
+# (checked on the site testbeds; the local testbed recreates the container
+# with its compose file), the default image of the nodes on the site host
+rootfs_images_switch_nfs_container: nfs
+rootfs_images_switch_nfs_check: "{{ iotlab_mode | default('testbed') != 'local' }}"
+rootfs_images_switch_tftp_nfs_dir: /iotlab/tftpd
+rootfs_images_switch_yocto_dir: "{{ iotlab_root }}/data/images/yocto"
+rootfs_images_switch_tftp_dir: "{{ iotlab_root }}/data/tftpd"
+# $1 path of the default (link), $2 kernel relative to it, $3 yocto|oci,
+# $4 target: prints the name of the build or version directory, fails when
+# it is missing, incomplete (Yocto: .complete, <target>.<image>-<time>) or
+# without the kernel. Also run by setup_nodes before creating a link.
+rootfs_images_switch_resolve_script: |
+  dir=$(readlink -e -- "${1:?}")
+  name=$(basename -- "$dir")
+  test -f "$dir/${2:?}"
+  if [ "${3:?}" = yocto ]; then
+      test -f "$dir/.complete"
+      case "$name" in "${4:?}".*) ;; *) exit 1 ;; esac
+  fi
+  printf '%s\n' "$name"

@@ -3,7 +3,9 @@
 # rootfs_images_keep most recent ones (rollback). A gateway still running
 # a removed version loses its root filesystem: only run this once the
 # gateways have rebooted on the current versions. The open Linux versions
-# mounted as lower layer of an experiment overlay (nfs container) are kept.
+# mounted as lower layer of an experiment overlay (nfs container) are kept,
+# and the versions the TFTP link of an open A8 or Raspberry Pi 3 node names
+# (start.py, stop.py: the kernel of its experiment or of its default).
 
 # The nfs container sees the images in /iotlab/oci, the version is the
 # last component of the lower directory
@@ -19,11 +21,24 @@
   # read only, also in check mode
   check_mode: false
 
+# <tftpd>/<ip> -> oci/open/<flavour>/<version>/<target>: the version
+# component. Read only, also in check mode.
+- name: List the open Linux versions named by the TFTP links of the nodes
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      find "{{ rootfs_images_node_links_dir }}" -mindepth 1 -maxdepth 1 -type l -printf '%l\n' \
+          | sed -n 's|^oci/open/[^/]*/\([^/]*\)/.*|\1|p' | sort -u
+    executable: /bin/bash
+  register: rootfs_images_in_tftp_links
+  changed_when: false
+  check_mode: false
+
 - name: Remove the unused root filesystem versions
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
-      in_use="{{ rootfs_images_in_use.stdout_lines | join(' ') }}"
+      in_use="{{ (rootfs_images_in_use.stdout_lines + rootfs_images_in_tftp_links.stdout_lines) | unique | join(' ') }}"
       while read -r dir tftp_dir; do
           for flavour_dir in "$dir"/*/; do
               [ -d "$flavour_dir" ] || continue
@@ -37,7 +52,7 @@
                       continue
                   fi
                   if printf '%s\n' $in_use | grep -qxF "$version"; then
-                      echo "keeping $flavour_dir/$version (running experiment)"
+                      echo "keeping $flavour_dir/$version (running experiment or TFTP link of a node)"
                       continue
                   fi
                   unused=$((unused + 1))

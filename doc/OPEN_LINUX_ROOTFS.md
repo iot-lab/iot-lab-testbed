@@ -67,8 +67,8 @@ Linux images of a site:
 |---|---|
 | `rootfs_images_nodes` | `open_linux_rootfs_nodes`: open Linux nodes with a tag, their address, type, image platform |
 | `deploy_rootfs_images` | pulls each selected image, unpacks a new version in `/iotlab/data/oci/open/<flavour>/<version>/` (version = 12 first characters of the image ID), copies its boot files to `/iotlab/data/tftpd/oci/open/<flavour>/<version>/`, points the tag links to the version |
-| `configure_dhcp` | `filename "<ip>/uImage"` for every open A8 node and `filename "<ip>/zImage"` for every open Raspberry Pi 3 node, with or without a tag (their kernel in their TFTP link) |
-| `setup_nodes` | per node with a tag: `/iotlab/data/images/<ip>/rootfs -> /iotlab/oci/open/<flavour>/<tag>` (path in the nfs container), removed for the nodes without; per open A8 and Raspberry Pi 3 node: `/iotlab/data/images/<ip>/boot.json` (Image of an experiment) and `/iotlab/data/tftpd/<ip>` created when missing, to the default of the node; the other types: `/iotlab/data/tftpd/<ip> -> oci/open/<flavour>/<tag>/<type>` |
+| `configure_dhcp` | `filename "<ip>/uImage"` for every open A8 node and `filename "<ip>/zImage"` for every open Raspberry Pi 3 node of a ready type (Image of an experiment), with or without a tag (their kernel in their TFTP link) |
+| `setup_nodes` | per node with a tag: `/iotlab/data/images/<ip>/rootfs -> /iotlab/oci/open/<flavour>/<tag>` (path in the nfs container), removed for the nodes without; per open A8 and Raspberry Pi 3 node of a ready type: `/iotlab/data/images/<ip>/boot.json` (Image of an experiment) and `/iotlab/data/tftpd/<ip>` created when missing, to the default of the node; the other types: `/iotlab/data/tftpd/<ip> -> oci/open/<flavour>/<tag>/<type>` |
 
 Unlike the gateway images, nothing of the site is added to an open Linux
 image (keys, udev rules): its versions are the image as built, the keys
@@ -219,9 +219,13 @@ The open A8 nodes (`node_a8`) and Raspberry Pi 3 nodes (`node_rpi3`)
 switch their boot per experiment: kernel and root filesystem come from the
 same Yocto build or image version, so that the modules match the kernel.
 
-`setup_nodes` writes, for every node of these types of the site at once
-(a node without it boots the Yocto archive of the site manager), the boot
-configuration `/iotlab/data/images/<ip>/boot.json`:
+A type switches on a site once it is ready (`rootfs_images_nodes`, read
+only, at every deployment): the nfs container has the `/iotlab/tftpd`
+volume (or doesn't exist yet), and the default of every node of the type is
+on the site host (the Yocto build complete with its kernel, or the deployed
+version with the kernel of the target). Then `setup_nodes` writes, for
+every node of the type at once, the boot configuration
+`/iotlab/data/images/<ip>/boot.json`:
 
 ```json
 {"target": "a8", "kernel": "uImage", "default": "yocto:walnascar", "yocto": ["walnascar", "dunfell"], "oci": true}
@@ -234,6 +238,13 @@ configuration `/iotlab/data/images/<ip>/boot.json`:
   is not one of the offers of the node
 - `yocto`: `yocto_open_distros[<type>]` of the site; `oci`: the node has a
   tag (its `rootfs` link)
+
+A type not ready keeps the boot of before the image choice, with a warning
+of the deployment naming the reason, never a failure: no `boot.json`
+(removed if there was one, as for the nodes out of production), DHCP
+`filename "uImage"` for an A8 without tag (`"<ip>/uImage"` and the tag link
+with one), `"uImage"` for a Raspberry Pi 3, no remap rule in
+`tftp-open-linux` (the Raspberry Pi 3 load the shared `rpi3/` directory).
 
 The site manager gets the offers per OAR archi (`open_linux_images_by_archi`,
 `rootfs_images_nodes`) and passes the image of the experiment as the first
@@ -254,55 +265,56 @@ container), relative to the TFTP root:
 choice the node can't boot (not offered, not uploaded, not deployed) falls
 back to the default, with the reason in
 `~/.iot-lab/<exp_id>/log/user-image.log`. `setup_nodes` creates the link
-only when it is missing (first deployment), to the default resolved to its
-build or version, never under a running experiment; a default not on the
-site yet (not uploaded) leaves the node without link until its first
-experiment, with a warning. The cleanup of `upload_yocto` keeps the builds a
-link names. These nodes never get the `idle` marker.
+only when it is missing (first deployment, `ln -s` without `-f`), to the
+default resolved again to its current build or version, never under a
+running experiment. The cleanups of `upload_yocto` and of
+`deploy_rootfs_images` keep the builds and versions a link names. These
+nodes never get the `idle` marker.
 
 ### Switch of a site
 
-The nfs container needs the `/iotlab/tftpd` volume before `setup_nodes`
-writes `boot.json` (it checks it): `restart_docker` keeps the nfs container
-(NFS clients of the running nodes), so it is recreated by hand, which drops
-every export: in a window without experiments on the open Linux nodes of the
-site. `tftp-open-linux` gets its map file when `restart_docker` recreates
-it, after `setup_nodes`: until the link of a Raspberry Pi 3 exists, its
-`rpi3/<file>` requests fail.
+`restart_docker` keeps the nfs container (NFS clients of the running
+nodes): the `/iotlab/tftpd` volume comes with a recreation by hand, which
+drops every export, so in a window without experiments on the open Linux
+nodes of the site. Until then the types are not ready and nothing changes.
 
 1. Private inventory: link `open_linux_images_vars.yml` (README.md), set
    `yocto_open_distros` of the site (Raspberry Pi 3: `rpi3: [dunfell,
    walnascar]`).
-2. Images, scripts and compose file, nothing changes for the running nodes:
+2. Images, scripts and compose file, nothing changes for the running nodes
+   (the types are not ready: the nfs container lacks the volume):
 
    ```
    ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
        --tags download_yocto,upload_yocto,release_experiment,configure_docker
    ```
 
-3. Window without experiments, on the site host: recreate the nfs container
-   (`idle.py --all` restores the idle nodes at its start) and check it:
+3. Window without experiments, before the experiments resume, steps 3 and 4
+   together. On the site host, recreate the nfs container (`idle.py --all`
+   restores the idle nodes at its start) and check it:
 
    ```
    docker compose -f /iotlab/docker-compose.yml up -d --no-deps --force-recreate nfs
    docker inspect --format '{{ json .Mounts }}' nfs | grep /iotlab/tftpd
    ```
 
-4. Boot configuration, links, DHCP, then `tftp-open-linux` recreated with
-   its map file (`restart_docker`):
+4. One full deployment, `--check --diff` first: the ready types switch
+   (`boot.json`, links, DHCP, the map file of `tftp-open-linux`, recreated by
+   `restart_docker` at the end):
 
    ```
-   ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
-       --tags configure_dhcp,setup_nodes,restart_docker
+   ansible-playbook playbooks/site/setup_host.yml -l <site>-host
    ```
 
-   Check: `boot.json` of every open A8 and Raspberry Pi 3 node, their
+   Check: no "keep their boot of before the image choice" warning,
+   `boot.json` of every open A8 and Raspberry Pi 3 node, their
    `/iotlab/data/tftpd/<ip>` links, `filename "<ip>/uImage"` and
-   `"<ip>/zImage"` in `/iotlab/conf/dhcp/dhcpd.conf`.
+   `"<ip>/zImage"` in `/iotlab/conf/dhcp/dhcpd.conf`, the `rpi3` rule in
+   `/iotlab/conf/tftp/open-linux.map`.
 
-`setup_host.yml` as a whole runs `setup_nodes` before `configure_docker`:
-on a site whose nfs container lacks the volume, it stops at the check of
-`setup_nodes` until step 3 is done.
+A default uploaded later (step 2 skipped a distro) switches its type at the
+next deployment; the map file only changes `tftp-open-linux` when
+`restart_docker` recreates it.
 
 ## Prerequisites
 
@@ -438,10 +450,9 @@ As for the gateway images (GATEWAY_ROOTFS.md, Cleanup), the same command
 also removes the open Linux versions no tag points to anymore, keeping the
 `rootfs_images_keep` most recent ones. A version mounted as lower layer of
 a running experiment overlay is never removed (checked in the nfs
-container). Copies (`copy` mode) don't depend on the version. The versions
-named by the TFTP link of an open A8 or Raspberry Pi 3 node outside the
-experiments (default `oci`) are not checked: run the cleanup with no such
-node, or point their links to a kept version first.
+container), nor a version the TFTP link of an open A8 or Raspberry Pi 3
+node names (`oci/open/<flavour>/<version>/<target>`). Copies (`copy` mode)
+don't depend on the version.
 
 ## Linux nodes without gateway (PoE)
 

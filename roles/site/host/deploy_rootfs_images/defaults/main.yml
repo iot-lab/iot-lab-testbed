@@ -8,6 +8,8 @@ rootfs_images_dir: "{{ data_root_path }}/oci"
 # Boot files of each version, served by the tftp containers:
 # <tftp kind dir>/<flavour>/<version>/<type>/, <tftp kind dir>/<flavour>/<tag>
 rootfs_images_tftp_dir: "{{ data_root_path }}/tftpd/oci"
+# TFTP links of the nodes, <dir>/<ip> (setup_nodes, start_stop_experiment)
+rootfs_images_node_links_dir: "{{ data_root_path }}/tftpd"
 
 # Kinds of images deployed by this role, with their directories. The
 # gateway images get the site configuration (keys, udev rules), the open
