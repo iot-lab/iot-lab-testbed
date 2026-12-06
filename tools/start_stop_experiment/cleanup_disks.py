@@ -4,8 +4,10 @@
 
 Usage: cleanup_disks.py
 
-Run once at the start of the nfs container, before sshd (supervisor): the
-mounts of the previous container are gone, the files
+Run once at the start of the nfs container (supervisor, not guaranteed
+before sshd: the disk lock and the is_mounted check under it keep the disks
+of the experiments started meanwhile): the mounts of the previous container
+are gone, the files
 <experiments rootfs>/<exp>.img not mounted and their mount points are
 deleted. Returns 0 on success.
 """

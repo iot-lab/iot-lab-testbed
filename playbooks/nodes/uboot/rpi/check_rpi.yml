@@ -11,3 +11,6 @@
       ansible.builtin.include_role:
         name: nodes/rpi_gateway
         tasks_from: check
+        apply:
+          tags: check
+      tags: check

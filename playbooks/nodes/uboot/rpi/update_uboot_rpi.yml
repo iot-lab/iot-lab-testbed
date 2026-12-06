@@ -12,8 +12,14 @@
       ansible.builtin.include_role:
         name: nodes/rpi_gateway
         tasks_from: update_uboot
+        apply:
+          tags: update
+      tags: update
 
     - name: Check the SD card
       ansible.builtin.include_role:
         name: nodes/rpi_gateway
         tasks_from: check
+        apply:
+          tags: check
+      tags: check

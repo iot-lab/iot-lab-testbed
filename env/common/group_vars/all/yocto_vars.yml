@@ -17,7 +17,10 @@ yocto_targets:
   a8:
     img_dir: var-som-am35
     # build directory of the A8 images (gateway and open) in iot-lab-yocto
-    # since 2026-10-05 (Makefile BUILD_DIR); the 2020-era trees used build
+    # since its commit 2f33ed7 (2026-10-05, Makefile BUILD_DIR); a dunfell
+    # tree with build/ (before it) needs an override at the command line:
+    # -e @<file> with the whole yocto_targets and a8.build_prefix: build
+    # (an extra var replaces the dict, no merge)
     build_prefix: build-a8
     kernel_dirs:
       var-som-am35: linux

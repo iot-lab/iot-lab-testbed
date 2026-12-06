@@ -398,16 +398,31 @@ nodes never get the `idle` marker.
 
 ### Switch of a site
 
-`restart_docker` keeps the nfs container (NFS clients of the running
-nodes): the `/iotlab/tftpd` volume comes with a recreation by hand, which
-drops every export, so in a window without experiments on the open Linux
-nodes of the site. Until then the types are not ready and nothing changes.
+`restart_docker` does not recreate the nfs container but restarts it in
+place: the restart loses the mounts made in the container (disks of the
+experiments, overlays) and `cleanup_disks.py`, at its start, then deletes
+the `.img` of the running experiments. Run `restart_docker` (and a full
+deployment, which ends with it) only in a window without experiments on
+the open Linux nodes of the site; outside such a window, deploy with
+`--tags setup_nodes,configure_site_manager` and recreate only the site
+manager (`docker compose -f /iotlab/docker-compose.yml up -d --no-deps
+--force-recreate site-manager` on the site host); when the map file changes,
+add the `configure_docker` tag and recreate `tftp-open-linux` the same way;
+when the DHCP configuration changes, add the `configure_dhcp` tag (its
+handler restarts `dhcp`). The `/iotlab/tftpd` volume comes with a
+recreation by hand, which drops every export, so in a window without
+experiments too. Until then the types are not ready and nothing changes.
 
 1. Private inventory: link `open_linux_images_vars.yml` (README.md); the
    Yocto targets follow the open nodes of the site, `yocto_open_distros`
    (a list, 2 distros at most) only if the site differs from the default.
 2. Images, scripts and compose file, nothing changes for the running nodes
-   (the types are not ready: the nfs container lacks the volume):
+   (the types are not ready: the nfs container lacks the volume). The
+   scripts are deployed only once the running nfs container has the disk
+   tools (`python3`, `mkfs.ext4`, `losetup`, `/dev/loop-control`): before
+   its recreation, `release_experiment` warns "nfs container not recreated
+   yet: scripts deployed at the run after the recreation" and leaves the
+   scripts of the site unchanged; step 4 deploys them.
 
    ```
    ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
@@ -473,12 +488,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ```bash
 ansible-playbook playbooks/site/setup_host.yml -l <site>-host \
-    --tags configure_docker,restart_docker -e docker_nfs_version=<tag>
+    --tags configure_docker -e docker_nfs_version=<tag>
+docker compose -f /iotlab/docker-compose.yml up -d --no-deps --force-recreate nfs
 ansible-playbook playbooks/site/setup_host.yml -l <site>-host --tags release_experiment
 ```
 
-Restarting the nfs container is visible to the gateways and the running
-experiments: do it outside experiments.
+(the `docker compose` command on the site host: `restart_docker` restarts
+the nfs container in place, with its old image). Recreating the nfs
+container is visible to the gateways and the running experiments: do it
+outside experiments. `release_experiment` also checks the running nfs
+container and deploys the scripts only once it has the disk tools (the
+run after the recreation).
 
 The disk of an experiment needs `mkfs.ext4` (`e2fsprogs`) and `losetup`
 (`mount`) in the image, installed explicitly by `docker/nfs/Dockerfile`

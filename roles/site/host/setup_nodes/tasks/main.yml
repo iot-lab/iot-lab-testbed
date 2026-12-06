@@ -423,8 +423,10 @@
 
 # Open A8 and Raspberry Pi 3 nodes: start.py points <ip> to the kernel
 # directory of the image of the experiment, stop.py back to the default of
-# the node. setup_nodes only creates a missing link (first deployment):
-# never moved under a running experiment. The default is resolved to its
+# the node. setup_nodes only creates a missing link (first deployment) and
+# replaces a link of the legacy tag form (oci/open/<flavour>/<tag>/<target>,
+# set by the task above before the type switched, never written by
+# start.py): never moved under a running experiment. The default is resolved to its
 # build (yocto/<distro>/<target>.<image>-<time>) or version
 # (oci/open/<flavour>/<version>/<target>), as start.py does: the cleanup of
 # upload_yocto keeps the builds a link names, never the <target> link that
@@ -438,6 +440,24 @@
   loop: "{{ setup_nodes_list | selectattr('switch') | list }}"
   loop_control:
     label: "{{ item.hostname }}"
+
+# Legacy target of each switch node: the tag form of its image, empty
+# without image
+- name: Set the legacy TFTP link target of the switch nodes
+  ansible.builtin.set_fact:
+    setup_nodes_switch_legacy: >-
+      {{ setup_nodes_switch_legacy | default({}) | combine({item.item.ip_addr: legacy
+         if item.stat.islnk | default(false) and item.stat.lnk_target | default('') == legacy
+         else ''}) }}
+  vars:
+    rootfs: "{{ item.item.open_linux_rootfs | default({}, true) }}"
+    legacy: >-
+      {{ 'oci/open/' ~ rootfs.flavour ~ '/' ~ rootfs.tag ~ '/' ~ rootfs.target
+         if rootfs.flavour is defined and rootfs.tag is defined and rootfs.target is defined
+         else '' }}
+  loop: "{{ setup_nodes_switch_links.results }}"
+  loop_control:
+    label: "{{ item.item.hostname }}"
 
 # The current build or version of the default (an upload since
 # rootfs_images_nodes may have moved <target>), as start.py resolves it.
@@ -458,7 +478,7 @@
   loop: "{{ setup_nodes_switch_links.results }}"
   loop_control:
     label: "{{ item.item.hostname }}"
-  when: not item.stat.exists
+  when: not item.stat.exists or setup_nodes_switch_legacy[item.item.ip_addr] | length > 0
   changed_when: false
   failed_when: false
   check_mode: false
@@ -466,7 +486,9 @@
 # ln -s without -f: never replaces a link start.py set meanwhile (exit 3,
 # left as is; the message of ln differs between coreutils); -T: an existing
 # link to a directory is not followed (the new link would land inside the
-# boot files directory it names). The target is
+# boot files directory it names). A legacy link ($3) is replaced only if it
+# still names the legacy target, through a new link renamed over it
+# (atomic). The target is
 # relative to the TFTP root and the Yocto builds are not under it on the
 # host (volume of tftp-open-linux only): no check of the target here, the
 # resolution above did it.
@@ -476,6 +498,12 @@
       - sh
       - -c
       - |
+        if [ -n "$3" ]; then
+          [ "$(readlink -- "${2:?}")" = "$3" ] || exit 3
+          ln -sfT -- "${1:?}" "$2.setup_nodes" && mv -fT -- "$2.setup_nodes" "$2" && exit 0
+          rm -f -- "$2.setup_nodes"
+          exit 1
+        fi
         ln -sT -- "${1:?}" "${2:?}" && exit 0
         if [ -L "$2" ]; then exit 3; fi
         exit 1
@@ -485,6 +513,7 @@
            if boot.default.startswith('yocto:')
            else 'oci/open/' ~ item.item.item.open_linux_rootfs.flavour ~ '/' ~ item.stdout ~ '/' ~ boot.target }}
       - "{{ setup_nodes_tftp_dir }}/{{ item.item.item.ip_addr }}"
+      - "{{ setup_nodes_switch_legacy[item.item.item.ip_addr] }}"
   vars:
     boot: "{{ item.item.item.switch.boot }}"
   register: setup_nodes_switch_link_created
