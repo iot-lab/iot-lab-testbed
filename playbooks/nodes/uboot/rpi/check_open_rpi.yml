@@ -7,7 +7,7 @@
   gather_facts: false
   any_errors_fatal: false
   vars:
-    gw_detail: "{{ hostvars[ansible_host | default(inventory_hostname)]['node_properties']['gw_detail'] | default('') }}"
+    gw_detail: "{{ (node_properties | default({})).gw_detail | default('') }}"
     rpi_gateway_report_only: true
   tasks:
     - name: Report the SD card

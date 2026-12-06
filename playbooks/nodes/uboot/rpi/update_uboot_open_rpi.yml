@@ -11,8 +11,17 @@
   any_errors_fatal: false
   strategy: free
   vars:
-    gw_detail: "{{ hostvars[ansible_host | default(inventory_hostname)]['node_properties']['gw_detail'] | default('') }}"
+    gw_detail: "{{ (node_properties | default({})).gw_detail | default('') }}"
     rpi_gateway_generic_script: true
+  pre_tasks:
+    - name: Check gw_detail is set
+      ansible.builtin.assert:
+        that: gw_detail in ['rpi3b', 'rpi3bplus']
+        fail_msg: >-
+          {{ inventory_hostname }}: set node_properties.gw_detail (rpi3b or
+          rpi3bplus) in the Grenoble inventory first
+      tags: update
+
   tasks:
     - name: Update the SD card
       ansible.builtin.include_role:

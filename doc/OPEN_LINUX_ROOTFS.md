@@ -1044,8 +1044,14 @@ is checked first, read only (model, files, `boot.scr` strings, nothing
 written, nothing asserted):
 
 ```
+source ~/.venvs/ansible8/bin/activate
 ansible-playbook playbooks/nodes/uboot/rpi/check_open_rpi.yml
 ```
+
+The Ansible 8 venv is the one of the Raspberry Pi gateways (setup in the
+README). The hosts are `node-rpi3-1.grenoble.iot-lab.info` to
+`node-rpi3-5.grenoble.iot-lab.info`; `-l <fqdn>` limits the run to some of
+them. The card is mounted read only and without an fstab entry.
 
 The check relies on the report only switch `rpi_gateway_report_only: true` of
 the `nodes/rpi_gateway` role (default false: the other playbooks still
@@ -1063,12 +1069,8 @@ in the Grenoble inventory first.
 
 ## Limitations and open points
 
-- **Raspberry Pi 3 open nodes**: not supported yet.
-  Their addressing (the site manager resolves `node-custom-<id>`, no
-  `node_custom` group in the inventory) and boot chain must be clarified
-  first, then a type in `open_linux_rootfs_targets` with the first stage
-  boot script on the SD card of the Raspberry Pi gateways (`uboot-sd`,
-  `rpi_gateway`).
+- **Raspberry Pi 3 open nodes**: SD card check and fallback update of
+  Grenoble, see Raspberry Pi 3 open nodes.
 - **Kernel and tag**: a node rebooted during an experiment after a
   deployment of a new version of its tag boots the new kernel on the root
   filesystem of the previous version. The A8 kernel has no modules, so this

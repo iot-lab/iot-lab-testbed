@@ -37,57 +37,60 @@
       (expected '{{ rpi_models[gw_detail] }}')
     success_msg: "{{ inventory_hostname }}: hardware model matches inventory ({{ hw_model.stdout }})"
 
-- name: Mount SD-card
-  ansible.posix.mount:
-    src: /dev/mmcblk0p1
-    fstype: auto
-    path: /media/card
-    state: mounted
-    opts: defaults,sync,noauto
-  become: true
+- name: Read the SD card
+  block:
+    - name: Mount SD-card
+      ansible.posix.mount:
+        src: /dev/mmcblk0p1
+        fstype: auto
+        path: /media/card
+        state: "{{ 'ephemeral' if rpi_gateway_report_only | bool else 'mounted' }}"
+        opts: "{{ 'ro,noauto' if rpi_gateway_report_only | bool else 'defaults,sync,noauto' }}"
+      become: true
 
-- name: Read the files of the SD card
-  ansible.builtin.command:
-    cmd: find /media/card -maxdepth 1 -type f -printf '%f\n'
-  register: sd_files
-  changed_when: false
+    - name: Read the files of the SD card
+      ansible.builtin.command:
+        cmd: find /media/card -maxdepth 1 -type f -printf '%f\n'
+      register: sd_files
+      changed_when: false
 
-- name: Assert the boot files of the model are on the SD card
-  when: not rpi_gateway_report_only | bool
-  ansible.builtin.assert:
-    that: rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) | length == 0
-    fail_msg: >-
-      {{ inventory_hostname }}: missing on the SD card
-      {{ rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) }}
-      (files/{{ rpi_boot_dirs[gw_detail] }})
-    success_msg: "{{ inventory_hostname }}: boot files of {{ rpi_boot_dirs[gw_detail] }} on the SD card"
+    - name: Assert the boot files of the model are on the SD card
+      when: not rpi_gateway_report_only | bool
+      ansible.builtin.assert:
+        that: rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }}: missing on the SD card
+          {{ rpi_boot_firmware_files[rpi_boot_dirs[gw_detail]] | difference(sd_files.stdout_lines) }}
+          (files/{{ rpi_boot_dirs[gw_detail] }})
+        success_msg: "{{ inventory_hostname }}: boot files of {{ rpi_boot_dirs[gw_detail] }} on the SD card"
 
-- name: Read boot.scr content
-  ansible.builtin.shell:
-    cmd: strings /media/card/boot.scr
-  register: boot_scr
-  changed_when: false
+    - name: Read boot.scr content
+      ansible.builtin.shell:
+        cmd: strings /media/card/boot.scr
+      register: boot_scr
+      changed_when: false
 
-- name: Assert boot.scr content is up to date
-  when: not rpi_gateway_report_only | bool
-  ansible.builtin.assert:
-    that: "{{ rpi_boot_assertions_rootfs if rpi_gateway_generic_script | bool else rpi_boot_assertions[gw_detail] }}"
-    fail_msg: "{{ inventory_hostname }}: boot.scr content is not up to date for {{ gw_detail }}"
-    success_msg: "{{ inventory_hostname }}: boot.scr is up to date for {{ gw_detail }}"
+    - name: Assert boot.scr content is up to date
+      when: not rpi_gateway_report_only | bool
+      ansible.builtin.assert:
+        that: "{{ rpi_boot_assertions_rootfs if rpi_gateway_generic_script | bool else rpi_boot_assertions[gw_detail] }}"
+        fail_msg: "{{ inventory_hostname }}: boot.scr content is not up to date for {{ gw_detail }}"
+        success_msg: "{{ inventory_hostname }}: boot.scr is up to date for {{ gw_detail }}"
 
-- name: Report the model and the boot.scr strings
-  when: rpi_gateway_report_only | bool
-  ansible.builtin.debug:
-    msg:
-      - "{{ inventory_hostname }}: model '{{ hw_model.stdout }}' (inventory gw_detail '{{ gw_detail }}')"
-      - "SD card files: {{ sd_files.stdout_lines | sort }}"
-      - "boot.scr strings: {{ boot_scr.stdout_lines }}"
+    - name: Report the model and the boot.scr strings
+      when: rpi_gateway_report_only | bool
+      ansible.builtin.debug:
+        msg:
+          - "{{ inventory_hostname }}: model '{{ hw_model.stdout }}' (inventory gw_detail '{{ gw_detail }}')"
+          - "SD card files: {{ sd_files.stdout_lines | sort }}"
+          - "boot.scr strings: {{ boot_scr.stdout_lines }}"
 
-- name: Unmount SD-card
-  ansible.posix.mount:
-    src: /dev/mmcblk0p1
-    fstype: auto
-    path: /media/card
-    state: unmounted
-    opts: defaults,sync,noauto
-  become: true
+  always:
+    - name: Unmount SD-card
+      ansible.posix.mount:
+        src: /dev/mmcblk0p1
+        fstype: auto
+        path: /media/card
+        state: unmounted
+        opts: "{{ 'ro,noauto' if rpi_gateway_report_only | bool else 'defaults,sync,noauto' }}"
+      become: true
