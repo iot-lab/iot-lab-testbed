@@ -47,8 +47,10 @@ jobs:
       - name: Test the user image tool
         run: python -m pytest --doctest-modules tools/user_image
 
-      - name: Test the kernel check of the Yocto open images
-        run: python -m pytest --doctest-modules tools/yocto_open
+      - name: Test the kernel check and the build directories of the Yocto open images
+        run: |
+          python -m pytest --doctest-modules tools/yocto_open
+          python -m doctest roles/site/host/upload_yocto/filter_plugins/yocto_open.py
 
       - name: Test the site command dispatcher
         run: python -m pytest --doctest-modules tools/site_command

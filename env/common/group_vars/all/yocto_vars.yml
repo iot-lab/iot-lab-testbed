@@ -125,9 +125,10 @@ yocto_open_targets:
     boot_script: true
 
 # Distros of the Yocto open images a site offers, per target (the order
-# doesn't choose the default image of a node type). A site
-# adds or changes targets in its own group_vars (hash_behaviour = merge),
-# e.g. Grenoble: rpi3: [dunfell, walnascar].
+# doesn't choose the default image of a node type). Every site gets the A8
+# archives by default; a site without A8 opts out with a8: [] in its own
+# group_vars (hash_behaviour = merge), where a site also adds or changes
+# targets, e.g. Grenoble: rpi3: [dunfell, walnascar].
 yocto_open_distros:
   a8:
     - walnascar

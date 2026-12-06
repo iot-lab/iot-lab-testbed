@@ -8,8 +8,11 @@
 # it wants to change.
 yocto_data_images_dir: "/{{ iotlab_partition_name }}/data/images"
 yocto_data_tftp_dir: "/{{ iotlab_partition_name }}/data/tftpd"
-# Yocto open images of the open nodes, <distro>/<target>/ (tasks/open.yml)
+# Yocto open images of the open nodes, <distro>/<target>.<build>/ and the
+# <distro>/<target> link (tasks/open.yml); the TFTP links of the nodes,
+# read before removing a build
 yocto_open_images_dir: "{{ iotlab_root }}/data/images/yocto"
+yocto_open_tftp_dir: "{{ iotlab_root }}/data/tftpd"
 
 # udev_archi_rules (serial udev rules of the gateway images) is defined in
 # env/common/group_vars/all/gateway_rootfs_vars.yml, shared with

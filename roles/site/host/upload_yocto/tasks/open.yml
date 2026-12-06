@@ -1,17 +1,24 @@
 ---
-# Yocto open images of the open nodes, one directory per distro and target:
-# <data>/images/yocto/<distro>/<target>/ holds the root archive,
-# rootfs.tar.gz (link to it), the boot files of the target (kernel first),
-# boot.scr and uEnv.txt when the target has them, and .complete written
-# last. start.py boots a node on it for image=yocto:<distro> only when
-# .complete is there. A new build is put together in <target>.new/ then
-# swapped with the directory in place, so that a starting experiment never
-# sees a partial directory.
+# Yocto open images of the open nodes, one directory per build:
+# <data>/images/yocto/<distro>/<target>.<image>-<time>/ holds the root
+# archive, rootfs.tar.gz (link to it), the boot files of the target (kernel
+# first), boot.scr and uEnv.txt when the target has them, and .complete
+# written last. <data>/images/yocto/<distro>/<target> is a link to the
+# current build, switched atomically once that build is complete: start.py
+# boots a node on its target for image=yocto:<distro>, only when .complete
+# is there. A build is put together in <build>.new/ then renamed. The
+# previous builds are removed unless the TFTP link of a node
+# (<data>/tftpd/<ip>) points into one (running experiment); the current
+# one is always kept.
+#
+# A pair whose kernel and root are of different builds is skipped with a
+# warning, its current link left in place.
 #
 # Pairs: yocto_open_distros (per site); files: yocto_open_targets; build
 # version: yocto_build_versions_open, from the downloads of download_yocto
 # (env/common/group_vars/all/yocto_vars.yml). Run by main.yml and by
-# playbooks/local/setup.yml (tasks_from), tag yocto_open.
+# playbooks/local/setup.yml (tasks_from), tag yocto_open. Filters:
+# filter_plugins/yocto_open.py.
 - name: Resolve project root directory
   ansible.builtin.set_fact:
     yocto_project_root: "{{ project_root }}"
@@ -46,7 +53,7 @@
                 'image': yocto_open_targets[tgt].images[distro],
                 'image_dir': yocto_project_root ~ '/' ~ yocto_local_dir ~ '/' ~ distro ~ '/' ~ yocto_open_targets[tgt].img_dir ~ '/' ~ version,
                 'kernel_path': yocto_project_root ~ '/' ~ yocto_local_dir ~ '/' ~ distro ~ '/' ~ yocto_open_targets[tgt].kernel_dir ~ '/' ~ version,
-                'dest': yocto_open_images_dir ~ '/' ~ distro ~ '/' ~ tgt})) -%}
+                'distro_dir': yocto_open_images_dir ~ '/' ~ distro})) -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ result }}
@@ -88,9 +95,9 @@
     label: "{{ item.0.distro }}/{{ item.0.target }}"
   when: item.1.matched == 0 or not item.2.stat.islnk | default(false)
 
-# Newest archive of the pair, the name of the kernel build, and the content
-# of .complete: a directory in place with the same .complete is not uploaded
-# again
+# Newest archive of the pair, its build directory, the name of the kernel
+# build, and the content of .complete: a build directory in place with the
+# same .complete is not uploaded again
 - name: Restrict open images to the downloaded ones
   ansible.builtin.set_fact:
     yocto_open_uploads: >-
@@ -101,6 +108,7 @@
           {%- set _ = result.append(pair | combine({
                 'archive': archive.path,
                 'archive_name': archive.path | basename,
+                'build': pair.target | yocto_open_build(archive.path),
                 'kernel_name': kernel.stat.lnk_target | basename,
                 'complete': 'archive=' ~ (archive.path | basename) ~ '\n' ~ 'kernel=' ~ (kernel.stat.lnk_target | basename) ~ '\n'})) -%}
         {%- endif -%}
@@ -125,64 +133,87 @@
   changed_when: false
   failed_when: false
 
-- name: Refuse an open image whose kernel is of another build
+# Loud (failed, ignored) but setup_host goes on: the pair keeps its link
+- name: Warn about open images whose kernel is of another build
   ansible.builtin.fail:
     msg: >-
-      Open image {{ item.item.distro }}/{{ item.item.target }} not uploaded:
-      {{ item.stderr }}
+      Open image {{ item.item.distro }}/{{ item.item.target }} NOT uploaded,
+      its current link left in place: {{ item.stderr }}
   loop: "{{ yocto_open_checks.results }}"
   loop_control:
     label: "{{ item.item.distro }}/{{ item.item.target }}"
   when: item.rc != 0
+  ignore_errors: true  # noqa: ignore-errors
 
-- name: Read the open image directories in place
+- name: Keep the open images whose kernel matches
+  ansible.builtin.set_fact:
+    yocto_open_uploads: "{{ yocto_open_checks.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: Read the build directories in place
   ansible.builtin.slurp:
-    src: "{{ item.dest }}/.complete"
+    src: "{{ item.distro_dir }}/{{ item.build }}/.complete"
   register: yocto_open_complete
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
   failed_when: false
 
-- name: Keep the open images to upload
+# Same archive with a kernel of another build: the build directory in place
+# may be in use by a node, it isn't replaced
+- name: Warn about build directories in place with another kernel
+  ansible.builtin.fail:
+    msg: >-
+      Open image {{ item.item.distro }}/{{ item.item.build }} NOT replaced: in
+      place with {{ item.content | b64decode | trim | replace('\n', ', ') }},
+      downloaded {{ item.item.complete | trim | replace('\n', ', ') }}
+  loop: "{{ yocto_open_complete.results }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.build }}"
+  when: item.content is defined and item.content != item.item.complete | b64encode
+  ignore_errors: true  # noqa: ignore-errors
+
+# Builds already complete only get their link (below)
+- name: List the build directories to upload
   ansible.builtin.set_fact:
-    yocto_open_uploads: >-
+    yocto_open_links: >-
       {%- set result = [] -%}
       {%- for read in yocto_open_complete.results -%}
-        {%- if read.content | default('') != read.item.complete | b64encode -%}
+        {%- if read.content is defined and read.content == read.item.complete | b64encode -%}
           {%- set _ = result.append(read.item) -%}
         {%- endif -%}
       {%- endfor -%}
       {{ result }}
+    yocto_open_uploads: "{{ yocto_open_complete.results | rejectattr('content', 'defined') | map(attribute='item') | list }}"
 
 - name: Create the distro directories of the open images
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     mode: "0755"
-  loop: "{{ yocto_open_uploads | map(attribute='dest') | map('dirname') | unique | list }}"
+  loop: "{{ yocto_open_uploads | map(attribute='distro_dir') | unique | list }}"
 
 - name: Remove an upload left over in the new directories
   ansible.builtin.file:
-    path: "{{ item.dest }}.new"
+    path: "{{ item.distro_dir }}/{{ item.build }}.new"
     state: absent
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
 
-# The files of the directory in place are hard linked (--link-dest), not
-# sent again; links followed (--copy-links): the boot files of the download
-# directory are links to the files of the build
+# The files of the current build (link <target>) are hard linked when they
+# are the same (--link-dest), not sent again; links followed (--copy-links):
+# the boot files of the download directory are links to the files of the
+# build
 - name: Upload the open images and their boot files to the site
   ansible.builtin.command:
     argv: >-
       {{ ['rsync', '-a', '--copy-links', '--link-dest=../' ~ item.target,
           '-e', 'ssh -F ' ~ yocto_project_root ~ '/' ~ yocto_ssh_config, item.archive]
          + item.boot_files | map('regex_replace', '^', item.kernel_path ~ '/') | list
-         + [inventory_hostname ~ ':' ~ item.dest ~ '.new/'] }}
+         + [inventory_hostname ~ ':' ~ item.distro_dir ~ '/' ~ item.build ~ '.new/'] }}
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
   delegate_to: localhost
   become: false
   changed_when: true
@@ -194,79 +225,147 @@
     argv: >-
       {{ ['rsync', '-a', '--copy-links', '--link-dest=../' ~ item.target, item.archive]
          + item.boot_files | map('regex_replace', '^', item.kernel_path ~ '/') | list
-         + [item.dest ~ '.new/'] }}
+         + [item.distro_dir ~ '/' ~ item.build ~ '.new/'] }}
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
   changed_when: true
   when: iotlab_mode | default('testbed') == 'local'
 
 - name: Add the Yocto second stage boot script of the open images
   ansible.builtin.copy:
     src: "{{ testbed_shared_files }}/bootscr/boot.scr.yocto"
-    dest: "{{ item.dest }}.new/boot.scr"
+    dest: "{{ item.distro_dir }}/{{ item.build }}.new/boot.scr"
     mode: "0644"
   loop: "{{ yocto_open_uploads | selectattr('boot_script') | list }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
 
 - name: Add the uEnv.txt of the open images
   ansible.builtin.copy:
     content: "{{ item.uenv }}"
-    dest: "{{ item.dest }}.new/uEnv.txt"
+    dest: "{{ item.distro_dir }}/{{ item.build }}.new/uEnv.txt"
     mode: "0644"
   loop: "{{ yocto_open_uploads | selectattr('uenv', 'defined') | list }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
 
 - name: Link rootfs.tar.gz to the open image archive
   ansible.builtin.file:
     src: "{{ item.archive_name }}"
-    dest: "{{ item.dest }}.new/rootfs.tar.gz"
+    dest: "{{ item.distro_dir }}/{{ item.build }}.new/rootfs.tar.gz"
     state: link
     force: true
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
 
-- name: Mark the open image directories complete
+- name: Mark the open image builds complete
   ansible.builtin.copy:
     content: "{{ item.complete }}"
-    dest: "{{ item.dest }}.new/.complete"
+    dest: "{{ item.distro_dir }}/{{ item.build }}.new/.complete"
     mode: "0644"
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
 
-# Swap: the directory in place to <target>.old, <target>.new to <target>,
-# then <target>.old removed
-- name: Remove an old directory left over by a previous swap
-  ansible.builtin.file:
-    path: "{{ item.dest }}.old"
-    state: absent
-  loop: "{{ yocto_open_uploads }}"
-  loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
-
-- name: Swap the open image directories
+# A build directory without .complete (interrupted by hand) is replaced
+- name: Put the open image builds in place
   ansible.builtin.command:
     argv:
       - sh
       - -ec
       - |
-        if [ -e "$1" ]; then mv -T "$1" "$1.old"; fi
-        mv -T "$1.new" "$1"
-      - swap
-      - "{{ item.dest }}"
+        rm -rf -- "${1:?}"
+        mv -T -- "${1:?}.new" "${1:?}"
+      - rename
+      - "{{ item.distro_dir }}/{{ item.build }}"
   loop: "{{ yocto_open_uploads }}"
   loop_control:
-    label: "{{ item.distro }}/{{ item.target }}"
+    label: "{{ item.distro }}/{{ item.build }}"
   changed_when: true
 
-- name: Remove the previous open image directories
-  ansible.builtin.file:
-    path: "{{ item.dest }}.old"
-    state: absent
-  loop: "{{ yocto_open_uploads }}"
+- name: Read the current links of the open images
+  ansible.builtin.stat:
+    path: "{{ item.distro_dir }}/{{ item.target }}"
+    get_checksum: false
+  register: yocto_open_current
+  loop: "{{ yocto_open_links + yocto_open_uploads }}"
   loop_control:
     label: "{{ item.distro }}/{{ item.target }}"
+
+# Atomic: a new link renamed over the old one
+- name: Switch the links of the open images to their build
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -ec
+      - |
+        ln -sfn -- "$2" "${1:?}.tmp"
+        mv -T -- "${1:?}.tmp" "${1:?}"
+      - switch
+      - "{{ item.item.distro_dir }}/{{ item.item.target }}"
+      - "{{ item.item.build }}"
+  loop: "{{ yocto_open_current.results }}"
+  loop_control:
+    label: "{{ item.item.distro }}/{{ item.item.target }} -> {{ item.item.build }}"
+  when: item.stat.lnk_target | default('') != item.item.build
+  changed_when: true
+
+# Cleanup of every pair of the site, the skipped ones included
+- name: Read the links of the open images after the switch
+  ansible.builtin.stat:
+    path: "{{ item.distro_dir }}/{{ item.target }}"
+    get_checksum: false
+  register: yocto_open_links_after
+  loop: "{{ yocto_open_pairs }}"
+  loop_control:
+    label: "{{ item.distro }}/{{ item.target }}"
+
+- name: Find the build directories of the open images
+  ansible.builtin.find:
+    paths: "{{ item.distro_dir }}"
+    patterns: "{{ item.target }}.*"
+    file_type: directory
+  register: yocto_open_builds
+  loop: "{{ yocto_open_pairs }}"
+  loop_control:
+    label: "{{ item.distro }}/{{ item.target }}"
+
+- name: Read the TFTP links of the nodes
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ yocto_open_tftp_dir }}"
+      - -mindepth
+      - "1"
+      - -maxdepth
+      - "1"
+      - -type
+      - l
+      - -printf
+      - '%l\n'
+  register: yocto_open_tftp_links
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Kept: the current build (link target) and the builds a node link points
+# into; nothing removed for a pair without link or without TFTP listing
+- name: Remove the previous open image builds no node uses
+  ansible.builtin.file:
+    path: "{{ item.0.distro_dir }}/{{ item.1 }}"
+    state: absent
+  loop: >-
+    {%- set result = [] -%}
+    {%- if yocto_open_tftp_links.rc | default(1) == 0 -%}
+      {%- for pair, link, found in yocto_open_pairs | zip(yocto_open_links_after.results, yocto_open_builds.results) -%}
+        {%- for build in found.files | map(attribute='path') | map('basename')
+              | yocto_open_removable(link.stat.lnk_target | default(''), yocto_open_tftp_links.stdout_lines, pair.distro) -%}
+          {%- set _ = result.append([pair, build]) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {{ result }}
+  loop_control:
+    label: "{{ item.0.distro }}/{{ item.1 }}"
