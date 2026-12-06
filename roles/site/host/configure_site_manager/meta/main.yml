@@ -1,0 +1,5 @@
+---
+# open_linux_images_by_archi: the images offered per archi, only for the
+# types ready on this host (doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment")
+dependencies:
+  - role: site/host/rootfs_images_nodes
