@@ -6,10 +6,12 @@ Usage: start.py <image> <user> <exp_id> <ip_addr_1> [ip_addr_2] ...
 image: the image chosen for the experiment: default, yocto:<distro>, oci or
 an image of the user (/iotlab/user-images/...). The nodes with a boot
 configuration (boot.json) boot it, or their default when they can't (the
-reason in the user image log). Any other value (the Yocto archive of the
-site manager before the image choice) is the default for them, and the
-Yocto archive of the nodes without boot configuration and without a
-deployed root filesystem version. Returns 0 on success.
+reason in the user image log). Any other absolute path (the Yocto archive
+of the site manager before the image choice) is the default for them, and
+the Yocto archive of the nodes without boot configuration and without a
+deployed root filesystem version; any other value (an OCI reference) is
+invalid: the default, with a line in the user image log. Returns 0 on
+success.
 """
 
 from __future__ import annotations

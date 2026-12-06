@@ -26,8 +26,12 @@ Scripts return 0 on success and 1 on failure
 
 <image> is the image chosen for the experiment: `default`,
 `yocto:<distro>`, `oci`, or an image of the user
-(/iotlab/user-images/<user>/<exp>/<flavour>/<version>). Any other value is
-read as `default`.
+(/iotlab/user-images/<user>/<exp>/<flavour>/<version>). Any other
+absolute path (the Yocto archive of the site manager before the image
+choice) is read as `default`; any other value (`oci:<reference>`, a bare
+reference: the site manager passes the user image it pulled) is invalid,
+the nodes with a boot configuration boot their default with the line
+"<node>: default image: invalid image <value>" in the user image log.
 
 Nodes with a boot configuration (/iotlab/images/<ip_addr>/boot.json, the
 open A8 and RPi 3, written by setup_nodes):
@@ -53,9 +57,14 @@ mounts, and sets up the root filesystem of the same build or version:
 
 A choice the node can't boot (not offered, not uploaded, not deployed,
 other base version) falls back to the default of the node, with a line in
-/iotlab/users/<user>/.iot-lab/<exp>/log/user-image.log. A node that can't
-boot its default, or whose TFTP entry is not a link, is not set up.
-`stop.py` points the link to the default again.
+/iotlab/users/<user>/.iot-lab/<exp>/log/user-image.log. The kernel of the
+resolved build is checked again once the roots are extracted (an upload
+may remove an unused build meanwhile): if gone, the node boots its default.
+A node that can't boot its default ("<node>: not set up: ..." in the user
+image log), whose TFTP entry is not a link, or whose root can't be
+extracted is not set up: the mounts and exports of a previous experiment
+are removed and its TFTP link points to its default. `stop.py` points the
+link to the default again; the `idle` marker is ignored on these nodes.
 
 Nodes without boot configuration boot as before the image choice: the
 argument is the Yocto archive of the nodes without a deployed root

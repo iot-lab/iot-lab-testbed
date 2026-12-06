@@ -1023,7 +1023,8 @@ def test_parse_choice(site: Path) -> None:
             == start_stop.Choice("default", ""))
     image = f"{start_stop.USER_IMAGES_DIR}/alice/42/debian-armhf/{USER_VERSION}"
     assert start_stop.parse_choice(image) == start_stop.Choice("user", image)
-    for value in ("yocto:../x", "yocto:", "yocto:Dunfell", "yocto:a/b"):
+    for value in ("yocto:../x", "yocto:", "yocto:Dunfell", "yocto:a/b",
+                  "oci:docker.io/alice/image:1", "docker.io/alice/image:1", "image.tar.gz"):
         with pytest.raises(ValueError):
             start_stop.parse_choice(value)
 
@@ -1164,11 +1165,128 @@ def test_start_oci_not_offered_falls_back(boot: Path, commands: list[list[str]])
 
 def test_start_default_not_bootable(boot: Path, commands: list[list[str]]) -> None:
     """The default can't boot either: the node is not set up, the start
-    fails"""
+    fails, the user log says so"""
     shutil.rmtree(boot / "images" / "yocto" / "walnascar")
     assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 1
     assert not (boot / "tftpd" / IP_A8).exists()
     assert not any(IP_A8 in " ".join(argv) for argv in commands)
+    assert "a8-4: not set up: yocto:walnascar not uploaded on the site" in user_log(boot)
+
+
+def test_start_choice_and_default_not_bootable(boot: Path, commands: list[list[str]]) -> None:
+    """Neither the choice nor the default: no "default image" line"""
+    shutil.rmtree(boot / "images" / "yocto" / "walnascar")
+    assert start_stop.start("yocto:kirkstone", "alice", "42_0", [IP_A8], config()) == 1
+    log = user_log(boot)
+    assert "default image" not in log
+    assert ("a8-4: not set up: yocto:kirkstone not offered; "
+            "default: yocto:walnascar not uploaded on the site") in log
+
+
+@pytest.mark.parametrize("arg", ["yocto:Walnascar", "yocto:", "oci:docker.io/alice/image:1",
+                                 "docker.io/alice/image:1"])
+def test_start_invalid_image_falls_back(boot: Path, commands: list[list[str]], arg: str) -> None:
+    """An image argument start.py can't read: the default of the nodes with
+    a boot configuration, the user log says why; the other nodes start"""
+    assert start_stop.start(arg, "alice", "42_0", [IP_A8, IP_ROOTFS], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert f"a8-4: default image: invalid image {arg}" in user_log(boot)
+    assert any(argv[:3] == ["mount", "-t", "overlay"] and argv[-1].endswith(f"{IP_ROOTFS}/image")
+               for argv in commands)
+
+
+def test_start_dropped_node_cleaned_up(boot: Path, commands: list[list[str]],
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Missed stop of 42, the Yocto tree of 43 can't be extracted: the
+    mounts, exports and TFTP link of 42 are removed, the node is not set up"""
+    assert start_stop.start("oci", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    commands.clear()
+    image = str(boot / "images" / IP_A8 / "image")
+    monkeypatch.setattr(start_stop, "mount_count",
+                        lambda path: 1 if path.startswith(str(boot / "images" / IP_A8)) else 0)
+    monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: True)
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        return 1 if argv[0] == "tar" else 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.start("yocto:dunfell", "alice", "43_0", [IP_A8], config()) == 1
+    assert ["exportfs", "-u", f"{IP_A8}:{image}"] in commands
+    assert ["umount", "-l", image] in commands
+    assert not any(argv[0] == "mount" or argv[:2] == ["exportfs", "-o"] for argv in commands)
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+
+
+def test_start_invalid_boot_config_cleaned_up(boot: Path, commands: list[list[str]],
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """An invalid boot.json on a node of a missed stop: cleaned up, not set
+    up, the TFTP link left (no default known)"""
+    (boot / "images" / IP_A8 / "boot.json").write_text("not json")
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: 1)
+    image = str(boot / "images" / IP_A8 / "image")
+    assert start_stop.start("default", "alice", "43_0", [IP_A8], config()) == 1
+    assert ["umount", "-l", image] in commands
+    assert not any(argv[0] == "mount" for argv in commands)
+
+
+def test_start_build_removed_during_start(boot: Path, commands: list[list[str]],
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The upload cleanup removes the resolved dunfell build while its root
+    is extracted: the node boots the default, its own tree, never a link to
+    the removed build"""
+    dunfell = boot / "images" / "yocto" / "dunfell" / BUILDS["dunfell"]
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        if argv[0] == "tar":
+            os.makedirs(os.path.join(argv[-1], "home", "root"))
+            if str(dunfell) in argv[2]:
+                shutil.rmtree(dunfell)
+        return 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    exp = boot / "images" / "experiments" / "42_0"
+    assert [argv[-1] for argv in commands if argv[0] == "tar"] == [
+        str(exp / "dunfell" / "a8"), str(exp / "walnascar" / "a8")]
+    binds = [argv[2] for argv in commands if argv[:2] == ["mount", "--bind"]
+             and argv[-1].endswith(f"{IP_A8}/image")]
+    assert binds == [str(exp / "walnascar" / "a8")]
+    assert (f"a8-4: default image: {yocto_tftp('dunfell')} removed from the site"
+            in user_log(boot))
+
+
+def test_start_default_build_removed_during_start(boot: Path, commands: list[list[str]],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default build removed during the start, no other one: not set
+    up"""
+    walnascar = boot / "images" / "yocto" / "walnascar" / BUILDS["walnascar"]
+
+    def run(argv: list[str]) -> int:
+        commands.append(argv)
+        if argv[0] == "tar":
+            os.makedirs(os.path.join(argv[-1], "home", "root"))
+            shutil.rmtree(walnascar, ignore_errors=True)
+        return 0
+
+    monkeypatch.setattr(start_stop, "run", run)
+    assert start_stop.start("default", "alice", "42_0", [IP_A8], config()) == 1
+    assert not os.path.lexists(boot / "tftpd" / IP_A8)
+    assert not any(argv[0] == "mount" for argv in commands)
+    assert "a8-4: not set up: yocto:walnascar not uploaded on the site" in user_log(boot)
+
+
+def test_stop_no_idle_with_boot_config(boot: Path, commands: list[list[str]]) -> None:
+    """An idle marker on a node with a boot configuration: no idle root
+    filesystem (its kernel is the default of the node, not the idle one)"""
+    (boot / "images" / IP_A8 / "idle").write_text("")
+    assert start_stop.stop("42_0", [IP_A8], config()) == 0
+    assert not any(argv[0] == "mount" for argv in commands)
+    assert not (boot / "images" / "experiments-rootfs" / "idle" / IP_A8).exists()
+    assert tftp_link(boot) == yocto_tftp("walnascar")
 
 
 def test_stop_resets_boot_to_default(boot: Path, commands: list[list[str]]) -> None:

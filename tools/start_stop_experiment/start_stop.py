@@ -1132,9 +1132,10 @@ class Choice(NamedTuple):
 
 def parse_choice(arg: str) -> Choice:
     """First argument of start.py and stop.py: default, yocto:<distro>, oci
-    or an image of the user (USER_IMAGES_DIR). Any other value (the Yocto
-    archive passed by the site manager before the image choice) is the
-    default.
+    or an image of the user (USER_IMAGES_DIR). Any other absolute path (the
+    Yocto archive passed by the site manager before the image choice) is
+    the default. Anything else (an OCI reference: the site manager passes
+    the image it pulled) is a ValueError.
 
     >>> parse_choice('yocto:walnascar')
     Choice(kind='yocto', value='walnascar')
@@ -1143,6 +1144,9 @@ def parse_choice(arg: str) -> Choice:
     >>> parse_choice('yocto:../x')
     Traceback (most recent call last):
     ValueError: invalid Yocto distro: '../x'
+    >>> parse_choice('oci:docker.io/alice/image:1')
+    Traceback (most recent call last):
+    ValueError: invalid image: 'oci:docker.io/alice/image:1'
     """
     if arg.startswith("yocto:"):
         distro = arg[len("yocto:"):]
@@ -1153,7 +1157,9 @@ def parse_choice(arg: str) -> Choice:
         return Choice("oci", "")
     if arg.startswith(USER_IMAGES_DIR + "/"):
         return Choice("user", arg)
-    return Choice("default", "")
+    if arg == "default" or arg.startswith("/"):
+        return Choice("default", "")
+    raise ValueError(f"invalid image: {arg!r}")
 
 
 class NodeBoot(NamedTuple):
@@ -1260,21 +1266,53 @@ def resolve_boot(ip_addr: str, choice: Choice, boot_config: dict) -> NodeBoot:
     raise ValueError(f"invalid choice: {choice!r}")
 
 
-def node_boot(user: str, exp_id: str, ip_addr: str, choice: Choice,
-              boot_config: dict) -> NodeBoot:
-    """The choice, or the default of the node with the reason in the user
-    image log. ValueError when the default can't boot either."""
-    try:
-        return resolve_boot(ip_addr, choice, boot_config)
-    except ValueError as err:
-        if choice.kind == "default":
-            raise
-        reason = str(err)
-    LOGGER.warning("%s: %s not booted, default image: %s", ip_addr,
-                   choice.value or choice.kind, reason)
+def node_user_log(user: str, exp_id: str, ip_addr: str, message: str) -> None:
+    """"<node>: <message>" in the user image log, a failure logged only"""
     guarded(f"{ip_addr}: user image log", lambda: write_user_image_log(
-        user, exp_id, f"{node_name(ip_addr)}: default image: {reason}"))
-    return resolve_boot(ip_addr, Choice("default", ""), boot_config)
+        user, exp_id, f"{node_name(ip_addr)}: {message}"))
+
+
+def node_boot(user: str, exp_id: str, ip_addr: str, choice: Choice,
+              boot_config: dict, reason: Optional[str] = None) -> Optional[NodeBoot]:
+    """The choice, or the default of the node with the reason in the user
+    image log. reason: why the choice can't boot, known beforehand (invalid
+    image argument, build removed during the start), the choice is then not
+    resolved. None when the default can't boot either ("not set up" in the
+    user image log)."""
+    if reason is None and choice.kind != "default":
+        try:
+            return resolve_boot(ip_addr, choice, boot_config)
+        except ValueError as err:
+            reason = str(err)
+    try:
+        boot = resolve_boot(ip_addr, Choice("default", ""), boot_config)
+    except ValueError as err:
+        message = f"not set up: {err}"
+        if reason is not None and choice.kind != "default":
+            message = f"not set up: {reason}; default: {err}"
+        LOGGER.error("%s: %s", ip_addr, message)
+        node_user_log(user, exp_id, ip_addr, message)
+        return None
+    if reason is not None and choice.kind != "default":
+        LOGGER.warning("%s: %s not booted, default image: %s", ip_addr,
+                       choice.value or choice.kind, reason)
+        node_user_log(user, exp_id, ip_addr, f"default image: {reason}")
+    return boot
+
+
+def boot_kernel_path(tftp: str, kernel: str) -> str:
+    """Kernel of a TFTP link target, as seen in the nfs container: the
+    Yocto builds in YOCTO_DIR (yocto/ of the TFTP root is a volume of the
+    TFTP container only)
+
+    >>> boot_kernel_path('yocto/walnascar/a8.x-1', 'uImage')
+    '/iotlab/images/yocto/walnascar/a8.x-1/uImage'
+    >>> boot_kernel_path('oci/open/debian-armhf/0123456789ab/a8', 'uImage')
+    '/iotlab/tftpd/oci/open/debian-armhf/0123456789ab/a8/uImage'
+    """
+    if tftp.startswith("yocto/"):
+        return os.path.join(YOCTO_DIR, tftp[len("yocto/"):], kernel)
+    return os.path.join(TFTP_DIR, tftp, kernel)
 
 
 def set_tftp_link(ip_addr: str, target: str) -> int:
@@ -1320,6 +1358,60 @@ class NodeRoot(NamedTuple):
     tftp: Optional[str]  # TFTP link, None for a node without boot configuration
 
 
+def boot_roots(exp_id: str, boots: dict[str, NodeBoot], boot_configs: dict[str, dict],
+               trees: dict[str, NodeBoot]) -> dict[str, NodeRoot]:
+    """Roots of the nodes with a boot configuration. One Yocto tree per
+    distro and target (trees), of one build: a node resolving another build
+    of it (upload during the start) boots the first one."""
+    roots = {}
+    for ip_addr, boot in boots.items():
+        if boot.kind == "rootfs":
+            roots[ip_addr] = NodeRoot("rootfs", boot.root, boot.tftp)
+            continue
+        distro = boot.tftp.split("/")[1]
+        tree_dir = yocto_tree_dir(exp_id, distro, boot_configs[ip_addr]["target"])
+        tree_boot = trees.setdefault(tree_dir, boot)
+        roots[ip_addr] = NodeRoot("yocto", tree_dir, tree_boot.tftp)
+    return roots
+
+
+def extract_trees(exp_id: str, trees: dict[str, NodeBoot], done: set[str],
+                  roots: dict[str, NodeRoot], user_keys: dict[str, bytes],
+                  keys: bytes) -> int:
+    """Extract the Yocto trees not done yet, with the ssh keys of the user;
+    the nodes of a tree that fails lose their root"""
+    result = 0
+    legacy_tree = yocto_tree_dir(exp_id)
+    # the legacy tree first: the trees of the distros are below it
+    for tree_dir in sorted(trees, key=lambda path: path != legacy_tree):
+        if tree_dir in done:
+            continue
+        done.add(tree_dir)
+        archive = trees[tree_dir].root
+        step = guarded(f"Yocto image {archive}", lambda: setup_yocto_image(archive, tree_dir))
+        step = step or guarded(f"ssh keys of the Yocto image {archive}", lambda: install_ssh_keys(
+            tree_dir, YOCTO_SSH_DIR, user_keys, keys))
+        if step:
+            result |= step
+            for ip_addr, root in list(roots.items()):
+                if root.kind == "yocto" and root.path == tree_dir:
+                    del roots[ip_addr]
+    return result
+
+
+def release_node(ip_addr: str) -> int:
+    """A node of the experiment that is not set up: the mounts and exports
+    of a previous experiment (missed stop) removed, its TFTP link back to
+    its default, so that it never boots on them"""
+    result = 0
+    if is_mounted(os.path.join(node_dir(ip_addr), "image")) or is_exported(ip_addr):
+        LOGGER.warning("%s: not set up, cleaning up a previous experiment", ip_addr)
+        result |= cleanup_node(ip_addr)
+    if os.path.lexists(os.path.join(node_dir(ip_addr), BOOT_FILE)):
+        result |= reset_boot(ip_addr)
+    return result
+
+
 #
 # Start and stop
 #
@@ -1352,8 +1444,10 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
     default, yocto:<distro>, oci or an image of the user (USER_IMAGES_DIR).
 
     The nodes with a boot configuration boot the choice, or their default
-    when they can't (reason in the user image log); a node that can't boot
-    its default is not set up.
+    when they can't or when image_path is invalid (reason in the user image
+    log); a node that can't boot its default is not set up. A node not set
+    up is released (release_node): never left on the mounts, exports and
+    TFTP link of a previous experiment.
 
     The nodes without one boot as before the image choice: image_path is
     the Yocto archive of the nodes without a deployed root filesystem
@@ -1366,39 +1460,39 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
     check_user(user)
     check_exp_id(exp_id)
 
-    choice = parse_choice(image_path)
+    try:
+        choice = parse_choice(image_path)
+        invalid = None
+    except ValueError:
+        # the nodes with a boot configuration boot their default
+        choice = Choice("invalid", image_path)
+        invalid = f"invalid image {image_path}"
     user_dir = user_image_dir(image_path, user, exp_id) if choice.kind == "user" else None
+    node_choice = Choice("user", user_dir) if user_dir is not None else choice
     user_keys, keys, result = experiment_keys(config, user)
 
     boots: dict[str, NodeBoot] = {}
-    targets: dict[str, str] = {}
+    boot_configs: dict[str, dict] = {}
     legacy: list[str] = []
     for ip_addr in ip_addrs:
         try:
             boot_config = read_boot_config(ip_addr)
-            if boot_config is None:
-                legacy.append(ip_addr)
-                continue
-            node_choice = Choice("user", user_dir) if user_dir is not None else choice
-            boots[ip_addr] = node_boot(user, exp_id, ip_addr, node_choice, boot_config)
-            targets[ip_addr] = boot_config["target"]
         except ValueError as err:
             LOGGER.error("%s: not set up: %s", ip_addr, err)
             result |= 1
+            continue
+        if boot_config is None:
+            legacy.append(ip_addr)
+            continue
+        boot_configs[ip_addr] = boot_config
+        boot = node_boot(user, exp_id, ip_addr, node_choice, boot_config, invalid)
+        if boot is None:
+            result |= 1
+        else:
+            boots[ip_addr] = boot
 
     roots: dict[str, NodeRoot] = {}
-    # one Yocto tree per distro and target, of one build: a node resolving
-    # another build of it (upload during this start) boots the first one
     trees: dict[str, NodeBoot] = {}
-    for ip_addr, boot in boots.items():
-        if boot.kind == "rootfs":
-            roots[ip_addr] = NodeRoot("rootfs", boot.root, boot.tftp)
-            continue
-        distro = boot.tftp.split("/")[1]
-        tree_dir = yocto_tree_dir(exp_id, distro, targets[ip_addr])
-        tree_boot = trees.setdefault(tree_dir, boot)
-        roots[ip_addr] = NodeRoot("yocto", tree_dir, tree_boot.tftp)
-
     versions = {ip_addr: node_rootfs_version(ip_addr) for ip_addr in legacy}
     if user_dir is not None:
         # the open Linux nodes boot root filesystem images: a node without a
@@ -1416,8 +1510,7 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
                 LOGGER.warning("%s: user image %s not used, default image: %s",
                                ip_addr, user_dir, reason)
                 # the user sees why, as for a refused pull (site manager)
-                guarded(f"{ip_addr}: user image log", lambda: write_user_image_log(
-                    user, exp_id, f"{node_name(ip_addr)}: default image: {reason}"))
+                node_user_log(user, exp_id, ip_addr, f"default image: {reason}")
             else:
                 versions[ip_addr] = user_dir
     legacy_tree = yocto_tree_dir(exp_id)
@@ -1432,17 +1525,39 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
                          "not set up", ip_addr, image_path)
             result |= 1
 
-    # the legacy tree first: the trees of the distros may be below it
-    for tree_dir in sorted(trees, key=lambda path: path != legacy_tree):
-        archive = trees[tree_dir].root
-        step = guarded(f"Yocto image {archive}", lambda: setup_yocto_image(archive, tree_dir))
-        step = step or guarded(f"ssh keys of the Yocto image {archive}", lambda: install_ssh_keys(
-            tree_dir, YOCTO_SSH_DIR, user_keys, keys))
-        if step:
-            result |= step
-            for ip_addr, root in list(roots.items()):
-                if root.kind == "yocto" and root.path == tree_dir:
-                    del roots[ip_addr]
+    # the kernel of a resolved build may be removed by an upload until the
+    # TFTP link names it: checked once the roots are extracted, the node
+    # then boots its default (one more resolution), else is not set up
+    extracted: set[str] = set()
+    pending = boots
+    for last in (False, True):
+        roots.update(boot_roots(exp_id, pending, boot_configs, trees))
+        result |= extract_trees(exp_id, trees, extracted, roots, user_keys, keys)
+        retried: dict[str, NodeBoot] = {}
+        for ip_addr in pending:
+            root = roots.get(ip_addr)
+            if root is None or os.path.isfile(boot_kernel_path(
+                    root.tftp, boot_configs[ip_addr]["kernel"])):
+                continue
+            del roots[ip_addr]
+            reason = f"{root.tftp} removed from the site"
+            if last:
+                LOGGER.error("%s: not set up: %s", ip_addr, reason)
+                node_user_log(user, exp_id, ip_addr, f"not set up: {reason}")
+                result |= 1
+                continue
+            boot = node_boot(user, exp_id, ip_addr, node_choice, boot_configs[ip_addr], reason)
+            if boot is None:
+                result |= 1
+            else:
+                retried[ip_addr] = boot
+        pending = retried
+        if not pending:
+            break
+
+    for ip_addr in ip_addrs:
+        if ip_addr not in roots:
+            result |= release_node(ip_addr)
 
     for ip_addr in ip_addrs:
         root = roots.get(ip_addr)
@@ -1680,7 +1795,16 @@ def stop(exp_id: str, ip_addrs: list[str], config: Optional[Config] = None,
         result |= remove_tree(path)
     if user is not None and image_path is not None:
         result |= remove_user_image(image_path, user, exp_id)
-    idle_addrs = [ip_addr for ip_addr in ip_addrs if node_has(ip_addr, IDLE_MARKER)]
+    idle_addrs = []
+    for ip_addr in ip_addrs:
+        if not node_has(ip_addr, IDLE_MARKER):
+            continue
+        if os.path.lexists(os.path.join(node_dir(ip_addr), BOOT_FILE)):
+            # its kernel is the default of the node, not the idle one
+            LOGGER.warning("%s: idle marker ignored, the node has a boot configuration",
+                           ip_addr)
+            continue
+        idle_addrs.append(ip_addr)
     if idle_addrs:
         config = config or Config.load()
         for ip_addr in idle_addrs:
