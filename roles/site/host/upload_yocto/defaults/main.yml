@@ -20,7 +20,7 @@ yocto_open_tftp_dir: "{{ iotlab_root }}/data/tftpd"
 # archive fails, a rootfs/ in place is replaced only by a complete one.
 yocto_open_unpack_script: |
   dir=${1:?}
-  test -f "$dir/${2:?}"
+  if [ ! -f "$dir/${2:?}" ]; then echo "no archive $dir/$2" >&2; exit 1; fi
   rm -rf -- "$dir/rootfs.new"
   mkdir -m 0755 -- "$dir/rootfs.new"
   tar -C "$dir/rootfs.new" -xpf "$dir/$2" --numeric-owner --xattrs --xattrs-include='*'

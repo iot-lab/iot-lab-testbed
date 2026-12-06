@@ -138,10 +138,12 @@ yocto_open_distros:
 # Yocto open images of the site per target, derived from its nodes: the
 # targets of yocto_open_targets with nodes of their open Linux type on the
 # site (group, archi and gw_type of open_linux_rootfs_targets: a8 the nodes
-# of <site>_nodes_node_a8, rpi3 of <site>_nodes_node_rpi3), each with the
-# distros of yocto_open_distros that build it (yocto_distro_targets) and
-# have an image for it (yocto_open_targets images). A site without open A8
-# gets no A8 image. Read by download_yocto, upload_yocto (open.yml) and
+# of <site>_nodes_node_a8, rpi3 of <site>_nodes_node_rpi3; the nodes with
+# node_properties.production NO are not counted, as for the switch
+# candidates of rootfs_images_nodes), each with the distros of
+# yocto_open_distros that build it (yocto_distro_targets) and have an image
+# for it (yocto_open_targets images). A site without open A8 gets no A8
+# image. Read by download_yocto, upload_yocto (open.yml) and
 # rootfs_images_nodes (boot.json of the nodes, offers of the site manager).
 yocto_open_site_distros: >-
   {%- set result = {} -%}
@@ -153,7 +155,8 @@ yocto_open_site_distros: >-
       {%- set node_archi = (props.archi | default('')) if ':' in type_cfg.archi | default('')
                            else (props.archi | default('')).split(':')[0] -%}
       {%- set node_gw_type = props.gw_type | default('') or '' -%}
-      {%- if node_archi == type_cfg.archi | default(node_archi)
+      {%- if props.production | default('YES') != 'NO'
+            and node_archi == type_cfg.archi | default(node_archi)
             and node_gw_type == type_cfg.gw_type | default(node_gw_type) -%}
         {%- set _ = present.append(node) -%}
       {%- endif -%}

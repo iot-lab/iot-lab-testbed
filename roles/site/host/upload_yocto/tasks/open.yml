@@ -28,24 +28,9 @@
   delegate_to: localhost
 
 - name: Check the distros of the Yocto open images of the site
-  ansible.builtin.assert:
-    that:
-      - yocto_open_distros is sequence
-      - yocto_open_distros is not string
-      - yocto_open_distros is not mapping
-      - yocto_open_distros | length <= 2
-      - yocto_open_distros | unique | length == yocto_open_distros | length
-      - yocto_open_distros | difference(yocto_distros) | length == 0
-      - yocto_open_distros | difference(yocto_build_versions_open.keys() | list) | length == 0
-      - open_linux_rootfs_targets is defined
-    fail_msg: >-
-      yocto_open_distros must list 2 Yocto distros at most (one unpacked root
-      of about 1 GB per distro and target on the site), each once, among
-      {{ yocto_distros }} with a build version in yocto_build_versions_open,
-      not a mapping per target (the targets are those of the open Linux
-      nodes of the site, yocto_open_site_distros); open_linux_rootfs_targets
-      must be defined (open_linux_rootfs_vars.yml). Got: {{ yocto_open_distros }}
-    quiet: true
+  ansible.builtin.include_tasks: check_distros.yml
+  tags:
+    - always
 
 - name: Report the Yocto open images of the site
   ansible.builtin.debug:
@@ -200,8 +185,9 @@
 # Builds complete before their root was unpacked (archive and
 # rootfs.tar.gz link, layout of before): rootfs/ added in place, from their
 # archive, the kernel and .complete untouched (a node may boot the build).
-# A failure (archive missing) is loud, the run goes on: the build is not
-# booted (start.py and the readiness require rootfs/).
+# A failure (archive missing) is loud, the run goes on: its .complete is
+# removed (below), the build is not booted (start.py and the readiness
+# require .complete and rootfs/) and the next run uploads it again.
 - name: Read the unpacked roots of the build directories in place
   ansible.builtin.stat:
     path: "{{ item.distro_dir }}/{{ item.build }}/rootfs"
@@ -223,8 +209,31 @@
   loop: "{{ yocto_open_rootfs.results }}"
   loop_control:
     label: "{{ item.item.distro }}/{{ item.item.build }}"
+  register: yocto_open_unpack_in_place
   when: not (item.stat.isdir | default(false)) or item.stat.islnk | default(false)
-  changed_when: true
+  changed_when: yocto_open_unpack_in_place.rc == 0
+  failed_when: false
+
+- name: Mark the builds whose root can't be unpacked incomplete
+  ansible.builtin.file:
+    path: "{{ item.item.item.distro_dir }}/{{ item.item.item.build }}/.complete"
+    state: absent
+  loop: "{{ yocto_open_unpack_in_place.results }}"
+  loop_control:
+    label: "{{ item.item.item.distro }}/{{ item.item.item.build }}"
+  when: item.rc | default(0) != 0
+
+# Loud (failed, ignored) but setup_host goes on
+- name: Warn about the builds whose root can't be unpacked
+  ansible.builtin.fail:
+    msg: >-
+      Open image {{ item.item.item.distro }}/{{ item.item.item.build }}: root
+      not unpacked ({{ item.stderr | default('') | trim }}), its .complete
+      removed: not booted, uploaded again at the next run.
+  loop: "{{ yocto_open_unpack_in_place.results }}"
+  loop_control:
+    label: "{{ item.item.item.distro }}/{{ item.item.item.build }}"
+  when: item.rc | default(0) != 0
   ignore_errors: true  # noqa: ignore-errors
 
 - name: Create the distro directories of the open images

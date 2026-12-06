@@ -182,7 +182,9 @@ renamed) and renamed once complete: a half-unpacked tree is never
 published. The archive is removed once unpacked (the kernel check reads
 the local download). `<distro>/<target>` links to the current build. A
 build complete before its root was unpacked (archive and `rootfs.tar.gz`,
-layout of before) gets its `rootfs/` in place at the next upload.
+layout of before) gets its `rootfs/` in place at the next upload; if that
+fails, its `.complete` is removed (warning) and the next run uploads it
+again.
 
 A node booting `yocto:<distro>` boots like an image version: an overlay
 per node with the `rootfs/` of the build resolved at the start as lower
@@ -230,9 +232,12 @@ nodes (their writes) during the experiments. At most 2 distros per site.
   `download_yocto`, `upload_yocto` and `rootfs_images_nodes`); the targets
   are derived from the nodes of the site, `yocto_open_site_distros`: the
   types of `yocto_open_targets` with nodes on the site (group, archi and
-  gw_type of `open_linux_rootfs_targets`: Saclay `a8`, Grenoble `a8` and
-  `rpi3`, a site without open A8 gets no A8 image), each with the distros
-  that build it. Only these are downloaded, uploaded and offered.
+  gw_type of `open_linux_rootfs_targets`, nodes with `production: NO` not
+  counted: Saclay `a8`, Grenoble `a8` and `rpi3`, a site without open A8
+  gets no A8 image), each with the distros that build it. Only these are
+  downloaded and uploaded; the site manager offers those of a ready type
+  that are on the site host (a configured distro not uploaded is not
+  offered, with a warning of the deployment).
 
 Select the image of a site in its group_vars
 (`env/<env>/group_vars/<site>.yml`, dicts merged):
