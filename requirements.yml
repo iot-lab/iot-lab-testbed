@@ -4,5 +4,6 @@ collections:
   - name: ansible.posix
   - name: community.crypto
   - name: community.general
+    version: ">=6.6.0"  # modprobe persistent (configure_nfs)
   - name: community.docker
     version: ">=3.6.0"  # docker_compose_v2

@@ -162,6 +162,8 @@ error, no free loop device), no node of the start group on an overlay is
 set up: "<node>: not set up: no disk for the root filesystems of the
 experiment on the site" in the user image log, "disk of the experiment not
 set up" in the script log; never a fallback to a plain directory. The
+same for a node whose disk is no longer mounted when its root is set up
+(checked again before its directory is created). The
 nodes on the Yocto tree of the experiment (no `boot.json`) don't use it.
 
 Loop devices: the `/dev` of the privileged nfs container is a copy of the
@@ -965,7 +967,9 @@ In place, on the site:
   hold.
 - Retention: one copy per experiment. `stop.py` with the same image path
   removes it once the nodes are cleaned up, with the empty directories of
-  the experiment.
+  the experiment, unless an overlay of another start group of the
+  experiment still has it as lower layer (mount table): the stop of the
+  last group removes it.
 
 Test by hand on a site host:
 

@@ -379,6 +379,11 @@ def remove_user_image(image_path: str, user: str, exp_id: str) -> int:
         return 1
     if version_dir is None:
         return 0
+    if user_image_used(version_dir):
+        # another start group of the experiment boots it: removed by the
+        # stop of the last one
+        LOGGER.info("user image kept, still a lower layer: %s", version_dir)
+        return 0
     result = remove_tree(version_dir)
     exp_dir = os.path.dirname(os.path.dirname(version_dir))
     for path in (os.path.dirname(version_dir), exp_dir):
@@ -391,6 +396,13 @@ def remove_user_image(image_path: str, user: str, exp_id: str) -> int:
             break
     LOGGER.info("user image removed: %s", version_dir)
     return result
+
+
+def user_image_used(version_dir: str) -> bool:
+    """An overlay of a node still has the user image as lower layer"""
+    lower = f"lowerdir={version_dir}"
+    return any(entry.fstype == "overlay" and lower in entry.options.split(",")
+               for entry in mount_entries())
 
 
 def read_base_version(version_dir: str) -> Optional[str]:
@@ -794,6 +806,9 @@ def setup_node_rootfs(config: Config, version_dir: str, exp_id: str,
     unpacked root of a Yocto build (yocto), mounted on <images>/<ip>/image"""
     exp_node_dir = node_exp_dir(exp_id, ip_addr)
     target = os.path.join(node_dir(ip_addr), "image")
+    if exp_id != IDLE_ID and not disk_mounted(exp_id):
+        # never a root filesystem on the disk of the site host
+        raise RuntimeError(f"disk of the experiment {disk_id(exp_id)} not mounted")
     if os.path.lexists(exp_node_dir):
         LOGGER.warning("%s: removing the root filesystem of a previous start", ip_addr)
         shutil.rmtree(exp_node_dir)
@@ -941,6 +956,11 @@ def loop_devices(disk: str) -> list[str]:
     except OSError:
         return []
     return proc.stdout.split()
+
+
+def disk_mounted(exp_id: str) -> bool:
+    """The disk of the experiment of a start group is mounted"""
+    return is_mounted(experiment_disk_paths(disk_id(exp_id))[1])
 
 
 def remove_experiment_disk(disk_name: str) -> int:
@@ -1934,6 +1954,15 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
                 guarded(f"{ip_addr}: web shell known_hosts", lambda: add_known_host(
                     ip_addr, yocto_host_keys(user_keys)))
             fsid = None
+        elif not disk_mounted(exp_id):
+            # disk gone since the start of the group: never a root on the
+            # disk of the site host, the node released as for a failed disk
+            LOGGER.error("%s: disk of the experiment not mounted, not set up", ip_addr)
+            node_user_log(user, exp_id, ip_addr,
+                          "not set up: no disk for the root filesystems of the "
+                          "experiment on the site")
+            result |= 1 | release_node(ip_addr, exp_id)
+            continue
         elif root.kind == "yocto":
             # the ssh keys of the user are the host keys of the Yocto images
             lower = root.path

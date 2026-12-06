@@ -78,6 +78,8 @@ def fixture_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(start_stop, "get_user", lambda user: (1000, 1000))
     monkeypatch.setattr(start_stop, "is_exported", lambda ip_addr: False)
     monkeypatch.setattr(start_stop, "loop_devices", lambda disk: ["/dev/loop3"])
+    # the disk of the experiment mounted (mount mocked) unless a test says
+    monkeypatch.setattr(start_stop, "disk_mounted", lambda exp_id: True)
     # loop device nodes: regular files, the major and minor in them
     (tmp_path / "dev").mkdir()
     monkeypatch.setattr(start_stop, "DEV_DIR", str(tmp_path / "dev"))
@@ -1851,3 +1853,62 @@ def test_cleanup_disks(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert start_stop.cleanup_disks() == 0
     assert sorted(os.listdir(rootfs)) == [".disks.lock", "40_0", "42", "42.img", "idle"]
     assert (rootfs / "42" / "x").is_dir()
+
+
+def test_start_disk_not_mounted(boot: Path, commands: list[list[str]],
+                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disk not mounted when the roots are set up: no root directory on the
+    disk of the site host, the node released (default boot), the user told"""
+    monkeypatch.setattr(start_stop, "disk_mounted", lambda exp_id: False)
+    rootfs = boot / "images" / "experiments-rootfs"
+    assert start_stop.start("yocto:dunfell", "alice", "42_0", [IP_A8], config()) == 1
+    assert not (rootfs / "42" / "42_0").exists()
+    assert not overlays(commands)
+    assert not any(argv[:2] == ["exportfs", "-o"] for argv in commands)
+    assert tftp_link(boot) == yocto_tftp("walnascar")
+    assert "a8-4: not set up: no disk for the root filesystems" in user_log(boot)
+
+
+def test_setup_node_rootfs_needs_the_disk(site: Path, commands: list[list[str]],
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """setup_node_rootfs refuses a root out of the disk; idle roots have none"""
+    monkeypatch.setattr(start_stop, "disk_mounted", lambda exp_id: False)
+    version = str(site / "oci" / "open" / "debian-armhf" / VERSION)
+    with pytest.raises(RuntimeError, match="disk of the experiment 42 not mounted"):
+        start_stop.setup_node_rootfs(config(), version, "42_0", IP_ROOTFS)
+    assert not (site / "images" / "experiments-rootfs" / "42").exists()
+    start_stop.setup_node_rootfs(config(), version, start_stop.IDLE_ID, IP_IDLE)
+    assert (site / "images" / "experiments-rootfs" / "idle" / IP_IDLE / "upper").is_dir()
+
+
+def test_disk_mounted(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mount point of the disk of the OAR id"""
+    monkeypatch.undo()
+    mount_point = str(site / "images" / "experiments-rootfs" / "42")
+    monkeypatch.setattr(start_stop, "EXP_ROOTFS_DIR", str(site / "images" / "experiments-rootfs"))
+    monkeypatch.setattr(start_stop, "mount_count", lambda path: int(path == mount_point))
+    assert start_stop.disk_mounted("42_1")
+    assert not start_stop.disk_mounted("43_0")
+
+
+def test_user_image_kept_for_other_groups(boot: Path, fake_mounts: list[list[str]],
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two start groups boot the same user image: the stop of the first
+    keeps it (lower layer of the other), the stop of the last removes it"""
+    user_images = boot / "user-images"
+    monkeypatch.setattr(start_stop, "USER_IMAGES_DIR", str(user_images))
+    (boot / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.2.0\n")
+    image = user_images / "alice" / "42" / "debian-armhf" / USER_VERSION
+    (image / "root").mkdir(parents=True)
+    (image / ".complete").write_text("docker.io/alice/image:1 sha256:fedcba\n")
+    (image / ".base-version").write_text("1.2.0\n")
+    assert start_stop.start(str(image), "alice", "42_0", [IP_A8], config()) == 0
+    assert start_stop.start(str(image), "alice", "42_1", [IP_A8_2], config()) == 0
+    assert all(f"lowerdir={image}," in options for options in overlays(fake_mounts).values())
+    assert start_stop.stop("42_0", [IP_A8], config(), user="alice",
+                           image_path=str(image)) == 0
+    assert (image / ".complete").exists()
+    assert start_stop.stop("42_1", [IP_A8_2], config(), user="alice",
+                           image_path=str(image)) == 0
+    assert not image.exists()
+    assert not (user_images / "alice" / "42").exists()
