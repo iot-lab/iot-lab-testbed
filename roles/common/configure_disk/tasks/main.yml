@@ -9,6 +9,9 @@
   register: vg_check
   changed_when: false
   failed_when: false
+  # read only: in check mode a skipped command reports rc 0, the missing VG
+  # would then look present
+  check_mode: false
 
 - name: Set vg_exists fact
   ansible.builtin.set_fact:
