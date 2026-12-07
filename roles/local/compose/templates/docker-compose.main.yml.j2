@@ -1,8 +1,8 @@
 # Managed by Ansible - do not edit manually
 # Main server services of the local testbed (doc/LOCAL_TESTBED.md): the
-# services of roles/main/configure_docker without www, certbot and the
-# legacy testbed manager. Nothing listens on the host but the testbed
-# manager API on 127.0.0.1.
+# services of roles/main/configure_docker without certbot and the legacy
+# testbed manager, www on plain HTTP. Nothing listens on the host but the
+# testbed manager API and www (web portal), on 127.0.0.1.
 name: iotlab-main
 
 services:
@@ -92,6 +92,32 @@ services:
       driver: journald
       options:
         tag: testbed-manager
+    restart: always
+
+  # Web portal and REST API, plain HTTP
+  # (roles/local/www)
+  www:
+    image: fitiotlab/iot-lab-apache2:{{ www_version }}
+    container_name: www
+    volumes:
+      - {{ conf_root_path }}/apache2/conf-available/testbed-webportal.conf:/etc/apache2/conf-enabled/testbed-webportal.conf
+      - {{ conf_root_path }}/apache2/conf-available/security.conf:/etc/apache2/conf-available/security.conf
+      - {{ conf_root_path }}/apache2/mods-available/proxy.conf:/etc/apache2/mods-available/proxy.conf
+      - {{ conf_root_path }}/apache2/sites-available/000-default.conf:/etc/apache2/sites-available/000-default.conf
+      - {{ conf_root_path }}/apache2/sites-available/default-ssl.conf:/etc/apache2/sites-available/default-ssl.conf
+      - {{ data_root_path }}/www/testbed-webportal:/var/www/testbed-webportal
+    ports:
+      - 127.0.0.1:{{ local_www_port }}:80
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvwww }}
+    dns: {{ services.srvdns }}
+    depends_on:
+      - testbed-manager
+    logging:
+      driver: journald
+      options:
+        tag: apache2
     restart: always
 
   oar-postgres:

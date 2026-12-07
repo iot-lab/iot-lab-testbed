@@ -1,0 +1,3 @@
+---
+# Static Apache files shared with the www of the main hosts
+local_www_main_files: "{{ testbed_root }}/roles/main/configure_www/files"

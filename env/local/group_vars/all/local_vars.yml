@@ -68,6 +68,30 @@ local_site_command_image: fitiotlab/iot-lab-site-command:local
 # Port of the testbed manager API on 127.0.0.1 (IOTLAB_API_URL of the CLI)
 local_api_port: 8081
 
+# Web portal and API through Apache (www container), plain HTTP on
+# 127.0.0.1 only: http://localhost:<local_www_port>/testbed/
+local_www_port: 8080
+local_www_url: "http://localhost:{{ local_www_port }}"
+# Portal build (main/deploy_testbed_webportal, a node container run as the
+# user): missing (when no portal is deployed), always, or never
+local_webportal_build: missing
+# testbed-webportal Vue 3 (API of its own origin, session cookie): the
+# commit of dev/2026-12-07. Not pushed yet: set testbed_webportal_url to a
+# local clone in conf/local/local.yml
+testbed_webportal_version: 6f538e521032c826e710bc0195d1283002e6ce20
+# no build:local script: the dev mode (base /testbed/), the host of the
+# build (www_server, localhost) is only used by the websocket URLs
+testbed_webportal_build_mode: dev
+
+# Testbed manager behind the local www: the issuer of the tokens and the
+# portal URL on the local port, a session cookie without Secure (plain
+# HTTP; browsers accept a Secure cookie on http://localhost only, not on
+# another name, e.g. through an SSH tunnel). It stays HttpOnly and
+# SameSite=Strict.
+tm_jwt_issuer: "{{ local_www_url }}/api"
+tm_session_cookie_secure: false
+tm_web_url: "{{ local_www_url }}"
+
 # Default user of the testbed: the account running the playbook
 local_user_login: "{{ (local_user | default({})).login | default(lookup('ansible.builtin.env', 'USER')) }}"
 local_user_uid: "{{ (local_user | default({})).uid | default(lookup('ansible.builtin.pipe', 'id -u')) }}"

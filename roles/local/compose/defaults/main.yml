@@ -21,6 +21,7 @@ docker_dhcp_version: latest
 docker_tftp_version: latest
 docker_nfs_version: latest
 docker_cron_version: latest
+www_version: latest
 
 # Nodes network addresses: same as roles/site/host/configure_docker
 brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"

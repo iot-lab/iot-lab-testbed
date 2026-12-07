@@ -46,6 +46,18 @@
     - role: main/install_bind
       tags:
         - install_bind
+    - role: local/www
+      tags:
+        - www
+    # Web portal built in a node container (as the user), when missing by
+    # default (local_webportal_build: missing, always or never)
+    - role: main/deploy_testbed_webportal
+      when: >-
+        local_webportal_build == 'always'
+        or (local_webportal_build == 'missing' and not (local_webportal_index.stat.exists | default(false)))
+      tags:
+        - www
+        - webportal
     - role: local/compose
       tags:
         - compose

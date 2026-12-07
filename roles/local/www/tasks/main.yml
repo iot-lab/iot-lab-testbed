@@ -1,0 +1,57 @@
+---
+# Apache of the local testbed (www container of docker-compose.main.yml):
+# the web portal, the REST API and the websocket service on plain HTTP,
+# 127.0.0.1:{{ local_www_port }}. The portal files are built by
+# main/deploy_testbed_webportal (playbooks/local/setup.yml).
+- name: Create the Apache directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ conf_root_path }}/apache2/conf-available"
+    - "{{ conf_root_path }}/apache2/mods-available"
+    - "{{ conf_root_path }}/apache2/sites-available"
+    - "{{ data_root_path }}/www/testbed-webportal"
+
+- name: Deploy the Apache static files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ conf_root_path }}/apache2/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: "{{ local_www_main_files }}/testbed-webportal.conf"
+      dest: conf-available/testbed-webportal.conf
+    - src: "{{ local_www_main_files }}/apache2-proxy.conf"
+      dest: mods-available/proxy.conf
+    - src: security.conf
+      dest: conf-available/security.conf
+    - src: default-ssl.conf
+      dest: sites-available/default-ssl.conf
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Deploy the Apache vhost
+  ansible.builtin.template:
+    src: 000-default.conf.j2
+    dest: "{{ conf_root_path }}/apache2/sites-available/000-default.conf"
+    owner: root
+    group: root
+    mode: "0644"
+
+# The portal is built when missing (local_webportal_build), by
+# main/deploy_testbed_webportal after this role
+- name: Look for a deployed web portal
+  ansible.builtin.stat:
+    path: "{{ data_root_path }}/www/testbed-webportal/index.html"
+  register: local_webportal_index
+
+- name: Check the build mode of the web portal
+  ansible.builtin.assert:
+    that:
+      - local_webportal_build in ['missing', 'always', 'never']
+    fail_msg: "local_webportal_build is missing, always or never, not {{ local_webportal_build }}"

@@ -1,0 +1,22 @@
+# Managed by Ansible - do not edit manually
+# www of the local testbed (doc/LOCAL_TESTBED.md): plain HTTP, published on
+# 127.0.0.1:{{ local_www_port }} only. The web portal (/testbed, alias of
+# testbed-webportal.conf) and the REST API of the testbed manager (/api).
+<VirtualHost *:80>
+    ServerName {{ www_server }}
+
+    # the testbed manager checks the origin of the session writes against
+    # the host and the scheme of the request (X-Forwarded-Proto of this
+    # trusted proxy, FORWARDED_ALLOW_IPS)
+    <Location /api>
+        ProxyPreserveHost On
+        RequestHeader set X-Forwarded-Proto "http"
+    </Location>
+    ProxyPass /api http://testbed-manager:8081/api
+    ProxyPassReverse /api http://testbed-manager:8081/api
+
+    RedirectMatch ^/$ /testbed/
+
+    ErrorLog ${APACHE_LOG_DIR}/error.log
+    CustomLog ${APACHE_LOG_DIR}/access.log combined
+</VirtualHost>

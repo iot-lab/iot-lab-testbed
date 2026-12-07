@@ -2,8 +2,8 @@
 # Render the configuration files of the local testbed into a directory,
 # nothing applied to this machine (CI, .github/workflows/checks.yml): the
 # compose files, the node configuration (dhcpd, exports, /etc/hosts block,
-# power table) and the environment of the site manager, from a test
-# configuration.
+# power table), the environment of the site manager and the vhost of www,
+# from a test configuration.
 #
 #   export ANSIBLE_CONFIG=conf/local/ansible.cfg
 #   ansible-playbook playbooks/local/render.yml -e local_config_file=<local.yml> \
@@ -40,6 +40,8 @@
       when: false
     - role: local/ldap
       when: false
+    - role: local/www
+      when: false
   tasks:
     - name: Create the directories
       ansible.builtin.file:
@@ -50,6 +52,7 @@
         - oar/oar-server
         - ldap
         - testbed-manager/conf
+        - apache2/sites-available
 
     - name: Render the main server files
       ansible.builtin.template:
@@ -65,6 +68,8 @@
           dest: "{{ conf_root_path }}/oar/oar-server/server_epilogue"
         - src: local/ldap/templates/user.ldif.j2
           dest: "{{ conf_root_path }}/ldap/user.ldif"
+        - src: local/www/templates/000-default.conf.j2
+          dest: "{{ conf_root_path }}/apache2/sites-available/000-default.conf"
       loop_control:
         label: "{{ item.src }}"
 
