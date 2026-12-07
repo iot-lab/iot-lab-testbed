@@ -7,18 +7,20 @@ A small IoT-LAB on one Linux machine, between quick tests on a desk and
 tests on a full testbed: the services of the main server and of
 one site run in Docker on this machine, the nodes are on a switch
 connected to a dedicated Ethernet interface (USB adapter or second NIC).
-One user (you), no web portal, no SSH frontend, no VPN: the CLI talks to
-the REST API on `127.0.0.1`, and this machine reaches the nodes directly.
+One user (you), no SSH frontend, no VPN: the CLI talks to the REST API on
+`127.0.0.1`, the web portal is on `http://localhost:8080/testbed/`, and this
+machine reaches the nodes directly.
 
 What runs:
 
 | Services | Compose file |
 |---|---|
-| dns (bind), ldap, testbed-manager, oar-postgres, oar-server, oar-frontend, oar-api | `/iotlab/docker-compose.main.yml` (project `iotlab-main`) |
-| site-manager, site-command, dhcp, tftp, tftp-open-linux, nfs, cron | `/iotlab/docker-compose.site.yml` (project `iotlab-site`) |
+| dns (bind), ldap, testbed-manager, www (Apache: web portal, API), oar-postgres, oar-server, oar-frontend, oar-api | `/iotlab/docker-compose.main.yml` (project `iotlab-main`) |
+| site-manager, site-command, dhcp, tftp, tftp-open-linux, nfs, cron, websocket | `/iotlab/docker-compose.site.yml` (project `iotlab-site`) |
 
-Not here: www (web portal, Apache), certbot, the legacy testbed manager,
-the websocket, monitoring, the frontend (srvssh), the VPN.
+Not here: https and certbot, the legacy testbed manager (`/rest`), the
+cameras, the streaming of the measures, monitoring, the frontend (srvssh),
+the VPN.
 
 Everything (configuration, data, compose files) is under `iotlab_dir` of `conf/local/local.yml` (default `/iotlab`, files owned by root, 10 to 30 GB).
 Only the host side moves: the paths inside the containers and seen by the nodes stay
@@ -175,14 +177,17 @@ What the playbook changes on this machine:
   the bridge);
 - `/usr/local/sbin/iotlab-local-net` and the
   `iotlab-local-net.service` unit (at boot): the macvlan Docker network of
-  the services on the bridge (`iotlab_nodes`), IPv4 forwarding, two
-  `DOCKER-USER` rules (forward the nodes out, their replies in) and the NAT
-  of the nodes; nothing is flushed;
+  the services on the bridge (`iotlab_nodes`), IPv4 forwarding, three
+  `DOCKER-USER` rules (forward the nodes out, their replies in, the web
+  shell of the websocket service to the nodes) and the NAT of the nodes;
+  nothing is flushed;
 - the `nfs` and `nfsd` modules (`/etc/modules`);
 - a block of node names (and aliases) in `/etc/hosts`;
 - `/iotlab` (configuration, data, compose files);
 - the image `fitiotlab/iot-lab-site-command:local`, built from
-  `docker/site-command`.
+  `docker/site-command`;
+- the web portal, built in a `node` container as you, in
+  `/tmp/testbed-webportal` (removed after the build).
 
 Nothing else: no package installed, no hostname, DNS, NTP, firewall or
 disk configuration, no IoT-LAB admin key.
@@ -225,7 +230,8 @@ passwords.
 
 No vault: the environment `env/local` doesn't link the vault of the
 testbed (`secrets.yml`), and the playbook refuses to run if it does. The
-service passwords, the ssh key pairs (site manager, nodes, switch) and
+service passwords, the ssh key pairs (site manager, nodes, switch, web
+shell) and
 the sshd host keys of the gateways are generated on the first run in
 `~/.local/share/iotlab-local/secrets` (yours, mode 0700) and kept by the
 next runs.
@@ -271,7 +277,68 @@ domain `iotlab.internal`), short names in `/etc/hosts`.
 
 Logs: `journalctl -t site-manager`, `-t testbed-manager`, `-t dhcpd`,
 `-t nfsd`, `-t oar-server`, `-t bind`, `-t site-command`,
-`-t iotlab-node-power`, `-t iotlab-user-image`.
+`-t iotlab-node-power`, `-t iotlab-user-image`, `-t apache2`, `-t websocket`.
+
+## Web portal
+
+Open `http://localhost:8080/testbed/` (`http://localhost:8080/` redirects
+there) and log in with your login and the password of
+`~/.local/share/iotlab-local/secrets/user`, as the CLI.
+
+The `www` container (Apache) listens on `127.0.0.1:8080` only
+(`local_www_port`), plain HTTP:
+
+| Path | To |
+|---|---|
+| `/testbed` | the portal files, `/iotlab/data/www/testbed-webportal` |
+| `/api` | the testbed manager (the same API as the CLI on 8081) |
+| `/ws/local` | the websocket service of the site (serial, web shell, sniffer) |
+
+The portal is testbed-webportal Vue 3: it calls `/api` of its own origin
+with a session cookie (HttpOnly, SameSite=Strict) and manages your
+personal API tokens. Locally the cookie is not `Secure`
+(`tm_session_cookie_secure: false`): plain HTTP, and a browser keeps a
+Secure cookie on `http://localhost` only. The token issuer is
+`http://localhost:8080/api`. The testbed manager is `2.0.0-rc8` or later
+(sessions).
+
+What works (everything through `/api`): login, nodes and their state,
+experiments (submit with a firmware, details, stop), the account and its
+tokens.
+What doesn't yet: the serial terminal, the web shell and the sniffer
+panel. The portal builds their websocket URL as
+`wss://<host of the build>:443/ws/...`, and the local testbed has no
+https. The websocket service runs behind `/ws/local`; the portal needs a
+websocket URL taken from the page (a change of testbed-webportal). Not in the local
+testbed: signup and password reset mails (no mail server), the camera,
+the streaming of the measures.
+
+Build: `main/deploy_testbed_webportal`, in a `node` container (Docker for
+your account, a few minutes for `npm install`), when no portal is deployed
+(`local_webportal_build: missing`); `always` builds it again, `never`
+skips it:
+
+```bash
+ansible-playbook -K playbooks/local/setup.yml --tags webportal -e local_webportal_build=always
+```
+
+The version is `testbed_webportal_version` (default: the Vue 3 commit
+6f538e5 of testbed-webportal, a branch, a tag or a commit) of
+`testbed_webportal_url`. The Vue 3 portal is not published yet: until it
+is, clone testbed-webportal and set in `conf/local/local.yml`
+
+```yaml
+testbed_webportal_url: /path/to/testbed-webportal
+```
+
+or `local_webportal_build: never` (the setup stops on a failed build).
+The released versions (v1.5 and earlier) call `https://<host>/api` and
+don't work here.
+
+From another machine: an SSH tunnel keeps the name `localhost`
+(`ssh -L 8080:localhost:8080 <this machine>`, then
+`http://localhost:8080/testbed/` there). Never publish the port on another
+address: plain HTTP.
 
 ## Site commands
 
@@ -309,14 +376,14 @@ sudo docker compose -f /iotlab/docker-compose.site.yml pull --ignore-pull-failur
 ```
 
 then the playbook (`--tags compose`). The site-command image is rebuilt
-at each run.
+at each run, the web portal when asked (`-e local_webportal_build=always`).
 
 ## Addresses
 
 | Network | Addresses |
 |---|---|
-| Services (`iotlab_default`, bridge `br-iotlab-srv`) | `192.168.<servers_subnet>.0/24` (default 0): ldap .1, dns .2, OAR .3-.6, testbed manager .9, site manager .193, tftp .195, nfs .196, cron .197, site-command .198, this machine .254 |
-| Gateways (`iotlab_nodes`, macvlan on `br-iotlab-nodes`) | `172.16.<subnet>.0/21` (m3 +2, a8 +4, custom +6 on the third byte), services on `172.16.<subnet+7>`: dns .192, site manager .193, dhcp .194, tftp .195, nfs .196, site-command .197, this machine .254 |
+| Services (`iotlab_default`, bridge `br-iotlab-srv`) | `192.168.<servers_subnet>.0/24` (default 0): ldap .1, dns .2, OAR .3-.6, www .7, testbed manager .9, site manager .193, tftp .195, nfs .196, cron .197, site-command .198, websocket .199, this machine .254 |
+| Gateways (`iotlab_nodes`, macvlan on `br-iotlab-nodes`) | `172.16.<subnet>.0/21` (m3 +2, a8 +4, custom +6 on the third byte), services on `172.16.<subnet+7>`: dns .192, site manager .193, dhcp .194, tftp .195, nfs .196, site-command .197, websocket .198, this machine .254 |
 | Open nodes (behind a gateway, or without gateway in `node_custom`) | `10.0.<subnet>.0/21`, this machine `10.0.<subnet+7>.254` |
 | IPv6 (unique local) | `fdab:ad1e:1071:4800::/64`, per-node `/64` from `fdab:ad1e:1071:4801::` |
 
@@ -327,6 +394,14 @@ Docker network): `192.168.0.0/24` is the network of many home routers.
 To change them after a first run, stop the testbed first
 (`playbooks/local/stop.yml`: it removes its Docker networks), then run
 the setup playbook.
+
+Ports on `127.0.0.1` only: 8081 (REST API, CLI), 8080 (www: web portal,
+API, websocket).
+
+The websocket service reaches the open Linux nodes (10.0) through this
+machine, masqueraded by Docker: the key of the web shell on the nodes is
+accepted from its two addresses and from `10.0.<subnet+7>.254`
+(`release_experiment_shell_from` of `env/local`).
 
 The open A8 nodes get a route to their M3 prefix
 (`fdab:ad1e:1071:48xx::/64`) through the node, as on the sites (border
@@ -358,12 +433,17 @@ node, with the fix.
 | `Invalid nodes state` when submitting | same as above | `./iotlab-local check <node>` |
 | `HTTP Error 401` of the CLI | the environment of the local testbed is not loaded | `source ~/.local/share/iotlab-local/env` |
 | SD card I/O errors | card or reader | try another one: `./iotlab-local sdcard` verifies what it writes |
+| The setup stops on `Clone testbed-webportal repository` or `Checkout requested version` | the Vue 3 portal is not published | `testbed_webportal_url` to a local clone in `conf/local/local.yml` (Web portal) |
+| `http://localhost:8080/testbed/` answers 403 Forbidden | the portal is not built | `--tags webportal -e local_webportal_build=always`, or `./iotlab-local logs www` |
+| The portal login is accepted, then back to the login page | the session cookie is refused: the name of the page is not `localhost`, or an older testbed manager | open `http://localhost:8080/testbed/`; `tm_version` 2.0.0-rc8 or later |
 
 ## Not supported
 
 - User scripts (`iotlab-experiment script`) and the experiment firewall:
   no frontend.
-- Web portal.
+- Serial terminal, web shell and sniffer of the web portal (see Web
+  portal).
+- https.
 
 ## CI
 

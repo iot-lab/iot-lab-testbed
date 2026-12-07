@@ -51,6 +51,14 @@ power:
 #   uid: 1000
 #   ssh_public_key: ~/.ssh/id_ed25519.pub
 
+# Web portal, http://localhost:<local_www_port>/testbed/ (default 8080, on
+# 127.0.0.1 only). Built when missing (local_webportal_build: missing,
+# always or never) from testbed_webportal_url at testbed_webportal_version;
+# the Vue 3 portal is not published yet: a local clone of testbed-webportal
+# local_www_port: 8080
+# local_webportal_build: missing
+# testbed_webportal_url: /path/to/testbed-webportal
+
 # Released images (default: env/local/group_vars/all/local_vars.yml)
 # gateway_rootfs_tags:
 #   rpi4: 2.11.0-rc14
