@@ -22,6 +22,9 @@ streaming_conf_path: "{{ conf_root_path }}/streaming"
 streaming_data_path: "{{ data_root_path }}/streaming"
 # network of the main docker compose project (www, testbed-manager)
 streaming_network: "{{ iotlab_partition_name }}_iotlab"
+# Fixed address of the streaming proxy on that network, beside the
+# services.srv* addresses of the main compose file (srvstreaming)
+streaming_proxy_ipaddr: "{{ services.srvstreaming | default('192.168.0.23') }}"
 
 # Token shared by the proxy and the testbed manager: admin API of the
 # proxy (deletion of the data of deleted users), and the proxy

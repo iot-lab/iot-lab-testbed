@@ -40,7 +40,7 @@ services:
     restart: always
 
   # The only service on the iotlab network: www (Apache) and the testbed
-  # manager reach it, the database stays on the streaming network
+  # manager reach it (by name), the database stays on the streaming network
   streaming-proxy:
     container_name: streaming-proxy
     image: {{ streaming_proxy_image }}:{{ streaming_proxy_version }}
@@ -50,8 +50,13 @@ services:
       - vminsert
       - vmselect
     networks:
-      - streaming
-      - iotlab
+      streaming:
+      iotlab:
+        # a fixed address like the services of the main compose file: a
+        # dynamic one could take the address of a service stopped for a
+        # while (oar-server failed with "Address already in use" on
+        # iotdevmain, 2026-12-07)
+        ipv4_address: {{ streaming_proxy_ipaddr }}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
       interval: 30s

@@ -29,6 +29,7 @@ services:
   srvprometheus: 192.168.0.20
   srvcadvisor: 192.168.0.21
   srvnginx: 192.168.0.22
+  srvstreaming: 192.168.0.23
 lvm:
   lv_main_size: 100G
 

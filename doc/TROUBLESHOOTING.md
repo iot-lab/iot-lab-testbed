@@ -15,7 +15,7 @@ Address plan of a site (`S` = `N + 7`, `15` on `site1`):
 | gateways (`brnodes`) | `172.16.N.0/21` | `172.16.S.254` | DHCP `.194`, TFTP `.195`, NFS `.196` |
 | open nodes (`brnodes`) | `10.0.N.0/21` | `10.0.S.254` | TFTP (open Linux) `10.0.S.195` |
 | VPN (`tun0`, `vpn_network` of `roles/main/install_vpn`) | `10.8.0.0/24` | `10.8.0.x` | main server `10.8.0.1` |
-| main containers (`iotlab` bridge) | `192.168.0.0/24` | - | OAR server `.3`, testbed manager `.9` |
+| main containers (`iotlab` bridge) | `192.168.0.0/24` | - | OAR server `.3`, testbed manager `.9`, streaming proxy `.23` |
 
 ## Topics
 
@@ -30,3 +30,19 @@ Address plan of a site (`S` = `N + 7`, `15` on `site1`):
 | [Host health](troubleshooting/HOST.md) | Disk space, time and name resolution of the site host and the main server. |
 | [Logs](troubleshooting/LOGS.md) | Where each component logs, and how to follow an experiment. |
 | [User images](troubleshooting/USER_IMAGES.md) | Open Linux images of the users: follow an experiment with an image, why a node booted its default image, the image cache. |
+
+## Main host: "Address already in use" for a service container
+
+A service of the main compose file (oar-server, ldap, ...) fails to start with
+`failed to set up container networking: Address already in use`: another
+container on the `iotlab` network holds its fixed address. Every container
+of that network has a fixed address (the streaming proxy since
+`services.srvstreaming`, 192.168.0.23 by default); a leftover of an older
+deployment may not (`ingest-proxy`, the old name of the streaming proxy).
+Find the holder and free the address:
+
+```bash
+docker network inspect iotlab_iotlab -f '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{"\n"}}{{end}}' | sort -k2
+docker rm -f <leftover>      # or docker network disconnect iotlab_iotlab <holder>
+cd /iotlab && docker compose up -d <service>
+```
