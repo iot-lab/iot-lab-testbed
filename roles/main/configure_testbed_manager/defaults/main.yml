@@ -12,3 +12,10 @@ tm_jwt_key_id: "1"
 # and the scheme of the request is not known. No www container (local
 # testbed): only the loopback.
 tm_forwarded_allow_ips: "{{ (services | default({})).srvwww | default('127.0.0.1') }}"
+# Issuer of the tokens: the API on the public name of the web server
+tm_jwt_issuer: "https://{{ www_server }}/api"
+# Secure flag of the session cookie: the portal served over https (false on
+# the local testbed, plain HTTP on 127.0.0.1)
+tm_session_cookie_secure: true
+# Web portal URL used in the mails (registration, password reset)
+tm_web_url: "https://{{ www_server }}"
