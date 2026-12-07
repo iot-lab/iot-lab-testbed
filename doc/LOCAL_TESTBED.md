@@ -302,16 +302,13 @@ Secure cookie on `http://localhost` only. The token issuer is
 `http://localhost:8080/api`. The testbed manager is `2.0.0-rc8` or later
 (sessions).
 
-What works (everything through `/api`): login, nodes and their state,
-experiments (submit with a firmware, details, stop), the account and its
-tokens.
-What doesn't yet: the serial terminal, the web shell and the sniffer
-panel. The portal builds their websocket URL as
-`wss://<host of the build>:443/ws/...`, and the local testbed has no
-https. The websocket service runs behind `/ws/local`; the portal needs a
-websocket URL taken from the page (a change of testbed-webportal). Not in the local
-testbed: signup and password reset mails (no mail server), the camera,
-the streaming of the measures.
+Through `/api`: login, nodes and their state, experiments (submit with a
+firmware, details, stop), the account and its tokens. Through `/ws/local`
+(the portal opens `ws://localhost:8080/ws/local/...`, the origin of the
+page): the serial terminal, the web shell of the open Linux nodes and the
+sniffer panel (nodes with a control node). Not in the local testbed:
+signup and password reset mails (no mail server), the camera, the
+streaming of the measures.
 
 Build: `main/deploy_testbed_webportal`, in a `node` container (Docker for
 your account, a few minutes for `npm install`), when no portal is deployed
@@ -323,7 +320,7 @@ ansible-playbook -K playbooks/local/setup.yml --tags webportal -e local_webporta
 ```
 
 The version is `testbed_webportal_version` (default: the Vue 3 commit
-6f538e5 of testbed-webportal, a branch, a tag or a commit) of
+003c0a1 of testbed-webportal, a branch, a tag or a commit) of
 `testbed_webportal_url`. The Vue 3 portal is not published yet: until it
 is, clone testbed-webportal and set in `conf/local/local.yml`
 
@@ -441,8 +438,6 @@ node, with the fix.
 
 - User scripts (`iotlab-experiment script`) and the experiment firewall:
   no frontend.
-- Serial terminal, web shell and sniffer of the web portal (see Web
-  portal).
 - https.
 
 ## CI
