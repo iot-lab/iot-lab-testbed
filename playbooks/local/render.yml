@@ -2,8 +2,8 @@
 # Render the configuration files of the local testbed into a directory,
 # nothing applied to this machine (CI, .github/workflows/checks.yml): the
 # compose files, the node configuration (dhcpd, exports, /etc/hosts block,
-# power table), the environment of the site manager and the vhost of www,
-# from a test configuration.
+# power table), the environment of the site manager and of the websocket
+# service, and the vhost of www, from a test configuration.
 #
 #   export ANSIBLE_CONFIG=conf/local/ansible.cfg
 #   ansible-playbook playbooks/local/render.yml -e local_config_file=<local.yml> \
@@ -111,6 +111,7 @@
         - network
         - site-manager/conf
         - tftp
+        - websocket
 
     - name: Find docker (network script)
       ansible.builtin.command:
@@ -139,6 +140,8 @@
           dest: "{{ conf_root_path }}/nfs/hosts.allow"
         - src: site/host/configure_site_manager/templates/site-manager.env.j2
           dest: "{{ conf_root_path }}/site-manager/conf/site-manager.env"
+        - src: local/compose/templates/iotlab-api-credentials.env.j2
+          dest: "{{ conf_root_path }}/websocket/iotlab-api-credentials.env"
         - src: local/network/templates/iotlab-local-net.j2
           dest: "{{ conf_root_path }}/network/iotlab-local-net"
         - src: local/network/templates/iotlab-local-net.service.j2

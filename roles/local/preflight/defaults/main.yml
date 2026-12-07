@@ -52,5 +52,5 @@ local_poe_archis: >-
   {{ open_linux_rootfs_targets.values() | selectattr('gw_type', 'defined')
      | selectattr('gw_type', 'equalto', 'none') | map(attribute='archi') | list }}
 # Host part of the service addresses on 172.16.<nodes_subnet + 7>: dns,
-# site manager, dhcp, tftp, nfs, site-command, this machine
-local_reserved_host_ids: [192, 193, 194, 195, 196, 197, 254]
+# site manager, dhcp, tftp, nfs, site-command, websocket, this machine
+local_reserved_host_ids: [192, 193, 194, 195, 196, 197, 198, 254]

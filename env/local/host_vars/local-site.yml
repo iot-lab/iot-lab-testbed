@@ -26,6 +26,9 @@ services:
   srvtftp: "192.168.{{ local_servers_subnet }}.195"
   srvnfs: "192.168.{{ local_servers_subnet }}.196"
   srvcron: "192.168.{{ local_servers_subnet }}.197"
+  # websocket (serial, web shell and sniffer of the web portal); .198 is the
+  # site-command container
+  srvws: "192.168.{{ local_servers_subnet }}.199"
 
 # Node power (poe power mode) and user images: the site-command container
 configure_sm_host_power: "{{ local_site_command_ipaddr }}"
@@ -37,3 +40,9 @@ docker_nfs_version: trixie-3
 # FastAPI site manager with the no frontend mode, same version as the dev
 # sites
 docker_sm_version: 2.0.0-rc1
+
+# Web shell: the websocket service reaches the open Linux nodes of 10.0
+# through this machine, masqueraded by Docker (iotlab_default): its key is
+# also accepted from the address of this machine on that network
+release_experiment_shell_from: >-
+  {{ services.srvws }},172.16.{{ local_nodes_srv_subnet }}.198,10.0.{{ local_nodes_srv_subnet }}.254

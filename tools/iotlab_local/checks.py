@@ -17,9 +17,9 @@ STATE_DIR = Path.home() / ".local" / "share" / "iotlab-local"
 API_URL = "http://127.0.0.1:8081/api"
 NODES_BRIDGE = "br-iotlab-nodes"
 SERVICES = (
-    "dns", "ldap", "testbed-manager", "oar-postgres", "oar-server", "oar-api",
+    "dns", "ldap", "testbed-manager", "www", "oar-postgres", "oar-server", "oar-api",
     "oar-frontend", "site-manager", "site-command", "dhcp", "tftp",
-    "tftp-open-linux", "nfs", "cron",
+    "tftp-open-linux", "nfs", "cron", "websocket",
 )
 HOST_RE = re.compile(
     r"host (?P<name>\S+) \{hardware ethernet (?P<mac>[0-9a-fA-F:]+); "

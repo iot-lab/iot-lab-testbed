@@ -11,6 +11,10 @@
     msg: "{{ docker_compose_path }} is missing: run playbooks/local/setup.yml first"
   when: not local_compose_file.stat.exists
 
+- name: Configuration of the websocket service
+  ansible.builtin.include_tasks: websocket.yml
+  when: local_compose_kind == 'site'
+
 - name: Start the services
   community.docker.docker_compose_v2:
     project_src: "{{ docker_compose_path | dirname }}"

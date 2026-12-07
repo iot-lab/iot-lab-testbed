@@ -22,6 +22,7 @@ docker_tftp_version: latest
 docker_nfs_version: latest
 docker_cron_version: latest
 www_version: latest
+docker_websocket_version: "0.6.0"
 
 # Nodes network addresses: same as roles/site/host/configure_docker
 brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
@@ -31,6 +32,7 @@ brnodes_srvnfs_ipaddr: "172.16.{{ brnodes_srv_subnet }}.196"
 brnodes_a8_srvtftp_ipaddr: "10.0.{{ brnodes_srv_subnet }}.195"
 docker_brnodes_srveh_ipaddr: "172.16.{{ brnodes_srv_subnet }}.193"
 docker_brnodes_srvdhcp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.194"
+docker_brnodes_srvws_ipaddr: "172.16.{{ brnodes_srv_subnet }}.198"
 
 # Site manager container user and ssh home: same as
 # roles/site/host/configure_site_manager

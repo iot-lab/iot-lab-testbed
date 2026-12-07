@@ -1,3 +1,5 @@
 ---
 # Static Apache files shared with the www of the main hosts
 local_www_main_files: "{{ testbed_root }}/roles/main/configure_www/files"
+# Site host of the local testbed: its websocket service behind /ws/<site>
+local_www_site: "{{ groups['local_host'] | first }}"

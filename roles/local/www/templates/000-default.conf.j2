@@ -1,7 +1,11 @@
+{% set ws_site = hostvars[local_www_site].site_name %}
+{% set ws_addr = hostvars[local_www_site].services.srvws %}
 # Managed by Ansible - do not edit manually
 # www of the local testbed (doc/LOCAL_TESTBED.md): plain HTTP, published on
 # 127.0.0.1:{{ local_www_port }} only. The web portal (/testbed, alias of
-# testbed-webportal.conf) and the REST API of the testbed manager (/api).
+# testbed-webportal.conf), the REST API of the testbed manager (/api) and
+# the websocket service of the site (/ws/{{ ws_site }}: serial, web shell,
+# sniffer).
 <VirtualHost *:80>
     ServerName {{ www_server }}
 
@@ -14,6 +18,9 @@
     </Location>
     ProxyPass /api http://testbed-manager:8081/api
     ProxyPassReverse /api http://testbed-manager:8081/api
+
+    ProxyPass /ws/{{ ws_site }} ws://{{ ws_addr }}:8082/ws/{{ ws_site }}
+    ProxyPassReverse /ws/{{ ws_site }} ws://{{ ws_addr }}:8082/ws/{{ ws_site }}
 
     RedirectMatch ^/$ /testbed/
 

@@ -1,9 +1,8 @@
 # Managed by Ansible - do not edit manually
 # Site services of the local testbed (doc/LOCAL_TESTBED.md): the services of
-# roles/site/host/configure_docker without the websocket (no web portal),
-# and the site-command container (the site commands of the site host), on
-# the servers network of the main server (iotlab_default) and on the nodes
-# network (iotlab_nodes).
+# roles/site/host/configure_docker, and the site-command container (the site
+# commands of the site host), on the servers network of the main server
+# (iotlab_default) and on the nodes network (iotlab_nodes).
 name: iotlab-site
 
 services:
@@ -173,6 +172,37 @@ services:
       driver: journald
       options:
         tag: site-command
+    restart: always
+
+  # Serial, web shell and sniffer of the web portal, behind the www of the
+  # main server (/ws/{{ site_name }})
+  websocket:
+    image: fitiotlab/iot-lab-websocket:{{ docker_websocket_version }}
+    container_name: websocket
+    env_file:
+      - {{ conf_root_path }}/websocket/iotlab-api-credentials.env
+    environment:
+      - SHELL_KEY=/keys/shell_key
+      - SHELL_KNOWN_HOSTS=/keys/shell/known_hosts
+    volumes:
+      - {{ conf_root_path }}/websocket/shell_key:/keys/shell_key:ro
+      - {{ data_root_path }}/images/shell:/keys/shell:ro
+    # iotlab_default: default route of the container, to the open Linux
+    # nodes on 10.0 through this machine, masqueraded by Docker
+    # (release_experiment_shell_from of env/local)
+    networks:
+      iotlab_default:
+        ipv4_address: {{ services.srvws }}
+      iotlab_nodes:
+        ipv4_address: {{ docker_brnodes_srvws_ipaddr }}
+    dns: {{ hostvars[main_server]['services']['srvdns'] }}
+    # The serial links are opened on the bare node name taken from the
+    # websocket URL (custom-1): resolved in the zone of the site
+    dns_search: {{ site_name }}.{{ dns.domain }}
+    logging:
+      driver: journald
+      options:
+        tag: websocket
     restart: always
 
   cron:

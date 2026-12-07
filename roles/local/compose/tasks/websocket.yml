@@ -1,0 +1,37 @@
+---
+# Configuration of the websocket service of the site (serial, web shell and
+# sniffer of the web portal), as site/host/configure_docker
+- name: Create the websocket conf directory
+  ansible.builtin.file:
+    path: "{{ conf_root_path }}/websocket"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the API credentials of the websocket service
+  ansible.builtin.template:
+    src: iotlab-api-credentials.env.j2
+    dest: "{{ conf_root_path }}/websocket/iotlab-api-credentials.env"
+    owner: root
+    group: root
+    mode: "0640"
+
+# Web shell (doc/WEB_SHELL.md): the key of the service, and the directory of
+# the known_hosts of the experiment nodes written by start_stop_experiment
+- name: Deploy the key of the web shell
+  ansible.builtin.copy:
+    content: "{{ websocket_shell_private_key }}\n"
+    dest: "{{ conf_root_path }}/websocket/shell_key"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Create the known_hosts directory of the web shell
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/images/shell"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"

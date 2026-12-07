@@ -136,6 +136,10 @@ oar:
 ssh_sm_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_sm') }}"
 ssh_sm_public_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_sm.pub') }}"
 ssh_nodes_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_nodes') }}"
+# Web shell of the websocket service (doc/WEB_SHELL.md): its key, in the
+# authorized_keys of the open Linux nodes of the experiments
+websocket_shell_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_websocket') }}"
+websocket_shell_public_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/ssh_websocket.pub') }}"
 tm_jwt_private_key: "{{ lookup('ansible.builtin.file', local_secrets_dir ~ '/jwt_private_key.pem') }}"
 
 # Gateway images: the local keys only, never the IoT-LAB admin and servers

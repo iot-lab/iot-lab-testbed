@@ -30,8 +30,11 @@ fi
 # The FORWARD policy of Docker drops what it doesn't know: let the nodes
 # out, and their replies in (DOCKER-USER, the chain Docker keeps for that)
 if iptables -n -L DOCKER-USER >/dev/null 2>&1; then
+    # and the web shell of the websocket service (servers network) to the
+    # open Linux nodes (10.0, through this machine)
     for rule in "-i $BRIDGE -j ACCEPT" \
-                "-o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"; do
+                "-o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT" \
+                "-s {{ services.srvws }} -o $BRIDGE -p tcp --dport 22 -j ACCEPT"; do
         # shellcheck disable=SC2086
         if ! iptables -C DOCKER-USER $rule 2>/dev/null; then
             iptables -I DOCKER-USER $rule

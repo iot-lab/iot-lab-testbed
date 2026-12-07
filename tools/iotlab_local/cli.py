@@ -20,7 +20,7 @@ CONFIG = REPOSITORY / "conf" / "local" / "local.yml"
 ANSIBLE_CONFIG = REPOSITORY / "conf" / "local" / "ansible.cfg"
 CALLBACKS = Path(__file__).resolve().parent / "callbacks"
 # Syslog tag of the services whose name differs
-LOG_TAGS = {"dhcp": "dhcpd", "tftp": "tftpd", "nfs": "nfsd", "dns": "bind"}
+LOG_TAGS = {"dhcp": "dhcpd", "tftp": "tftpd", "nfs": "nfsd", "dns": "bind", "www": "apache2"}
 # Exit code of a command ended with Ctrl-C (128 + SIGINT)
 INTERRUPTED = 130
 

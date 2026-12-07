@@ -94,7 +94,7 @@ services:
         tag: testbed-manager
     restart: always
 
-  # Web portal and REST API, plain HTTP
+  # Web portal, REST API and websocket of the site, plain HTTP
   # (roles/local/www)
   www:
     image: fitiotlab/iot-lab-apache2:{{ www_version }}
