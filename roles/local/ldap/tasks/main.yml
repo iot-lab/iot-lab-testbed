@@ -39,21 +39,18 @@
     - quota.schema
     - openssh.schema
 
-# The service accounts of racine.ldif with the generated passwords, the
-# default user in the admin group
+# The service accounts of racine.ldif with the generated passwords. The
+# default user is not in the admin group: the web portal acts as this user
+# without login (roles/local/www); the admin account of the testbed is
+# webportal (OAR prologue and epilogue, websocket service)
 - name: Deploy initial LDIF
-  ansible.builtin.copy:
-    content: "{{ local_ldap_racine }}"
+  ansible.builtin.template:
+    src: "{{ local_ldap_templates }}/racine.ldif.j2"
     dest: "{{ conf_root_path }}/ldap/docker-entrypoint-initdb.d/racine.ldif"
     mode: "0600"
   vars:
-    local_ldap_racine: >-
-      {{ lookup('ansible.builtin.template', local_ldap_templates ~ '/racine.ldif.j2',
-                template_vars={
-                  'install_slapd_web_hash': ldap.web_passwd | ssha(local_ldap_salt),
-                  'install_slapd_webportal_hash': ldap.webportal_passwd | ssha(local_ldap_salt)})
-         | regex_replace('(cn: admin\ngidNumber: 3000\nmemberuid: webportal)',
-                         '\g<1>\nmemberuid: ' ~ local_user_login) }}
+    install_slapd_web_hash: "{{ ldap.web_passwd | ssha(local_ldap_salt) }}"
+    install_slapd_webportal_hash: "{{ ldap.webportal_passwd | ssha(local_ldap_salt) }}"
   no_log: true
 
 - name: Deploy the default user LDIF

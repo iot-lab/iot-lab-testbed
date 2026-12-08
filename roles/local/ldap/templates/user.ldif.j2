@@ -1,6 +1,6 @@
 # Managed by Ansible - do not edit manually
 # Default user of the local testbed: the account running the playbook (same
-# uid, so that the experiment results are its files), admin (racine.ldif)
+# uid, so that the experiment results are its files), not admin
 dn: uid={{ local_user_login }},{{ ldap.people_dn }}
 shadowExpire: -1
 description: Default user of the local testbed
