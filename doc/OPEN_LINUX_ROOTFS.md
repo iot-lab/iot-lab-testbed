@@ -65,7 +65,7 @@ Linux images of a site:
 
 | Role | Effect for the open Linux nodes |
 |---|---|
-| `rootfs_images_nodes` | `open_linux_rootfs_nodes`: open Linux nodes with a tag, their address, type, image platform |
+| `rootfs_images_nodes` | `open_linux_rootfs_nodes`: open Linux nodes with a tag, their address, type, image platform (`nodes.yml`); readiness of the switch types (`readiness.yml`, Image of an experiment) |
 | `deploy_rootfs_images` | pulls each selected image, unpacks a new version in `/iotlab/data/oci/open/<flavour>/<version>/` (version = 12 first characters of the image ID), copies its boot files to `/iotlab/data/tftpd/oci/open/<flavour>/<version>/`, points the tag links to the version |
 | `configure_dhcp` | `filename "<ip>/uImage"` for every open A8 node and `filename "<ip>/zImage"` for every open Raspberry Pi 3 node of a ready type (Image of an experiment), with or without a tag (their kernel in their TFTP link) |
 | `setup_nodes` | per node with a tag: `/iotlab/data/images/<ip>/rootfs -> /iotlab/oci/open/<flavour>/<tag>` (path in the nfs container), removed for the nodes without; per open A8 and Raspberry Pi 3 node of a ready type: `/iotlab/data/images/<ip>/boot.json` (Image of an experiment) and `/iotlab/data/tftpd/<ip>` created when missing, to the default of the node; the other types: `/iotlab/data/tftpd/<ip> -> oci/open/<flavour>/<tag>/<type>` |
@@ -352,13 +352,28 @@ The open A8 nodes (`node_a8`) and Raspberry Pi 3 nodes (`node_rpi3`)
 switch their boot per experiment: kernel and root filesystem come from the
 same Yocto build or image version, so that the modules match the kernel.
 
-A type switches on a site once it is ready (`rootfs_images_nodes`, read
-only, at every deployment): the nfs container exists with the
+A type switches on a site once it is ready (`rootfs_images_nodes`,
+`readiness.yml`, read only, at every deployment): the nfs container exists with the
 `/iotlab/tftpd` volume (a new site switches at its second deployment, once
 `restart_docker` created the container), and the effective default of every node of the type is
 on the site host (the Yocto build complete with its kernel and its
 unpacked `rootfs/`, or the deployed version with the kernel of the
-target, see Default image below). Then `setup_nodes` writes, for
+target, see Default image below).
+
+The readiness is computed on the images of the run: `rootfs_images_nodes`
+runs once per play as a dependency of its first role among
+`deploy_rootfs_images`, `configure_dhcp`, `configure_rpi_netboot`,
+`setup_nodes`, `configure_docker` and `configure_site_manager`, then
+`upload_yocto` (`open.yml`) and `deploy_rootfs_images` compute it again at
+their end (`readiness.yml`) when it already ran. `setup_host.yml` runs
+`configure_dhcp` after `download_yocto`, `upload_yocto` and
+`deploy_rootfs_images` (`playbooks/local/setup.yml`: the Yocto open
+images in its `pre_tasks`), so that a Yocto build uploaded or a tag
+deployed in the run makes its type ready for `configure_dhcp`,
+`setup_nodes`, `configure_docker` and `configure_site_manager` of that
+same run, not at the next one.
+
+Then `setup_nodes` writes, for
 every node of the type at once, the boot configuration
 `/iotlab/data/images/<ip>/boot.json`:
 
@@ -405,7 +420,10 @@ the deployment naming the reason, never a failure: no `boot.json`, DHCP
 with one), `"uImage"` for a Raspberry Pi 3, no remap rule in
 `tftp-open-linux` (the Raspberry Pi 3 load the shared `rpi3/` directory).
 A type already switched (a `boot.json` on the host) that is no longer
-ready fails the deployment, naming the nodes whose default is not on the
+ready fails the deployment (`check_switched.yml` of `rootfs_images_nodes`,
+at the start of `configure_dhcp`, `setup_nodes`, `configure_docker` and
+`configure_site_manager`, on the readiness of that time: not before the
+images of the run are on the host), naming the nodes whose default is not on the
 site with no `oci` fallback, or the missing nfs volume (a switched type
 whose Yocto default is gone but whose nodes have a deployed version stays
 switched, default `oci`, with the warning): going back silently would take the
