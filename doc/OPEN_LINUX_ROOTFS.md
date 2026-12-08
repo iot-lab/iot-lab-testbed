@@ -960,6 +960,13 @@ image it pulled), `start.py` and `stop.py` read the boot of each node from
 its `boot.json` (Image of an experiment). An older site manager passing the
 Yocto archive of its driver gets the default of each node.
 
+`LEGACY_YOCTO_ARCHIVES` (`configure_sm_legacy_yocto_archives`): the Yocto
+archive the site manager passes for the nodes of an archi without offers
+(a switch type not ready). Rendered for the switch types neither offered
+nor with a tag (`open_linux_rootfs_tags`) only, empty otherwise: the nodes
+of a type with a tag boot their deployed version, never an archive that
+may not be on the site.
+
 User images: see User images. The site manager doesn't pass one yet.
 
 ## User images
