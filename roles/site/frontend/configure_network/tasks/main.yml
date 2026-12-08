@@ -74,9 +74,17 @@
     cmd: cat /tmp/interfaces >> /etc/network/interfaces
   when: ipv6 is defined and ipv6_enabled | default(true) | bool and ipv6_configured.rc != 0
 
+# A frontend freshly cloned by install_frontend has the interface up with
+# its address but not in the state of ifupdown: ifup then fails with
+# "Address already assigned", the interface being up already.
 - name: Bring up primary interface
   ansible.builtin.command:
     cmd: ifup {{ network_iface }}
+  register: configure_network_ifup
+  changed_when: configure_network_ifup.rc == 0
+  failed_when:
+    - configure_network_ifup.rc != 0
+    - "'Address already assigned' not in configure_network_ifup.stderr"
 
 # Apply it live without an ifdown/ifup
 # cycle, which would risk dropping the SSH connection running this play.
