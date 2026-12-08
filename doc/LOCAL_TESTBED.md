@@ -8,8 +8,8 @@ tests on a full testbed: the services of the main server and of
 one site run in Docker on this machine, the nodes are on a switch
 connected to a dedicated Ethernet interface (USB adapter or second NIC).
 One user (you), no SSH frontend, no VPN: the CLI talks to the REST API on
-`127.0.0.1`, the web portal is on `http://localhost:8080/testbed/`, and this
-machine reaches the nodes directly.
+`127.0.0.1`, the web portal is on `http://localhost:8080/testbed/` (no
+login: you), and this machine reaches the nodes directly.
 
 What runs:
 
@@ -238,8 +238,8 @@ next runs.
 
 ## Default user
 
-Your login, uid and ssh public key, admin of the testbed. Its password is
-in `~/.local/share/iotlab-local/secrets/user`. The experiment results are
+Your login, uid and ssh public key, a plain user (not admin). Its password
+is in `~/.local/share/iotlab-local/secrets/user`. The experiment results are
 written in `/iotlab/data/users/<login>/.iot-lab/<exp_id>/` (a link to `.senslab`), owned by your
 uid.
 
@@ -251,6 +251,28 @@ users are lost):
 sudo docker compose -f /iotlab/docker-compose.main.yml stop ldap
 ansible-playbook -K playbooks/local/setup.yml -e ldap_reset=true --tags ldap,compose
 ```
+
+The admin account of the testbed is `webportal` (password in
+`secrets/ldap_webportal`): the OAR prologue and epilogue and the websocket
+service use it. The administration goes through the containers
+(`oarnodesetting` in oar-server, `./iotlab-local power`, the LDAP of the
+ldap container as `cn=Manager,dc=senslab,dc=info`, password in
+`secrets/ldap_admin`) or through the API on 8081 with that account, e.g.
+`curl -u "webportal:$(cat ~/.local/share/iotlab-local/secrets/ldap_webportal)"
+http://127.0.0.1:8081/api/experiments/total/all`.
+
+A testbed set up before (default user in the admin group of the LDAP, a
+portal with a login): remove your login from the admin group, without
+reset,
+
+```bash
+printf 'dn: cn=admin,ou=Group,dc=senslab,dc=info\nchangetype: modify\ndelete: memberUid\nmemberUid: %s\n' "$USER" |
+  sudo docker exec -i ldap ldapmodify -x -H ldap://localhost -D cn=Manager,dc=senslab,dc=info \
+    -w "$(cat ~/.local/share/iotlab-local/secrets/ldap_admin)"
+```
+
+(or the reset above), then build the portal again (`-e
+local_webportal_build=always`, Web portal).
 
 ## Using it
 
@@ -282,8 +304,24 @@ Logs: `journalctl -t site-manager`, `-t testbed-manager`, `-t dhcpd`,
 ## Web portal
 
 Open `http://localhost:8080/testbed/` (`http://localhost:8080/` redirects
-there) and log in with your login and the password of
+there): no login, you are the default user. Apache authenticates every
+request of `/api` as this user with the password of
 `~/.local/share/iotlab-local/secrets/user`, as the CLI.
+
+**Anything that can reach `127.0.0.1:8080` acts as you**: every account
+and process of this machine, and anyone it lets in (an SSH tunnel). It is
+meant for a single-user machine. On a shared machine, the other users get
+your experiments, nodes and tokens: don't run the local testbed there.
+
+The credentials are in `/iotlab/conf/apache2/iotlab-local/api-auth.conf`
+(`<iotlab_dir>/conf`, root, mode 0600, directory 0700), mounted in the
+`www` container and read by the Apache master process (root) at its
+start. The portal build holds no credential. Apache always replaces the
+`Authorization` header and drops the cookies of `/api` (a session of an
+older portal never takes over), and refuses a request of `/api` with a
+`Host` other than `localhost` or `127.0.0.1` (DNS rebinding), with the
+`Origin` of another page, or from another site (`Sec-Fetch-Site`): the
+pages of other sites open in your browser can't use the API as you.
 
 The `www` container (Apache) listens on `127.0.0.1:8080` only
 (`local_www_port`), plain HTTP:
@@ -294,15 +332,17 @@ The `www` container (Apache) listens on `127.0.0.1:8080` only
 | `/api` | the testbed manager (the same API as the CLI on 8081) |
 | `/ws/local` | the websocket service of the site (serial, web shell, sniffer) |
 
-The portal is testbed-webportal Vue 3: it calls `/api` of its own origin
-with a session cookie (HttpOnly, SameSite=Strict) and manages your
-personal API tokens. Locally the cookie is not `Secure`
-(`tm_session_cookie_secure: false`): plain HTTP, and a browser keeps a
-Secure cookie on `http://localhost` only. The token issuer is
-`http://localhost:8080/api`. The testbed manager is `2.0.0-rc8` or later
-(sessions).
+The portal is testbed-webportal Vue 3 built in its local mode (`npm run
+build:local`, `testbed_webportal_build_mode: local`): it reads your user
+from `/api/user` and shows "Local testbed API unreachable" (with a retry)
+instead of a login page when it can't. It has no login, signup, password
+reset, logout nor administration page, nor the password change and the
+account deletion of the account page. It keeps the experiments, the
+nodes, the monitoring profiles, the firmwares, the terminals and your
+personal API tokens. The token issuer is `http://localhost:8080/api`. The
+testbed manager is `2.0.0-rc8` or later.
 
-Through `/api`: login, nodes and their state, experiments (submit with a
+Through `/api`: nodes and their state, experiments (submit with a
 firmware, details, stop), the account and its tokens. Through `/ws/local`
 (the portal opens `ws://localhost:8080/ws/local/...`, the origin of the
 page): the serial terminal, the web shell of the open Linux nodes and the
@@ -320,7 +360,8 @@ ansible-playbook -K playbooks/local/setup.yml --tags webportal -e local_webporta
 ```
 
 The version is `testbed_webportal_version` (default: the Vue 3 commit
-003c0a1 of testbed-webportal, a branch, a tag or a commit) of
+7cb7e39 of testbed-webportal, with the local build mode; a branch, a tag
+or a commit) of
 `testbed_webportal_url`. The Vue 3 portal is not published yet: until it
 is, clone testbed-webportal and set in `conf/local/local.yml`
 
@@ -330,12 +371,32 @@ testbed_webportal_url: /path/to/testbed-webportal
 
 or `local_webportal_build: never` (the setup stops on a failed build).
 The released versions (v1.5 and earlier) call `https://<host>/api` and
-don't work here.
+don't work here, nor the versions without `build:local`.
+
+New password of the default user: change it through the API (any
+password of the policy: an upper case letter, three lower case ones, a
+digit, a special character), keep it in `secrets/user`, then redeploy the
+Apache configuration only (`--tags www` restarts `www`; the portal is not
+built again; the CLI credentials follow). The password change revokes your
+personal API tokens.
+
+```bash
+cd ~/.local/share/iotlab-local
+old=$(cat secrets/user); new="Iot-lab1-$(openssl rand -hex 12)"
+curl -fsS -u "$USER:$old" -X PUT -H 'Content-Type: application/json' \
+  -d "{\"old_password\": \"$old\", \"new_password\": \"$new\", \"confirm_new_password\": \"$new\"}" \
+  http://127.0.0.1:8081/api/user/password
+(umask 077 && printf '%s\n' "$new" > secrets/user)
+cd - && ansible-playbook -K playbooks/local/setup.yml --tags www
+```
+
+(`$USER`: your login, or `local_user.login` of `conf/local/local.yml`.)
 
 From another machine: an SSH tunnel keeps the name `localhost`
 (`ssh -L 8080:localhost:8080 <this machine>`, then
-`http://localhost:8080/testbed/` there). Never publish the port on another
-address: plain HTTP.
+`http://localhost:8080/testbed/` there); the tunnel gives your account to
+anything that reaches its local port. Never publish the port on another
+address: plain HTTP, and no login.
 
 ## Site commands
 
@@ -432,7 +493,10 @@ node, with the fix.
 | SD card I/O errors | card or reader | try another one: `./iotlab-local sdcard` verifies what it writes |
 | The setup stops on `Clone testbed-webportal repository` or `Checkout requested version` | the Vue 3 portal is not published | `testbed_webportal_url` to a local clone in `conf/local/local.yml` (Web portal) |
 | `http://localhost:8080/testbed/` answers 403 Forbidden | the portal is not built | `--tags webportal -e local_webportal_build=always`, or `./iotlab-local logs www` |
-| The portal login is accepted, then back to the login page | the session cookie is refused: the name of the page is not `localhost`, or an older testbed manager | open `http://localhost:8080/testbed/`; `tm_version` 2.0.0-rc8 or later |
+| The portal shows "Local testbed API unreachable", the API refused the local user (HTTP 401) | the Apache configuration doesn't hold the password of `secrets/user` | `ansible-playbook -K playbooks/local/setup.yml --tags www` |
+| The portal shows "Local testbed API unreachable", no answer or HTTP 502/503 | the testbed manager or the LDAP is down | `./iotlab-local check`, `./iotlab-local logs testbed-manager` |
+| The portal shows a login page | a portal built before the local mode | `--tags webportal -e local_webportal_build=always` |
+| `/api` answers 403 Forbidden in the browser | the page is not on `localhost` or `127.0.0.1`, or a page of another site calls it | open `http://localhost:8080/testbed/` |
 
 ## Not supported
 
