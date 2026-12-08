@@ -30,6 +30,11 @@
     mode: "0644"
   when: local_compose_kind == 'site'
 
+# Before the services up: the compose file of the site reads its env file
+- name: Configuration of the websocket service
+  ansible.builtin.include_tasks: websocket.yml
+  when: local_compose_kind == 'site'
+
 - name: Start the services
   community.docker.docker_compose_v2:
     project_src: "{{ docker_compose_path | dirname }}"
