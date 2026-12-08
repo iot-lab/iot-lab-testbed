@@ -463,3 +463,18 @@
     {{ result }}
   loop_control:
     label: "{{ item.0.distro }}/{{ item.1 }}"
+
+# Readiness of the open Linux switch types computed again with the images
+# of this run (rootfs_images_nodes, readiness.yml), for the roles after
+# this one in the play (configure_dhcp, setup_nodes, configure_docker,
+# configure_site_manager). Read only, also in check mode. Only when
+# rootfs_images_nodes already ran in this play: else it runs later, as a
+# dependency, and sees these images.
+- name: Compute the readiness of the open Linux switch types again
+  ansible.builtin.include_role:
+    name: site/host/rootfs_images_nodes
+    tasks_from: readiness.yml
+    apply:
+      tags:
+        - always
+  when: open_linux_rootfs_by_ip is defined

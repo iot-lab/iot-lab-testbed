@@ -1,4 +1,14 @@
 ---
+# A switched open Linux type no longer ready fails before its boot changes
+# (rootfs_images_nodes, check_switched.yml), on the readiness of now
+- name: Check that the switched open Linux types are still ready
+  ansible.builtin.include_role:
+    name: site/host/rootfs_images_nodes
+    tasks_from: check_switched.yml
+    apply:
+      tags:
+        - always
+
 - name: Deploy docker-compose.yml
   ansible.builtin.template:
     src: docker-compose.yml.j2

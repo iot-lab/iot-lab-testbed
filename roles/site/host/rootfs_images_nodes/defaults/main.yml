@@ -3,7 +3,7 @@
 brnodes_subnet: "{{ host.brnodes_subnet | default(host.brservers_subnet | int * 8) }}"
 
 # Readiness of the open A8 and Raspberry Pi 3 nodes to switch their boot per
-# experiment (tasks/main.yml): the nfs container must see the TFTP root
+# experiment (tasks/readiness.yml): the nfs container must see the TFTP root
 # (checked on the site testbeds; the local testbed recreates the container
 # with its compose file), the default image of the nodes on the site host
 rootfs_images_switch_nfs_container: nfs
