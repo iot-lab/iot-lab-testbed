@@ -2,12 +2,17 @@
 # Dependency of deploy_rootfs_images, configure_dhcp, configure_rpi_netboot,
 # setup_nodes, configure_docker and configure_site_manager: run once per
 # play, at the first of them, so that each of these roles run alone
-# (--tags) gets its facts.
+# (--tags) gets its facts. Tagged always: Ansible runs a dependency once
+# per play, and with --tags its tasks would be skipped at a first dependent
+# not selected (deploy_rootfs_images with --tags configure_dhcp), leaving
+# the facts undefined for the selected roles after it. All read only.
 #
 # nodes.yml: the gateways and open Linux nodes booting a root filesystem
 # image, from the inventory only.
 - name: List the nodes booting a root filesystem image
   ansible.builtin.import_tasks: nodes.yml
+  tags:
+    - always
 
 # readiness.yml: the open Linux switch types ready on the site host and the
 # images offered, from the images on the host (read only). Computed again
@@ -17,3 +22,5 @@
 # that write the boot of these types, on the readiness of their time.
 - name: Compute the readiness of the open Linux switch types
   ansible.builtin.import_tasks: readiness.yml
+  tags:
+    - always
