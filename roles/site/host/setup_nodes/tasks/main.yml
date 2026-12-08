@@ -341,8 +341,10 @@
 # start.py and stop.py (tools/start_stop_experiment): the image of each
 # experiment sets the kernel (TFTP link of the node) and the root
 # filesystem. Written for all the nodes of a type at once, once the type is
-# ready (rootfs_images_nodes: nfs volume, defaults on the site): a node
-# without it boots the Yocto archive of the site manager.
+# ready (rootfs_images_nodes: nfs volume, effective defaults on the site,
+# oci when the Yocto default is not): a node without it boots as before
+# the image choice (its deployed version, else the Yocto archive of the
+# site manager).
 - name: Write boot.json of the open Linux nodes switching their boot
   ansible.builtin.copy:
     content: "{{ item.switch.boot | to_json }}\n"

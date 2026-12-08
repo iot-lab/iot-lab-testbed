@@ -1272,6 +1272,28 @@ def test_start_oci_not_offered_falls_back(boot: Path, commands: list[list[str]])
     assert "a8-4: default image: oci not offered" in user_log(boot)
 
 
+@pytest.mark.parametrize("image", [
+    "default", "oci", "yocto:walnascar",
+    "/iotlab/images/open_a8_images/iotlab-image-open-a8-var-som-am35.tar.gz"])
+def test_start_oci_default_without_yocto(boot: Path, commands: list[list[str]],
+                                         image: str) -> None:
+    """A site without Yocto build for the A8 (rootfs_images_nodes falls
+    back to oci): the deployed version for every argument, a Yocto distro
+    of boot.json not uploaded falls back to it, stop resets the link to it"""
+    shutil.rmtree(boot / "images" / "yocto")
+    (boot / "images" / IP_A8 / "boot.json").write_text(
+        BOOT_CONFIG.replace('"default": "yocto:walnascar"', '"default": "oci"'))
+    assert start_stop.start(image, "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    version = boot / "oci" / "open" / "debian-armhf" / VERSION
+    assert list(overlays(commands).values()) == [overlay_of(boot, version, "42_0", IP_A8)]
+    assert not any(argv[0] == "tar" for argv in commands)
+    if image == "yocto:walnascar":
+        assert "a8-4: default image: yocto:walnascar not uploaded on the site" in user_log(boot)
+    assert start_stop.stop("42_0", [IP_A8], config(), user="alice") == 0
+    assert tftp_link(boot) == OCI_TFTP
+
+
 def test_start_default_not_bootable(boot: Path, commands: list[list[str]]) -> None:
     """The default can't boot either: the node is not set up, the start
     fails, the user log says so"""

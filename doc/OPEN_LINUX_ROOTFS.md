@@ -355,10 +355,10 @@ same Yocto build or image version, so that the modules match the kernel.
 A type switches on a site once it is ready (`rootfs_images_nodes`, read
 only, at every deployment): the nfs container exists with the
 `/iotlab/tftpd` volume (a new site switches at its second deployment, once
-`restart_docker` created the container), and the default of every node of the type is
+`restart_docker` created the container), and the effective default of every node of the type is
 on the site host (the Yocto build complete with its kernel and its
 unpacked `rootfs/`, or the deployed version with the kernel of the
-target). Then `setup_nodes` writes, for
+target, see Default image below). Then `setup_nodes` writes, for
 every node of the type at once, the boot configuration
 `/iotlab/data/images/<ip>/boot.json`:
 
@@ -374,6 +374,30 @@ every node of the type at once, the boot configuration
 - `yocto`: `yocto_open_site_distros[<type>]` of the site; `oci`: the node has a
   tag (its `rootfs` link)
 
+Default image: the configured default of a node is
+`node_properties.open_linux_default_image`, else
+`open_linux_default_images[<type>]`. Its effective default, the `default`
+of `boot.json` and of the offers of the site manager:
+
+1. the configured default when it is on the site host (`yocto:<distro>`:
+   the build uploaded by `upload_yocto`, complete, with its kernel and
+   its unpacked `rootfs/`; `oci`: the deployed version of its tag with the
+   kernel of the target);
+2. else `oci` when the node has a tag (`open_linux_rootfs_tags[<type>]` or
+   `node_properties.open_linux_rootfs_tag`) whose version is deployed with
+   the kernel of the target: the deployment warns, naming the type, the
+   nodes and the Yocto default not on the site. Once the build is
+   uploaded, the next deployment makes it the default again (`boot.json`;
+   the TFTP link of an idle node moves at the end of its next experiment);
+3. else the node is not resolved and its type not ready (below).
+
+A site that booted the IoT-LAB OCI image on its open A8 before the image
+choice (a tag, no Yocto build uploaded) thus switches with the default
+`oci`: the users never get a "site default" they can't name. The type
+default offered to the users (`open_linux_images_by_archi`) follows the
+same rule: `open_linux_default_images[<type>]` when its Yocto distro is on
+the site host, else `oci`.
+
 A type never switched on the host (no `boot.json` for any of its nodes)
 and not ready keeps the boot of before the image choice, with a warning of
 the deployment naming the reason, never a failure: no `boot.json`, DHCP
@@ -382,7 +406,9 @@ with one), `"uImage"` for a Raspberry Pi 3, no remap rule in
 `tftp-open-linux` (the Raspberry Pi 3 load the shared `rpi3/` directory).
 A type already switched (a `boot.json` on the host) that is no longer
 ready fails the deployment, naming the nodes whose default is not on the
-site or the missing nfs volume: going back silently would take the
+site with no `oci` fallback, or the missing nfs volume (a switched type
+whose Yocto default is gone but whose nodes have a deployed version stays
+switched, default `oci`, with the warning): going back silently would take the
 `boot.json` of nodes in experiments (their `stop.py` resets the TFTP link
 from it). Upload or deploy the default again, or change the default.
 

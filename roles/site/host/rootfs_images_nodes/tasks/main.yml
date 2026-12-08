@@ -223,7 +223,8 @@
 # <images>/<ip>/boot.json (setup_nodes), read by start.py: the target (boot
 # files directory of the Yocto builds and of the image versions), the
 # kernel, the default image of the node and its offers (Yocto distros of the
-# site for the target, oci when the node has a tag).
+# site for the target, oci when the node has a tag). The default here is
+# the configured one; the effective one is chosen once probed below.
 - name: Build the list of the open Linux nodes of the switch types
   ansible.builtin.set_fact:
     rootfs_images_switch_candidates: >-
@@ -280,10 +281,11 @@
     - rootfs_images_switch_candidates | length > 0
     - rootfs_images_switch_nfs_check | bool
 
-# The default of each node on the site host: the build of yocto:<distro>
-# (<yocto>/<distro>/<target> resolved, complete, with the kernel) or the
-# version of the tag of the node (<tftpd>/oci/open/<flavour>/<tag>, with the
-# kernel of the target). Prints the build or version name. Read only.
+# The configured default of each node on the site host: the build of
+# yocto:<distro> (<yocto>/<distro>/<target> resolved, complete, with the
+# kernel) or the version of the tag of the node
+# (<tftpd>/oci/open/<flavour>/<tag>, with the kernel of the target). Prints
+# the build or version name. Read only.
 - name: Resolve the default image of the open Linux nodes of the switch types
   ansible.builtin.command:
     argv: "{{ ['sh', '-ec', rootfs_images_switch_resolve_script, 'resolve'] + resolve_args }}"
@@ -305,11 +307,36 @@
   failed_when: false
   check_mode: false
 
-# A type switches when the nfs container sees the TFTP root and the default
-# of every node of the type is on the site: all its nodes at once (a node of
-# the type without boot.json would need the Yocto archive of the experiment,
-# the others an image choice). Not ready: no boot.json, the DHCP entry and
-# TFTP links of before the image choice.
+# Fallback of a configured Yocto default not on the site host (build not
+# uploaded, incomplete or without the kernel): the deployed version of the
+# tag of the node, when it has one (doc/OPEN_LINUX_ROOTFS.md, "Default
+# image"). Read only, also in check mode.
+- name: Resolve the deployed version of the switch nodes with a Yocto default and a tag
+  ansible.builtin.command:
+    argv: >-
+      {{ ['sh', '-ec', rootfs_images_switch_resolve_script, 'resolve',
+          rootfs_images_switch_tftp_dir ~ '/oci/open/' ~ open_linux_rootfs_by_ip[item.ip_addr].flavour
+          ~ '/' ~ open_linux_rootfs_by_ip[item.ip_addr].tag,
+          item.boot.target ~ '/' ~ item.boot.kernel, 'oci', item.boot.target] }}
+  register: rootfs_images_switch_oci_defaults
+  loop: "{{ rootfs_images_switch_candidates }}"
+  loop_control:
+    label: "{{ item.hostname }} oci"
+  when:
+    - item.boot.default.startswith('yocto:')
+    - item.boot.oci
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Effective default of each node: its configured default when on the site
+# host, else oci when its deployed version is (fallback, the configured
+# default comes back at the next deployment once uploaded), else none (not
+# resolved). A type switches when the nfs container sees the TFTP root and
+# the effective default of every node of the type is on the site: all its
+# nodes at once (a node of the type without boot.json would need the Yocto
+# archive of the experiment, the others an image choice). Not ready: no
+# boot.json, the DHCP entry and TFTP links of before the image choice.
 - name: Index the open Linux nodes switching their boot
   ansible.builtin.set_fact:
     rootfs_images_switch_nfs_ready: >-
@@ -319,9 +346,19 @@
                                                       | from_json | map(attribute='Destination') | list)) }}
     open_linux_switch_nodes: >-
       {%- set result = [] -%}
-      {%- for node, probe in rootfs_images_switch_candidates | zip(rootfs_images_switch_defaults.results) -%}
-        {%- set _ = result.append(node | combine({'resolved': probe.rc == 0,
-                                                  'build': probe.stdout if probe.rc == 0 else ''})) -%}
+      {%- for node, probe, oci_probe in rootfs_images_switch_candidates
+            | zip(rootfs_images_switch_defaults.results, rootfs_images_switch_oci_defaults.results) -%}
+        {%- if probe.rc == 0 -%}
+          {%- set _ = result.append(node | combine({'resolved': true, 'build': probe.stdout,
+                                                    'fallback': ''})) -%}
+        {%- elif oci_probe.rc | default(1) == 0 -%}
+          {%- set _ = result.append(node | combine({'boot': {'default': 'oci'}, 'resolved': true,
+                                                    'build': oci_probe.stdout,
+                                                    'fallback': node.boot.default}, recursive=true)) -%}
+        {%- else -%}
+          {%- set _ = result.append(node | combine({'resolved': false, 'build': '',
+                                                    'fallback': ''})) -%}
+        {%- endif -%}
       {%- endfor -%}
       {{ result }}
 
@@ -353,10 +390,12 @@
   when: rootfs_images_switch_candidates | length > 0
 
 # A switched type that is no longer ready (nfs container without the
-# volume, a default removed from the site) is not put back to the boot of
-# before the image choice: its nodes may be in experiments started with
-# their boot.json (stop.py resets their TFTP link from it). The run fails
-# with the reason; a type never switched on the host stays as it is.
+# volume, a default removed from the site with no oci fallback) is not put
+# back to the boot of before the image choice: its nodes may be in
+# experiments started with their boot.json (stop.py resets their TFTP link
+# from it). The run fails with the reason; a type never switched on the
+# host stays as it is. A switched type whose Yocto default is gone but
+# whose nodes have a deployed version stays switched, default oci.
 - name: Check that the switched types are still ready
   ansible.builtin.assert:
     that: demoted | length == 0
@@ -376,7 +415,8 @@
           {%- set reasons = [] if rootfs_images_switch_nfs_ready
                 else ['the nfs container has no ' ~ rootfs_images_switch_tftp_nfs_dir ~ ' volume'] -%}
           {%- for node in nodes | rejectattr('resolved') -%}
-            {%- set _ = reasons.append(node.hostname ~ ': ' ~ node.boot.default ~ ' not on the site') -%}
+            {%- set _ = reasons.append(node.hostname ~ ': ' ~ node.boot.default ~ ' not on the site'
+                  ~ (', no oci fallback (no tag or version not deployed)' if node.boot.default.startswith('yocto:') else '')) -%}
           {%- endfor -%}
           {%- set _ = result.append(target ~ ' (' ~ reasons | join(', ') ~ ')') -%}
         {%- endif -%}
@@ -397,7 +437,7 @@
       boot.json):
       {{ 'the nfs container has no ' ~ rootfs_images_switch_tftp_nfs_dir ~ ' volume or does not exist (recreate it in a window without experiments)'
          if not rootfs_images_switch_nfs_ready else
-         'default image not on the site (upload_yocto, deploy_rootfs_images) for '
+         'default image not on the site (upload_yocto, deploy_rootfs_images) and no oci fallback (tag deployed) for '
          ~ (open_linux_switch_nodes | selectattr('boot.target', 'equalto', item) | rejectattr('resolved')
             | map(attribute='hostname') | zip(open_linux_switch_nodes | selectattr('boot.target', 'equalto', item)
             | rejectattr('resolved') | map(attribute='boot.default')) | map('join', ' ') | join(', ')) }}
@@ -405,6 +445,24 @@
   loop: >-
     {{ open_linux_switch_nodes | map(attribute='boot.target') | unique
        | reject('in', open_linux_switch_ready_types) | list }}
+
+- name: Warn about the switch nodes booting oci by default instead of their Yocto default
+  ansible.builtin.debug:
+    msg: >-
+      The open {{ item }} nodes boot oci by default:
+      {{ fallback | map(attribute='hostname') | zip(fallback | map(attribute='fallback'))
+         | map('join', ' ') | join(', ') }} not on the site host
+      ({{ rootfs_images_switch_yocto_dir }}/<distro>/{{ item }} missing, incomplete or
+      without {{ open_linux_switch_targets[item].kernel }}: upload_yocto). It becomes the
+      default again at the next deployment once uploaded (doc/OPEN_LINUX_ROOTFS.md,
+      "Image of an experiment").
+  vars:
+    fallback: >-
+      {{ open_linux_switch_nodes | selectattr('boot.target', 'equalto', item)
+         | selectattr('fallback') | list }}
+  loop: >-
+    {{ open_linux_switch_nodes | selectattr('fallback') | map(attribute='boot.target')
+       | unique | select('in', open_linux_switch_ready_types) | list }}
 
 # Yocto distros of the ready switch types on the site host: each configured
 # distro (yocto_open_site_distros) resolved as a default is (complete
@@ -443,11 +501,13 @@
   when: item.rc != 0
 
 # Images offered per OAR archi on the site (the site manager): the ready
-# switch types (their type default, distros on the site host and tag; a
-# node override of its default or tag is not in it, start.py applies it),
-# and the other open
-# Linux types with nodes booting an image (oci only). A switch type not
-# ready is not in it: its nodes boot as before the image choice.
+# switch types (their effective type default, distros on the site host and
+# tag; a node override of its default or tag is not in it, start.py
+# applies it), and the other open Linux types with nodes booting an image
+# (oci only). The effective type default: open_linux_default_images[<type>]
+# when on the site host, else oci (its nodes fell back to their deployed
+# version, see above). A switch type not ready is not in it: its nodes boot
+# as before the image choice.
 - name: List the open Linux images offered per archi
   ansible.builtin.set_fact:
     open_linux_images_by_archi: >-
@@ -458,11 +518,15 @@
               'default': 'oci', 'yocto': [], 'oci': true}}) -%}
       {%- endfor -%}
       {%- for target in open_linux_switch_ready_types -%}
+        {%- set configured = open_linux_default_images[target] -%}
+        {%- set distros = rootfs_images_switch_distros.results | selectattr('rc', 'equalto', 0)
+                          | map(attribute='item') | selectattr('target', 'equalto', target)
+                          | map(attribute='distro') | list -%}
+        {%- set default = configured if not configured.startswith('yocto:') or configured[6:] in distros
+                          else 'oci' -%}
         {%- set _ = result.update({open_linux_switch_targets[target].archi: {
-              'default': open_linux_default_images[target],
-              'yocto': rootfs_images_switch_distros.results | selectattr('rc', 'equalto', 0)
-                       | map(attribute='item') | selectattr('target', 'equalto', target)
-                       | map(attribute='distro') | list,
-              'oci': (open_linux_rootfs_tags[target] | default('')) | string | length > 0}}) -%}
+              'default': default,
+              'yocto': distros,
+              'oci': default == 'oci' or (open_linux_rootfs_tags[target] | default('')) | string | length > 0}}) -%}
       {%- endfor -%}
       {{ result }}
