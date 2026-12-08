@@ -1,7 +1,8 @@
 ---
 # Apache of the local testbed (www container of docker-compose.main.yml):
 # the web portal, the REST API and the websocket service on plain HTTP,
-# 127.0.0.1:{{ local_www_port }}. The portal files are built by
+# 127.0.0.1:{{ local_www_port }}, /api authenticated as the local user. The
+# portal files are built without login (build:local) by
 # main/deploy_testbed_webportal (playbooks/local/setup.yml).
 - name: Create the Apache directories
   ansible.builtin.file:
@@ -42,6 +43,40 @@
     owner: root
     group: root
     mode: "0644"
+
+# The portal has no login: Apache sends the credentials of the local user
+# with every request of /api. Root only: the Apache master process reads
+# its configuration as root. A directory mount, so that the container sees
+# a new file.
+- name: Create the directory of the credentials of the local user
+  ansible.builtin.file:
+    path: "{{ local_www_auth_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy the credentials of the local user for /api
+  ansible.builtin.template:
+    src: api-auth.conf.j2
+    dest: "{{ local_www_auth_dir }}/api-auth.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  register: local_www_auth
+  no_log: true
+
+# A new password (doc/LOCAL_TESTBED.md): Apache reads it at its start;
+# nothing to restart before the first start of the services
+- name: Restart www for the new credentials of the local user
+  ansible.builtin.command:
+    cmd: docker restart www
+  register: local_www_restart
+  changed_when: local_www_restart.rc == 0
+  failed_when: >-
+    local_www_restart.rc != 0
+    and 'No such container' not in local_www_restart.stderr
+  when: local_www_auth is changed
 
 # The portal is built when missing (local_webportal_build), by
 # main/deploy_testbed_webportal after this role

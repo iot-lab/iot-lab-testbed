@@ -15,6 +15,8 @@ from .runner import Runner, run
 
 STATE_DIR = Path.home() / ".local" / "share" / "iotlab-local"
 API_URL = "http://127.0.0.1:8081/api"
+# The API through the www container: Apache authenticates it as the user
+PORTAL_API_URL = "http://127.0.0.1:8080/api"
 NODES_BRIDGE = "br-iotlab-nodes"
 SERVICES = (
     "dns", "ldap", "testbed-manager", "www", "oar-postgres", "oar-server", "oar-api",
@@ -98,11 +100,13 @@ def check_nodes_network(runner: Runner = run) -> Check:
     return Check("Nodes network", True)
 
 
-def http_status(url: str, login: str, password: str) -> int:
-    """HTTP status of a GET with these credentials, 0 without answer"""
+def http_status(url: str, login: Optional[str] = None, password: Optional[str] = None) -> int:
+    """HTTP status of a GET with these credentials (none without login), 0
+    without answer"""
     request = urllib.request.Request(url)
-    token = base64.b64encode(f"{login}:{password}".encode()).decode()
-    request.add_header("Authorization", f"Basic {token}")
+    if login is not None:
+        token = base64.b64encode(f"{login}:{password}".encode()).decode()
+        request.add_header("Authorization", f"Basic {token}")
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
             return int(response.status)
@@ -130,6 +134,23 @@ def check_login(state_dir: Path = STATE_DIR,
     return Check("Login", False, f"the REST API refuses {login} (HTTP {code})",
                  "./iotlab-local logs testbed-manager; "
                  "the LDAP account is reset by ./iotlab-local setup")
+
+
+def check_portal(status: Callable[[str], int] = http_status) -> Check:
+    """The API of the web portal, without credentials: Apache sends the ones
+    of the user"""
+    code = status(f"{PORTAL_API_URL}/user")
+    if code == 200:
+        return Check("Web portal", True, "http://localhost:8080/testbed/")
+    if code == 0:
+        return Check("Web portal", False, "www doesn't answer on 127.0.0.1:8080",
+                     "./iotlab-local logs www")
+    if code == 401:
+        return Check("Web portal", False,
+                     "Apache doesn't send the current password of the user",
+                     "ansible-playbook -K playbooks/local/setup.yml --tags www")
+    return Check("Web portal", False, f"the API answers HTTP {code} through www",
+                 "./iotlab-local logs www; ./iotlab-local logs testbed-manager")
 
 
 def list_nodes(runner: Runner = run) -> list[Node]:

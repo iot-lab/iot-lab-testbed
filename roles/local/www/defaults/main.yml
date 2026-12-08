@@ -3,3 +3,7 @@
 local_www_main_files: "{{ testbed_root }}/roles/main/configure_www/files"
 # Site host of the local testbed: its websocket service behind /ws/<site>
 local_www_site: "{{ groups['local_host'] | first }}"
+# Credentials of the local user sent by Apache with the requests of /api
+# (api-auth.conf), root only, mounted in the www container on
+# /etc/apache2/iotlab-local
+local_www_auth_dir: "{{ conf_root_path }}/apache2/iotlab-local"

@@ -3,18 +3,30 @@
 # Managed by Ansible - do not edit manually
 # www of the local testbed (doc/LOCAL_TESTBED.md): plain HTTP, published on
 # 127.0.0.1:{{ local_www_port }} only. The web portal (/testbed, alias of
-# testbed-webportal.conf), the REST API of the testbed manager (/api) and
-# the websocket service of the site (/ws/{{ ws_site }}: serial, web shell,
-# sniffer).
+# testbed-webportal.conf, built without login), the REST API of the testbed
+# manager (/api, as the local user) and the websocket service of the site
+# (/ws/{{ ws_site }}: serial, web shell, sniffer; the experiment token that
+# the portal gets from /api).
 <VirtualHost *:80>
     ServerName {{ www_server }}
 
-    # the testbed manager checks the origin of the session writes against
-    # the host and the scheme of the request (X-Forwarded-Proto of this
-    # trusted proxy, FORWARDED_ALLOW_IPS)
+    # /api is authenticated here as the local user ({{ local_www_auth_dir }}
+    # of the host, api-auth.conf, root only): the portal has no login, and
+    # anything that reaches this port acts as the user. So only the pages
+    # of this origin: a Host of this machine (no DNS rebinding), no Origin
+    # of another page (the API allows any origin without credentials, which
+    # these are), no request of another site, never the cookie of a portal
+    # session (the Authorization header decides).
     <Location /api>
         ProxyPreserveHost On
         RequestHeader set X-Forwarded-Proto "http"
+        <RequireAll>
+            Require expr "%{HTTP_HOST} =~ /^(localhost|127\.0\.0\.1)(:[0-9]+)?$/"
+            Require expr "-z %{HTTP:Origin} || %{HTTP:Origin} == 'http://%{HTTP_HOST}'"
+            Require expr "!(%{HTTP:Sec-Fetch-Site} in {'cross-site', 'same-site'})"
+        </RequireAll>
+        RequestHeader unset Cookie
+        Include /etc/apache2/iotlab-local/api-auth.conf
     </Location>
     ProxyPass /api http://testbed-manager:8081/api
     ProxyPassReverse /api http://testbed-manager:8081/api

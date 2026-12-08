@@ -94,8 +94,8 @@ services:
         tag: testbed-manager
     restart: always
 
-  # Web portal, REST API and websocket of the site, plain HTTP
-  # (roles/local/www)
+  # Web portal, REST API (as the local user) and websocket of the site,
+  # plain HTTP (roles/local/www)
   www:
     image: fitiotlab/iot-lab-apache2:{{ www_version }}
     container_name: www
@@ -105,6 +105,8 @@ services:
       - {{ conf_root_path }}/apache2/mods-available/proxy.conf:/etc/apache2/mods-available/proxy.conf
       - {{ conf_root_path }}/apache2/sites-available/000-default.conf:/etc/apache2/sites-available/000-default.conf
       - {{ conf_root_path }}/apache2/sites-available/default-ssl.conf:/etc/apache2/sites-available/default-ssl.conf
+      # credentials of the local user for /api, root only (roles/local/www)
+      - {{ conf_root_path }}/apache2/iotlab-local:/etc/apache2/iotlab-local:ro
       - {{ data_root_path }}/www/testbed-webportal:/var/www/testbed-webportal
     ports:
       - 127.0.0.1:{{ local_www_port }}:80

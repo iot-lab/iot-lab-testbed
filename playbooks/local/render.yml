@@ -3,7 +3,8 @@
 # nothing applied to this machine (CI, .github/workflows/checks.yml): the
 # compose files, the node configuration (dhcpd, exports, /etc/hosts block,
 # power table), the environment of the site manager and of the websocket
-# service, and the vhost of www, from a test configuration.
+# service, and the vhost of www and its credentials of the local user, from
+# a test configuration.
 #
 #   export ANSIBLE_CONFIG=conf/local/ansible.cfg
 #   ansible-playbook playbooks/local/render.yml -e local_config_file=<local.yml> \
@@ -53,6 +54,7 @@
         - ldap
         - testbed-manager/conf
         - apache2/sites-available
+        - apache2/iotlab-local
 
     - name: Render the main server files
       ansible.builtin.template:
@@ -72,6 +74,14 @@
           dest: "{{ conf_root_path }}/apache2/sites-available/000-default.conf"
       loop_control:
         label: "{{ item.src }}"
+
+    # The credentials of the local user that Apache sends with /api
+    - name: Render the credentials of the local user for /api
+      ansible.builtin.template:
+        src: "{{ testbed_root }}/roles/local/www/templates/api-auth.conf.j2"
+        dest: "{{ conf_root_path }}/apache2/iotlab-local/api-auth.conf"
+        mode: "0600"
+      no_log: true
 
     # The testbed manager environment of main/configure_testbed_manager
     - name: Environment file of the testbed manager

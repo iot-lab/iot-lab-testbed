@@ -112,6 +112,8 @@ def check_command(name: Optional[str], runner: Runner = run) -> int:
             return 1
     login = checks.check_login()
     print_check(login)
+    portal = checks.check_portal()
+    print_check(portal)
 
     nodes = checks.list_nodes(runner)
     selected = checks.select_nodes(nodes, name)
@@ -121,7 +123,7 @@ def check_command(name: Optional[str], runner: Runner = run) -> int:
     if not selected:
         return error("no node configured", "add your nodes to conf/local/local.yml, "
                      "then ./iotlab-local setup")
-    failed = not login.ok
+    failed = not (login.ok and portal.ok)
     for node in selected:
         print(f"{node.name} ({node.ip})")
         steps = checks.check_node(node, runner)

@@ -97,6 +97,22 @@ def test_login_no_credentials(tmp_path: Path) -> None:
     assert "setup" in checks.check_login(tmp_path).fix
 
 
+def test_portal() -> None:
+    urls: list[str] = []
+
+    def status(url: str) -> int:
+        urls.append(url)
+        return 200
+
+    assert checks.check_portal(status).ok
+    assert urls == ["http://127.0.0.1:8080/api/user"]
+    refused = checks.check_portal(lambda _: 401)
+    assert not refused.ok
+    assert "--tags www" in refused.fix
+    assert "doesn't answer" in checks.check_portal(lambda _: 0).detail
+    assert "HTTP 502" in checks.check_portal(lambda _: 502).detail
+
+
 def test_gateway_healthy() -> None:
     steps = checks.check_node(GATEWAY, Fake(healthy()))
     assert [step.name for step in steps] == [

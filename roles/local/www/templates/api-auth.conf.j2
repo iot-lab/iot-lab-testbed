@@ -1,0 +1,6 @@
+# Managed by Ansible - do not edit manually
+# Credentials of the local user (local_user_login, the password of
+# ~/.local/share/iotlab-local/secrets/user) sent by Apache with every
+# request of /api, whatever the browser sends (000-default.conf). Read by
+# the root Apache process at its start only: root, mode 0600.
+RequestHeader set Authorization "Basic {{ (local_user_login ~ ':' ~ local_user_password) | b64encode }}"
