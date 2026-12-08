@@ -32,7 +32,8 @@ doc/                        documentation (index below)
 
 The machine running Ansible needs Python 3.12 or later, git, rsync
 (`ansible.posix.synchronize`) and Docker (the web portal is built on it by
-`playbooks/main/deploy_testbed_webportal.yml`).
+`playbooks/main/deploy_testbed_webportal.yml`, the web site by
+`playbooks/main/deploy_www_site.yml`).
 
 Install Ansible in a virtualenv, with passlib (`password_hash()` of the KVM
 guests: the `crypt` module is gone from Python 3.13), then the collections of

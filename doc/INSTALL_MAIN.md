@@ -165,3 +165,51 @@ To log in and bootstrap the testbed, use the `webportal` account. Its
 password is `ldap.webportal_passwd` of the inventory (a `CHANGE_ME`
 placeholder in `env/example/group_vars/all/example_vars.yml`, in a vault in
 a real deployment).
+
+## Web site
+
+Apache serves the web site at `/` of `www_server` in one of two ways
+(`www_site_source`, role `configure_www`):
+
+- `proxy` (default): Apache proxies `/` to `www_site_proxy_url`
+  (`https://iot-lab.github.io/`, the site published on GitHub Pages).
+- `local`: Apache serves `/iotlab/data/www/site` (`/var/www/site` in the
+  `www` container), a build of the
+  [iot-lab-www](https://github.com/iot-lab/iot-lab.github.io) Jekyll site
+  copied by `playbooks/main/deploy_www_site.yml`: to test a version of the
+  site that is not published yet.
+
+The other paths do not change: `/testbed` (web portal), `/api`, `/rest`,
+`/legacy`, `/streaming`, `/ws`, `/camera`, `/yocto-images` and the
+`/.well-known` directory of certbot. A page of the site under one of these
+paths is hidden by them, as with the proxy (the `/testbed` page of the site).
+
+Switch a host to the local site, in its group variables:
+
+```yaml
+www_site_source: local
+www_site_url: https://github.com/iot-lab/iot-lab.github.io.git  # or a local path
+www_site_version: <branch, tag or commit>
+```
+
+Then apply the Apache configuration and the mount of the `www` container
+(`restart_docker` recreates the containers of the compose file), and build
+and deploy the site:
+
+```bash
+ansible-playbook playbooks/main/setup_host.yml -l main-host --tags configure_www,configure_docker,restart_docker
+ansible-playbook playbooks/main/deploy_www_site.yml -l main-host
+```
+
+`deploy_www_site.yml` clones `www_site_url` at `www_site_version` on the
+machine running Ansible, builds it with Jekyll in a Docker container
+(`www_site_build_image`, `bundle install` then
+`JEKYLL_ENV=production bundle exec jekyll build`, with `url` set to
+`https://<www_server>`, `www_site_jekyll_url`), and copies `_site/` to the
+host with rsync (files of a previous build removed). It refuses to run when
+`www_site_source` is not `local`. Run it again for a new version of the
+site; the Apache configuration does not change.
+
+Back to the proxy: remove `www_site_source` (or set it to `proxy`) and run
+the `setup_host.yml` command above again. `/iotlab/data/www/site` stays on
+the host, unused: remove it by hand.
