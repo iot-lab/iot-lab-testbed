@@ -1,4 +1,21 @@
 ---
+# Plain HTTP settings (session cookie without Secure, http issuer or web URL)
+# are for the local testbed only (127.0.0.1); elsewhere they would send the
+# session cookie over plain HTTP
+- name: Check the HTTP settings of the testbed manager
+  ansible.builtin.assert:
+    that:
+      - tm_session_cookie_secure | bool
+      - tm_jwt_issuer is match('https://')
+      - tm_web_url is match('https://')
+    fail_msg: >-
+      tm_session_cookie_secure false or an http:// tm_jwt_issuer / tm_web_url
+      ({{ tm_session_cookie_secure }}, {{ tm_jwt_issuer }}, {{ tm_web_url }}):
+      allowed on the local testbed only (local_testbed: true, env/local), not
+      on {{ inventory_hostname }}
+    quiet: true
+  when: not (local_testbed | default(false) | bool)
+
 - name: Create experiments directory
   ansible.builtin.file:
     path: "{{ data_root_path }}/testbed-manager/experiments"

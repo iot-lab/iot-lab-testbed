@@ -92,6 +92,9 @@ testbed_webportal_build_mode: local
 # (plain HTTP; browsers accept a Secure cookie on http://localhost only,
 # not on another name, e.g. through an SSH tunnel), HttpOnly and
 # SameSite=Strict.
+# Allows the plain HTTP settings below (checked by configure_testbed_manager:
+# refused on any other testbed)
+local_testbed: true
 tm_jwt_issuer: "{{ local_www_url }}/api"
 tm_session_cookie_secure: false
 tm_web_url: "{{ local_www_url }}"
