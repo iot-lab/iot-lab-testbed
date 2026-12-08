@@ -69,16 +69,30 @@
   hosts: local_host
   gather_facts: false
   become: true
-  roles:
-    - role: site/host/configure_dhcp
+  pre_tasks:
+    # Yocto open images of the open nodes (yocto:<distro>), from the
+    # downloads of download_yocto in yocto_local_dir, when there are some.
+    # Before the roles: the readiness of the open Linux switch types
+    # (rootfs_images_nodes, dependency of configure_dhcp, setup_nodes,
+    # configure_site_manager) sees them at the first run.
+    - name: Yocto open images per distro
+      ansible.builtin.import_role:
+        name: site/host/upload_yocto
+        tasks_from: open.yml
       tags:
-        - configure_dhcp
+        - yocto_open
+  roles:
     - role: site/host/configure_nfs
       tags:
         - configure_nfs
     - role: site/host/deploy_rootfs_images
       tags:
         - deploy_rootfs_images
+    # After the images of this play (pre_tasks, deploy_rootfs_images), like
+    # playbooks/site/setup_host.yml
+    - role: site/host/configure_dhcp
+      tags:
+        - configure_dhcp
     - role: site/host/configure_rpi_netboot
       tags:
         - configure_rpi_netboot
@@ -103,15 +117,6 @@
     - role: local/client
       tags:
         - always
-  tasks:
-    # Yocto open images of the open nodes (yocto:<distro>), from the
-    # downloads of download_yocto in yocto_local_dir, when there are some
-    - name: Yocto open images per distro
-      ansible.builtin.import_role:
-        name: site/host/upload_yocto
-        tasks_from: open.yml
-      tags:
-        - yocto_open
   post_tasks:
     - name: Idle root filesystems
       ansible.builtin.include_role:

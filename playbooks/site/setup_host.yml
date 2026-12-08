@@ -86,9 +86,6 @@
     - role: common/configure_log
       tags:
         - configure_log
-    - role: site/host/configure_dhcp
-      tags:
-        - configure_dhcp
     - role: site/host/configure_nfs
       tags:
         - configure_nfs
@@ -101,6 +98,13 @@
     - role: site/host/deploy_rootfs_images
       tags:
         - deploy_rootfs_images
+    # After the images of this run (download_yocto, upload_yocto,
+    # deploy_rootfs_images): it and the roles after it read the readiness
+    # of the open Linux switch types computed on them (rootfs_images_nodes,
+    # doc/OPEN_LINUX_ROOTFS.md, "Image of an experiment")
+    - role: site/host/configure_dhcp
+      tags:
+        - configure_dhcp
     - role: site/host/configure_rpi_netboot
       tags:
         - configure_rpi_netboot
