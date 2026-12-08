@@ -1,0 +1,11 @@
+---
+# Git URL or local path of the iot-lab-www repository (Jekyll site)
+www_site_url: https://github.com/iot-lab/iot-lab.github.io.git
+# Branch, tag or commit of the build
+www_site_version: master
+# url of the site in the build (canonical links, sitemap, feed, the wget
+# commands of the docs): replaces the url of _config.yml
+www_site_jekyll_url: "https://{{ www_server }}"
+# Image of the build (Ruby with the compilers of the native gems)
+www_site_build_image: ruby:3.3.8-bookworm
+www_site_local_dir: /tmp/iot-lab-www-site

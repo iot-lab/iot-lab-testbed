@@ -53,6 +53,15 @@
     state: directory
     mode: "0755"
 
+# Bind mounted in the www container: created before the container starts,
+# or Docker creates it (owned by root, empty)
+- name: Create the web site directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/www/site"
+    state: directory
+    mode: "0755"
+  when: www_site_source == 'local'
+
 - name: Remove existing preset firmwares directory
   ansible.builtin.file:
     path: "{{ data_root_path }}/testbed-manager/experiments/firmwares"

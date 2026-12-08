@@ -48,8 +48,19 @@ NameVirtualHost *:443
                 ProxyPass /testbed !
                 ProxyPass /.well-known/ !
                 Alias "/.well-known/" "/var/www/html/.well-known/"
-                ProxyPass / https://iot-lab.github.io/
-                ProxyPassReverse / https://iot-lab.github.io/
+{% if www_site_source == 'local' %}
+                # Web site built locally (playbooks/main/deploy_www_site.yml)
+                DocumentRoot /var/www/site
+                <Directory /var/www/site/>
+                        DirectoryIndex index.html
+                        Options FollowSymLinks
+                        AllowOverride None
+                        Require all granted
+                </Directory>
+{% else %}
+                ProxyPass / {{ www_site_proxy_url }}
+                ProxyPassReverse / {{ www_site_proxy_url }}
+{% endif %}
 		ErrorLog ${APACHE_LOG_DIR}/error.log
 		CustomLog ${APACHE_LOG_DIR}/access.log combined
                 Header always set Strict-Transport-Security "max-age=4838400; includeSubdomains;"

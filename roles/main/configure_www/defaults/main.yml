@@ -8,3 +8,12 @@ www_server: "{{ inventory_hostname | regex_replace('-host$', '') }}.{{ dns.domai
 # Public FQDN of the API vhost. Override per-host in group_vars,
 # e.g. api_server: api.example.org
 api_server: "api.{{ dns.domain }}"
+# Web site served at / of www_server:
+# - proxy: Apache proxies / to www_site_proxy_url (the site published on
+#   GitHub Pages)
+# - local: Apache serves {{ data_root_path }}/www/site (/var/www/site in
+#   the www container), built and copied by
+#   playbooks/main/deploy_www_site.yml (role main/deploy_www_site)
+# Also read by the roles main/configure_docker and main/deploy_www_site.
+www_site_source: proxy
+www_site_proxy_url: https://iot-lab.github.io/

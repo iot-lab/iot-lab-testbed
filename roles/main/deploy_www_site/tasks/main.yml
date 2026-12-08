@@ -1,0 +1,101 @@
+---
+# www_site_source: defined in main/configure_www/defaults/main.yml (proxy
+# by default), not loaded by this role
+- name: Check that the web site is served from the host
+  ansible.builtin.assert:
+    that:
+      - www_site_source | default('proxy') == 'local'
+    fail_msg: >-
+      www_site_source is '{{ www_site_source | default('proxy') }}': Apache
+      proxies the web site to {{ www_site_proxy_url | default('GitHub Pages') }}
+      and would not serve the built site. Set www_site_source: local in the
+      inventory and apply it first (setup_host.yml --tags
+      configure_www,configure_docker,restart_docker).
+    quiet: true
+
+- name: Remove local web site clone directory
+  ansible.builtin.file:
+    path: "{{ www_site_local_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+- name: Clone the web site repository
+  ansible.builtin.git:
+    repo: "{{ www_site_url }}"
+    dest: "{{ www_site_local_dir }}"
+    version: "{{ www_site_version }}"
+  delegate_to: localhost
+  become: false
+
+# Jekyll takes the last value of the configuration files; files starting
+# with _ are not copied to the output. An empty baseurl, as on GitHub
+# Pages: without it the github-pages gem looks for the GitHub repository
+# of the clone (its origin remote) and the build fails.
+- name: Set the url of the site for this host
+  ansible.builtin.copy:
+    content: |
+      url: {{ www_site_jekyll_url }}
+      baseurl: ""
+    dest: "{{ www_site_local_dir }}/_config.iotlab-deploy.yml"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+
+# Run as the local user: the gems go to vendor/bundle of the clone
+# (excluded by Jekyll), removed with it. bundle install keeps the versions
+# of Gemfile.lock when the site has one.
+- name: Build the web site with Jekyll in Docker
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --user
+      - "{{ lookup('pipe', 'id -u') }}:{{ lookup('pipe', 'id -g') }}"
+      - --volume
+      - "{{ www_site_local_dir }}:/srv/site"
+      - --workdir
+      - /srv/site
+      - -e
+      - HOME=/tmp
+      - -e
+      - BUNDLE_PATH=/srv/site/vendor/bundle
+      - -e
+      - JEKYLL_ENV=production
+      - "{{ www_site_build_image }}"
+      - /bin/bash
+      - -c
+      - >-
+        bundle install &&
+        bundle exec jekyll build --config _config.yml,_config.iotlab-deploy.yml
+  changed_when: true
+  delegate_to: localhost
+  become: false
+
+# The directory is bind mounted in the www container: it must stay the same
+# directory, rsync replaces its content only (--delete inside it)
+- name: Create the web site directory
+  ansible.builtin.file:
+    path: "{{ data_root_path }}/www/site"
+    state: directory
+    mode: "0755"
+
+- name: Deploy the built web site
+  ansible.posix.synchronize:
+    src: "{{ www_site_local_dir }}/_site/"
+    dest: "{{ data_root_path }}/www/site/"
+    mode: push
+    delete: true
+    owner: false
+    group: false
+    use_ssh_args: true
+    rsync_opts:
+      - "--chmod=D0755,F0644"
+
+- name: Remove local web site clone directory after deploy
+  ansible.builtin.file:
+    path: "{{ www_site_local_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false

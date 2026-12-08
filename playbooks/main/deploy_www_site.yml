@@ -1,0 +1,11 @@
+---
+# Build (locally, Jekyll via Docker) and deploy the web site to the main
+# server, served by Apache when www_site_source is local (role
+# main/configure_www). doc/INSTALL_MAIN.md, "Web site".
+#
+#   ansible-playbook playbooks/main/deploy_www_site.yml -l main-host
+#   ansible-playbook playbooks/main/deploy_www_site.yml -l main-host -e www_site_version=<commit>
+- hosts: main_host
+  gather_facts: false
+  roles:
+    - role: main/deploy_www_site

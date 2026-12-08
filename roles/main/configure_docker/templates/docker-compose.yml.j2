@@ -60,6 +60,9 @@ services:
       - {{ data_root_path }}/www/html:/var/www/html
       - {{ data_root_path }}/www/yocto-images:/var/www/images
       - {{ data_root_path }}/www/testbed-webportal:/var/www/testbed-webportal
+{% if www_site_source | default('proxy') == 'local' %}
+      - {{ data_root_path }}/www/site:/var/www/site
+{% endif %}
     networks:
       iotlab:
         ipv4_address: {{ services.srvwww }}
