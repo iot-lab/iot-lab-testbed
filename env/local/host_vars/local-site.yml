@@ -36,10 +36,13 @@ configure_sm_host_power: "{{ local_site_command_ipaddr }}"
 # DNS of the gateways: the dns container on the nodes network
 dhcp_dns_server: "{{ local_dns_nodes_ipaddr }}"
 
-docker_nfs_version: trixie-3
-# FastAPI site manager with the no frontend mode, same version as the dev
-# sites
-docker_sm_version: 2.0.0-rc1
+# nfs image with the tools of the experiment scripts (python3, python3-ldap,
+# mkfs.ext4, losetup: one disk per experiment) and the cleanup of the
+# leftover disks at its start; release_experiment refuses an older one
+docker_nfs_version: 1.1-rc1
+# FastAPI site manager with the no frontend mode, the image offers and the
+# user image size limit, same version as the dev sites
+docker_sm_version: 2.0.0-rc2
 
 # Web shell: the websocket service reaches the open Linux nodes of 10.0
 # through this machine, masqueraded by Docker (iotlab_default): its key is
