@@ -52,7 +52,8 @@ power:
 #   ssh_public_key: ~/.ssh/id_ed25519.pub
 
 # Web portal, http://localhost:<local_www_port>/testbed/ (default 8080, on
-# 127.0.0.1 only). Built when missing (local_webportal_build: missing,
+# 127.0.0.1 only), without login: anything that reaches the port acts as
+# the default user (doc/LOCAL_TESTBED.md, Web portal). Built when missing (local_webportal_build: missing,
 # always or never) from testbed_webportal_url at testbed_webportal_version;
 # the Vue 3 portal is not published yet: a local clone of testbed-webportal
 # local_www_port: 8080
