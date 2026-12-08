@@ -81,17 +81,37 @@
     state: directory
     mode: "0755"
 
-- name: Deploy the built web site
-  ansible.posix.synchronize:
-    src: "{{ www_site_local_dir }}/_site/"
-    dest: "{{ data_root_path }}/www/site/"
-    mode: push
-    delete: true
-    owner: false
-    group: false
-    use_ssh_args: true
-    rsync_opts:
-      - "--chmod=D0755,F0644"
+# An archive copied over the connection of Ansible (the ssh settings of the
+# inventory apply), unpacked on the host, then the content of the bind
+# mounted directory replaced (the directory itself stays)
+- name: Archive the built web site
+  ansible.builtin.command:
+    argv: [tar, -czf, "{{ www_site_local_dir }}/site.tar.gz", -C, "{{ www_site_local_dir }}/_site", .]
+  changed_when: true
+  delegate_to: localhost
+  become: false
+
+- name: Copy the web site archive
+  ansible.builtin.copy:
+    src: "{{ www_site_local_dir }}/site.tar.gz"
+    dest: "{{ data_root_path }}/www/site.tar.gz"
+    mode: "0600"
+
+- name: Replace the web site
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      site="{{ data_root_path }}/www/site"
+      new="{{ data_root_path }}/www/site.new"
+      rm -rf -- "${new:?}"
+      mkdir -p -- "$new"
+      tar -xzf "{{ data_root_path }}/www/site.tar.gz" -C "$new"
+      find "$new" -type d -exec chmod 0755 {} +
+      find "$new" -type f -exec chmod 0644 {} +
+      find "${site:?}" -mindepth 1 -delete
+      cp -a -- "$new/." "$site/"
+      rm -rf -- "${new:?}" "{{ data_root_path }}/www/site.tar.gz"
+  changed_when: true
 
 - name: Remove local web site clone directory after deploy
   ansible.builtin.file:
