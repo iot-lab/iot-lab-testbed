@@ -23,16 +23,16 @@
     opts: defaults,sync,noauto
   become: true
 
+# copy over the Ansible connection (its ssh config, the jump through the
+# site host): synchronize runs its own ssh, without the config of the
+# environment, and could not resolve the gateways (devstrasbourg,
+# 2026-12-09). A few files (about 7 MB). The other files of the card are
+# kept (synchronize deleted them): harmless, U-Boot reads config.txt and
+# boot.scr, both written here.
 - name: Upload the boot files of {{ rpi_boot_dirs[gw_detail] }}
-  ansible.posix.synchronize:
+  ansible.builtin.copy:
     src: "{{ rpi_boot_dirs[gw_detail] }}/"
-    dest: /media/card
-    mode: push
-    delete: true
-    archive: false
-    recursive: true
-    rsync_opts:
-      - "--no-motd"
+    dest: /media/card/
 
 - name: Copy boot.scr for {{ 'generic first stage' if rpi_gateway_generic_script | bool else gw_detail }}
   ansible.builtin.copy:
