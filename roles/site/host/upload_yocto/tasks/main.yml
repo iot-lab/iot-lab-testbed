@@ -271,7 +271,8 @@
     file_type: directory
     hidden: true
     recurse: true
-    depth: 3
+    # <build>/home/root/.ssh: the depth counts the level of the match
+    depth: 4
   loop: "{{ yocto_site_targets }}"
   loop_control:
     label: "{{ item.target }}"
