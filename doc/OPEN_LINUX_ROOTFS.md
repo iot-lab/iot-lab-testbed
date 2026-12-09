@@ -447,7 +447,8 @@ container), relative to the TFTP root:
 
 `start.py` sets it before the mounts, `stop.py` back to the default. A
 choice the node can't boot (not offered, not uploaded, not deployed) falls
-back to the default, with the reason in
+back to the default (an image of the user first to the IoT-LAB OCI image of
+the site, `oci`, when the node offers it), with the reason in
 `~/.iot-lab/<exp_id>/log/user-image.log`. `setup_nodes` creates the link
 only when it is missing (first deployment, `ln -s` without `-f`), to the
 default resolved again to its current build or version, never under a
@@ -1018,8 +1019,9 @@ In place, on the site:
   `pulled in <N>s` separates the download from the unpack.
 
   Exit status: 0 the path printed, 1 refused or failed, 2 usage, 3 too
-  large: the nodes boot the default image of the site (the image path of
-  the experiment without user image). Log: `journalctl -t
+  large: the nodes boot the IoT-LAB OCI image of the site (`oci`) when the
+  site offers it for their archi, else their default image (the site
+  manager passes `oci` or the default instead of the user image path). Log: `journalctl -t
   iotlab-user-image`.
 - Checks: registry in `install_user_image_registries` (`docker.io` by
   default), download size (`install_user_image_max_download_size`, 4 GiB,
@@ -1044,9 +1046,12 @@ In place, on the site:
   the lower layer of the overlay of the nodes, instead of their deployed
   version. Refused (error): image of another user or another experiment,
   incomplete image, node without a deployed version. An open A8 or
-  Raspberry Pi 3 node (`boot.json`) without a deployed version, or that
-  can't boot the image, boots its default, with the reason in the user
-  image log. Nodes of another flavour or base version than the image boot their
+  Raspberry Pi 3 node (`boot.json`) that can't boot the image boots the
+  IoT-LAB OCI image of the site (its deployed version, "IoT-LAB OCI image:
+  <reason>" in the user image log) when it offers `oci`, else its default
+  ("default image: <reason>"). A node without `boot.json` that can't boot
+  the image boots its deployed version, the OCI image of the site
+  ("IoT-LAB OCI image: <reason>"). Nodes of another flavour or base version than the image boot their
   deployed version (warning in `journalctl -t nfsd`). A node booting the image boots the
   kernel and initrd of its deployed version (TFTP): the modules of the
   image must match, and the restrictions of the experiments (UEFI nodes)
@@ -1080,10 +1085,14 @@ and iot-lab-site-manager):
    `USER_IMAGE_FLAVOURS` (`configure_sm_user_image_flavours`: every type of
    `open_linux_rootfs_targets`, A8, Raspberry Pi, Jetson);
 4. the nodes booting the image get its path for `start.py` and `stop.py`
-   (saved with the experiment); the others boot their default image: archi
-   without flavour, image too large (exit 3: "<node>: image <reference> too
-   large (<size>, at most <max>), default image used"), refused or failed
-   pull. The user finds why in `~/.iot-lab/<exp_id>/log/user-image.log`.
+   (saved with the experiment); the others boot the IoT-LAB OCI image of
+   the site (`oci`) when the site offers it for their archi, else their
+   default image: archi without flavour,
+   image too large (exit 3: "<node>: image <reference> too large (<size>,
+   at most <max>), IoT-LAB OCI image used", or "default image used"),
+   refused or failed pull, no site host, more than `MAX_IMAGES` images (the
+   OCI image of the site is deployed, never pulled: not counted). The user
+   finds why in `~/.iot-lab/<exp_id>/log/user-image.log`.
 
 Not done yet (plans in `/work/iot-lab/plans`):
 

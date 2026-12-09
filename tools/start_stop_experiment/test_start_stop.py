@@ -767,7 +767,8 @@ def test_start_user_image_default_image(site: Path, user_image: Path,
 
 def test_start_user_image_default_image_user_log(site: Path, user_image: Path,
                                                  commands: list[list[str]]) -> None:
-    """Why the default image is booted, in the user image log of the user"""
+    """Why the deployed version (the IoT-LAB OCI image of the site) is
+    booted, in the user image log of the user"""
     (site / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.3.0\n")
     conf = site / "images" / IP_ROOTFS / "conf"
     conf.mkdir(parents=True, exist_ok=True)
@@ -780,7 +781,7 @@ def test_start_user_image_default_image_user_log(site: Path, user_image: Path,
     assert start_stop.start(str(user_image), "alice", "42_0", [IP_ROOTFS], config()) == 0
     lines = (log_dir / "user-image.log").read_text().splitlines()
     assert lines[0] == "pulled by the site manager"
-    assert lines[1].endswith(" a8-12: default image: image built on base version 1.2.0, "
+    assert lines[1].endswith(" a8-12: IoT-LAB OCI image: image built on base version 1.2.0, "
                              "the node boots the kernel of base version 1.3.0")
 
 
@@ -1197,11 +1198,26 @@ def test_start_user_image_on_yocto_default_node(boot: Path, user_image: Path,
 
 def test_start_user_image_refused_falls_back(boot: Path, user_image: Path,
                                              commands: list[list[str]]) -> None:
-    """A user image of another base version: the default of the node"""
+    """A user image of another base version: the IoT-LAB OCI image of the
+    site (oci offered), not the default of the node (yocto:walnascar)"""
     (boot / "oci" / "open" / "debian-armhf" / VERSION / ".base-version").write_text("1.3.0\n")
     assert start_stop.start(str(user_image), "alice", "42_0", [IP_A8], config()) == 0
+    assert tftp_link(boot) == OCI_TFTP
+    version = boot / "oci" / "open" / "debian-armhf" / VERSION
+    assert list(overlays(commands).values()) == [overlay_of(boot, version, "42_0", IP_A8)]
+    assert "a8-4: IoT-LAB OCI image: image built on base version 1.2.0" in user_log(boot)
+    assert "default image" not in user_log(boot)
+
+
+def test_start_user_image_refused_oci_not_bootable(boot: Path, user_image: Path,
+                                                   commands: list[list[str]]) -> None:
+    """The user image and the IoT-LAB OCI image can't boot (kernel not
+    deployed): the default of the node, the user log says both reasons"""
+    shutil.rmtree(boot / "tftpd" / "oci")
+    assert start_stop.start(str(user_image), "alice", "42_0", [IP_A8], config()) == 0
     assert tftp_link(boot) == yocto_tftp("walnascar")
-    assert "a8-4: default image: image built on base version 1.2.0" in user_log(boot)
+    assert ("a8-4: default image: oci: kernel not deployed; "
+            "IoT-LAB OCI image: oci: kernel not deployed") in user_log(boot)
 
 
 def test_start_yocto_not_offered_falls_back(boot: Path, commands: list[list[str]]) -> None:

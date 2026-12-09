@@ -1643,7 +1643,9 @@ def node_user_log(user: str, exp_id: str, ip_addr: str, message: str) -> None:
 def node_boot(user: str, exp_id: str, ip_addr: str, choice: Choice,
               boot_config: dict, reason: Optional[str] = None) -> Optional[NodeBoot]:
     """The choice, or the default of the node with the reason in the user
-    image log. reason: why the choice can't boot, known beforehand (invalid
+    image log. An image of the user that can't boot falls back to the
+    IoT-LAB OCI image of the site (oci) when the node offers it, before the
+    default. reason: why the choice can't boot, known beforehand (invalid
     image argument, build removed during the start), the choice is then not
     resolved. None when the default can't boot either ("not set up" in the
     user image log)."""
@@ -1652,6 +1654,16 @@ def node_boot(user: str, exp_id: str, ip_addr: str, choice: Choice,
             return resolve_boot(ip_addr, choice, boot_config)
         except ValueError as err:
             reason = str(err)
+    if reason is not None and choice.kind == "user":
+        try:
+            boot = resolve_boot(ip_addr, Choice("oci", ""), boot_config)
+        except ValueError as err:
+            reason = f"{reason}; IoT-LAB OCI image: {err}"
+        else:
+            LOGGER.warning("%s: %s not booted, IoT-LAB OCI image: %s", ip_addr,
+                           choice.value, reason)
+            node_user_log(user, exp_id, ip_addr, f"IoT-LAB OCI image: {reason}")
+            return boot
     try:
         boot = resolve_boot(ip_addr, Choice("default", ""), boot_config)
     except ValueError as err:
@@ -1877,7 +1889,8 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
     if user_dir is not None:
         # the open Linux nodes boot root filesystem images: a node without a
         # deployed version is not set up; a node that can't boot the image
-        # of the user boots its deployed version (default image)
+        # of the user boots its deployed version (the IoT-LAB OCI image of
+        # the site, its default)
         for ip_addr, version_dir in list(versions.items()):
             if version_dir is None:
                 LOGGER.error("%s: no root filesystem image deployed, user image %s "
@@ -1887,10 +1900,10 @@ def start(image_path: str, user: str, exp_id: str, ip_addrs: list[str],
                 continue
             reason = guarded_error(lambda: check_user_image(user_dir, version_dir))
             if reason:
-                LOGGER.warning("%s: user image %s not used, default image: %s",
+                LOGGER.warning("%s: user image %s not used, IoT-LAB OCI image: %s",
                                ip_addr, user_dir, reason)
                 # the user sees why, as for a refused pull (site manager)
-                node_user_log(user, exp_id, ip_addr, f"default image: {reason}")
+                node_user_log(user, exp_id, ip_addr, f"IoT-LAB OCI image: {reason}")
             else:
                 versions[ip_addr] = user_dir
     legacy_tree = yocto_tree_dir(exp_id)
