@@ -76,6 +76,8 @@
     type: rsa
     comment: oar
     mode: "0600"
+    # an existing key is kept: the OAR nodes of the sites trust it
+    regenerate: never
   when: ssh_oar_private_key is not defined
 
 - name: Derive OAR public key from the private key

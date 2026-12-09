@@ -7,11 +7,17 @@
         owner: root
         group: root
         mode: "0700"
+    # Never replaced once there: the frontend (install_frontend), the
+    # node images (servers_authorized_keys) and the gateways trust it. The
+    # default regenerate (partial_idempotence) replaced the 3072 and 4096
+    # bit keys of devstrasbourg and devsaclay by 2048 bit ones (2026-12-08),
+    # locking the host out of its frontend.
     - name: Generate root SSH key
       community.crypto.openssh_keypair:
         path: /root/.ssh/id_rsa
         type: rsa
         size: 2048
+        regenerate: never
         owner: root
         group: root
         mode: "0600"
