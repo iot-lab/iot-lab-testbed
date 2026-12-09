@@ -28,6 +28,8 @@
       delegate_to: localhost
       become: false
       changed_when: false
+      # read only: skipped in --check, the check below failed on an empty list
+      check_mode: false
       when: rootfs_images_jlink_src is file
 
     - name: Check the J-Link archive
