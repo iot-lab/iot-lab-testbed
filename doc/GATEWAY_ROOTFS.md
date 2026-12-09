@@ -448,11 +448,16 @@ curl -s http://<ip>:8080/status
 
 ## Limitations and open points
 
-- The boot chains are not validated on hardware yet. Check on a test gateway
-  of each type before a site: the Raspberry Pi kernel configuration (NFS
-  root, overlayfs module, Ethernet driver built in), `${fdtfile}` set by
-  the U-Boot of the SD cards, the serial console, and the A8 kernel with
-  `CONFIG_OVERLAY_FS=y`.
+- Validated on hardware: the Raspberry Pi 4 gateways of devsaclay and the
+  Raspberry Pi 2B and 3B+ gateways of devstrasbourg boot the image
+  (`2.13.0`, 2026-12-09), the A8 gateways of devstrasbourg too. The Raspberry
+  Pi 2 and 3 need the generic first stage on their SD card first
+  (`update_uboot_rpi.yml`, above): with the Yocto script of their model, or
+  a TFTP directory without second stage, U-Boot resets in a loop. Not tried
+  yet: the Raspberry Pi 5 gateways.
+- A change of a deployed version (the authorized keys of root, kept up to
+  date by `deploy_rootfs_images`) reaches a gateway at its next reboot: the
+  RAM overlay does not reliably show a change of the NFS root below it.
 - The open A8 and Raspberry Pi 3 nodes (`node_a8`, `node_rpi3`) are not
   concerned: they choose their image per experiment, Yocto or root
   filesystem image ([OPEN_LINUX_ROOTFS.md](OPEN_LINUX_ROOTFS.md), Image of
