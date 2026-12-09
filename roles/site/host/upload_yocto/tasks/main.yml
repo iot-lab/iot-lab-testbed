@@ -259,6 +259,36 @@
     label: "{{ item.item.target }}"
   when: item.files | length > 0
 
+# The authorized keys of root in every build already unpacked, at each run:
+# the task above only writes the build uploaded now, and a new admin key or
+# a new root key of a site host (servers_authorized_keys) must reach the
+# gateways booted on an older build. Only this file of a build changes; the
+# gateways read it at each login. Read only find, also in check mode.
+- name: Find the root ssh directories of the unpacked gateway builds
+  ansible.builtin.find:
+    paths: "{{ yocto_data_images_dir }}/{{ item.gw_images_all }}"
+    patterns: ".ssh"
+    file_type: directory
+    hidden: true
+    recurse: true
+    depth: 3
+  loop: "{{ yocto_site_targets }}"
+  loop_control:
+    label: "{{ item.target }}"
+  register: yocto_gw_ssh_dirs
+  check_mode: false
+
+- name: Keep the authorized keys of root in the unpacked gateway builds
+  ansible.builtin.copy:
+    content: |
+      {{ lookup('file', shared_files + '/admin_authorized_keys') }}
+      {{ lookup('file', upload_yocto_site_keys_dir + '/servers_authorized_keys') }}
+    dest: "{{ item }}/authorized_keys"
+    mode: "0600"
+  loop: >-
+    {{ yocto_gw_ssh_dirs.results | map(attribute='files') | flatten
+       | map(attribute='path') | select('search', '/home/root/[.]ssh$') | list }}
+
 - name: Copy sshd host keys archive to remote
   ansible.builtin.copy:
     src: "{{ upload_yocto_site_keys_dir }}/sshd_gateway_keys.tar.gz.vault"

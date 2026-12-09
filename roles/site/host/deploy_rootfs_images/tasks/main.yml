@@ -81,6 +81,32 @@
         - /tmp/rootfs_images_sshd_keys.tar.gz
         - /tmp/rootfs_images_sshd_keys
 
+# The authorized keys of root in every gateway version already deployed, at
+# each run: the site layer only goes into a version when it is unpacked,
+# and a new admin key or a new root key of a site host
+# (servers_authorized_keys) must reach the gateways booted on an older
+# version. Only this file of a complete version changes; the gateways read
+# it at each login. Read only find, also in check mode.
+- name: Find the gateway versions deployed
+  ansible.builtin.find:
+    paths: "{{ rootfs_images_kinds.gateway.dir }}"
+    patterns: ".complete"
+    file_type: file
+    hidden: true
+    recurse: true
+    depth: 3
+  register: rootfs_images_gw_versions
+  check_mode: false
+
+- name: Keep the authorized keys of root in the gateway versions
+  ansible.builtin.copy:
+    content: "{{ rootfs_images_root_authorized_keys }}"
+    dest: "{{ item }}/root/.ssh/authorized_keys"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ rootfs_images_gw_versions.files | map(attribute='path') | map('dirname') | list }}"
+
 - name: Remove the versions not used anymore
   ansible.builtin.include_tasks: cleanup.yml
   when: rootfs_images_cleanup | bool
