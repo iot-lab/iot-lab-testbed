@@ -78,6 +78,8 @@
       "ip -br link | awk '{print $1}'"
   register: srvssh_ifaces_raw
   changed_when: false
+  # read only: without it --check showed the default interface (eth1)
+  check_mode: false
   when:
     - configure_sm_frontend_iface_override is not defined
     - guest.srvssh | default('') | length > 0
