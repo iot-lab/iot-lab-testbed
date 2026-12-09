@@ -417,6 +417,28 @@
   become: false
   changed_when: true
 
+# Raspberry Pi 2/3/4 targets of the site with a TFTP directory on the host:
+# every one, not only those uploaded in this run (yocto_site_targets). The
+# Raspberry Pi 2 and 3 directories of 2022 on devstrasbourg had no second
+# stage: with the generic first stage, the gateways reset in a loop
+# (2026-12-09). Read only, also in check mode.
+- name: Find the TFTP directories of the Raspberry Pi gateway targets
+  ansible.builtin.stat:
+    path: "{{ yocto_data_tftp_dir }}/{{ yocto_targets[item].kernel_path }}"
+  loop: >-
+    {{ yocto_target_distros | dict2items | map(attribute='key')
+       | select('in', yocto_targets) | list }}
+  register: yocto_rpi_tftp_dirs
+  check_mode: false
+  when: yocto_targets[item].boot_overlays is defined
+
+- name: Set the Raspberry Pi gateway targets with a TFTP directory
+  ansible.builtin.set_fact:
+    yocto_rpi_second_stage_targets: >-
+      {{ yocto_rpi_tftp_dirs.results | selectattr('stat', 'defined')
+         | selectattr('stat.isdir', 'defined') | selectattr('stat.isdir')
+         | map(attribute='item') | map('extract', yocto_targets) | list }}
+
 # Raspberry Pi 2/3/4 gateways: the generic first stage of their SD card
 # (boot.scr.rootfs, the same as the root filesystem images) loads
 # <node address>/boot.scr; setup_nodes links <node address> to the TFTP
@@ -427,22 +449,18 @@
     src: "{{ testbed_shared_files }}/bootscr/boot.scr.yocto"
     dest: "{{ yocto_data_tftp_dir }}/{{ item.kernel_path }}/boot.scr"
     mode: "0644"
-  loop: >-
-    {{ yocto_site_targets | selectattr('boot_overlays', 'defined')
-       | selectattr('target', 'in', yocto_kernel_uploads | map(attribute='target') | list) | list }}
+  loop: "{{ yocto_rpi_second_stage_targets }}"
   loop_control:
-    label: "{{ item.target }}"
+    label: "{{ item.kernel_path }}"
 
 - name: Deploy the uEnv.txt of the Raspberry Pi 2/3/4 gateways
   ansible.builtin.copy:
     content: "overlays={{ item.boot_overlays | join(' ') }}\n"
     dest: "{{ yocto_data_tftp_dir }}/{{ item.kernel_path }}/uEnv.txt"
     mode: "0644"
-  loop: >-
-    {{ yocto_site_targets | selectattr('boot_overlays', 'defined')
-       | selectattr('target', 'in', yocto_kernel_uploads | map(attribute='target') | list) | list }}
+  loop: "{{ yocto_rpi_second_stage_targets }}"
   loop_control:
-    label: "{{ item.target }}"
+    label: "{{ item.kernel_path }}"
 
 # Yocto open images of the open nodes of the site (yocto_open_site_distros)
 - name: Upload the Yocto open images per distro
