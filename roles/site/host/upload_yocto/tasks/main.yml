@@ -273,9 +273,13 @@
     recurse: true
     # <build>/home/root/.ssh: the depth counts the level of the match
     depth: 4
-  loop: "{{ yocto_site_targets }}"
+  # every gateway target of the site, not only those uploaded in this run
+  # (yocto_site_targets): the builds already on the host (the Raspberry Pi
+  # 2 and 3 builds of 2022 on devstrasbourg) need the keys too. A target
+  # without builds on the host has no directory: nothing found.
+  loop: "{{ yocto_target_distros | dict2items | map(attribute='key') | map('extract', yocto_targets) | list }}"
   loop_control:
-    label: "{{ item.target }}"
+    label: "{{ item.gw_images_all }}"
   register: yocto_gw_ssh_dirs
   check_mode: false
 
