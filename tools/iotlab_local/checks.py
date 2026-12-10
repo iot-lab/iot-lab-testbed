@@ -165,6 +165,18 @@ def ssh(node: Node, command: str, runner: Runner = run) -> Check:
     return Check("SSH", result.ok, result.output.strip())
 
 
+def has_boot_files(node: Node, runner: Runner) -> bool:
+    """The boot files of a gateway on the TFTP server: <ip>/boot.scr for the
+    U-Boot gateways (A8, Raspberry Pi 2/3/4), <MAC with dashes>/config.txt
+    for the EEPROM network boot of the Raspberry Pi 5 (TFTP_PREFIX=2)"""
+    uboot = runner(["docker", "exec", "tftp", "test", "-e", f"/var/tftpd/{node.ip}/boot.scr"])
+    if uboot.ok:
+        return True
+    mac_dir = node.mac.lower().replace(":", "-")
+    eeprom = runner(["docker", "exec", "tftp", "test", "-e", f"/var/tftpd/{mac_dir}/config.txt"])
+    return eeprom.ok
+
+
 def why_no_network(node: Node, runner: Runner) -> Check:
     """The node doesn't answer: how far did its boot go"""
     logs = runner(["docker", "logs", "--since", "2h", "dhcp"]).output
@@ -173,8 +185,7 @@ def why_no_network(node: Node, runner: Runner) -> Check:
                      f"check its power and its cable, and its MAC address {node.mac} "
                      f"in conf/local/local.yml; with a PoE switch: "
                      f"./iotlab-local power {node.name} cycle")
-    tftp = runner(["docker", "exec", "tftp", "test", "-e", f"/var/tftpd/{node.ip}/boot.scr"])
-    if node.is_gateway and not tftp.ok:
+    if node.is_gateway and not has_boot_files(node, runner):
         return Check("Network", False, "its boot files are not on the TFTP server",
                      "./iotlab-local setup, then power cycle the node")
     root = runner(["docker", "exec", "nfs", "test", "-e",

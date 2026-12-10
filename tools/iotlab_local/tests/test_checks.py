@@ -139,8 +139,19 @@ def test_node_stops_in_boot() -> None:
 
 def test_no_boot_files() -> None:
     logs = "DHCPACK on 172.16.206.2"
-    fake = Fake({"ping": Result(1), "docker logs": Result(0, logs), "boot.scr": Result(1)})
+    fake = Fake({"ping": Result(1), "docker logs": Result(0, logs), "boot.scr": Result(1),
+                 "config.txt": Result(1)})
     assert "TFTP" in checks.check_node(GATEWAY, fake)[-1].detail
+
+
+def test_rpi5_boot_files_per_mac() -> None:
+    """EEPROM network boot: no <ip>/boot.scr, the files in the MAC directory"""
+    rpi5 = Node("nrf54l15dk-1", "98:FE:54:B3:DB:D8", "172.16.206.3")
+    logs = "DHCPACK on 172.16.206.3"
+    fake = Fake({"ping": Result(1), "docker logs": Result(0, logs), "boot.scr": Result(1)})
+    steps = checks.check_node(rpi5, fake)
+    assert "doesn't finish its boot" in steps[-1].detail
+    assert any("/var/tftpd/98-fe-54-b3-db-d8/config.txt" in c for c in fake.commands)
 
 
 def test_no_root_filesystem() -> None:
