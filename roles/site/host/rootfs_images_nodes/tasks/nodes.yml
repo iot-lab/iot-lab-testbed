@@ -9,9 +9,58 @@
 # node_properties.gateway_rootfs_tag, or gateway_rootfs_tags[<type>] for its
 # gateway type. The type is gw_type, or a8 for an empty gw_type or iotlab.
 #
+# Gateways with several open nodes (Toulouse): the open nodes of a gateway
+# share its MAC address (node_properties.hwaddr), the physical gateway is the
+# one whose gw_detail is not virtual. gateway_multi_on (filter
+# multi_open_nodes of this role): groups (address of the gateway: its open
+# nodes, the gateway first), virtual_ips (the other open nodes: no DHCP
+# entry, no directory, no root filesystem of their own) and files (the
+# conf/open_node<N>/ subdirectories, written by setup_nodes). Every gateway
+# node, production or not: the grouping is the hardware.
+- name: Group the open nodes of the gateways with several open nodes
+  ansible.builtin.set_fact:
+    gateway_multi_on: >-
+      {%- set result = [] -%}
+      {%- set alias_lookup = {} -%}
+      {%- set alias_group = site_name ~ '_nodes_alias' -%}
+      {%- if alias_group in groups -%}
+        {%- for alias_host in groups[alias_group] -%}
+          {%- set real_host = hostvars[alias_host].ansible_host | default('') -%}
+          {%- if real_host -%}
+            {%- set _ = alias_lookup.update({real_host: alias_host.split('.')[0]}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- for archi_name in ['m3', 'a8', 'custom'] -%}
+        {%- set group_name = site_name ~ '_nodes_' ~ archi_name -%}
+        {%- if group_name in groups -%}
+          {%- set archi_cfg = nodes_archi[archi_name] -%}
+          {%- for node in groups[group_name] | sort -%}
+            {%- set props = hostvars[node].node_properties -%}
+            {%- set node_id = props.node_id | int -%}
+            {%- set _ = result.append({
+              'hostname': alias_lookup[node] if node in alias_lookup else node.split('.')[0],
+              'ip_addr': archi_cfg.subnet ~ '.'
+                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+                ~ '.' ~ (node_id % 256),
+              'hwaddr': props.hwaddr | default(''),
+              'node_id': node_id,
+              'gw_detail': props.gw_detail | default(''),
+              'board_type': props.archi.split(':')[0] | upper if archi_name == 'custom' else archi_name | upper,
+              'cn_type': props.cn_type if props.cn_type | default('') not in ['', none] else 'iotlab',
+              'usbserial': props.usbserial | default(''),
+              'gpios': props.gpios | default([]),
+            }) -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ result | multi_open_nodes(site_name) }}
+
 # kernel: file loaded by the bootloader from the boot files of the image.
 # A8 gateways boot the kernel with writable NAND partitions (uImage-mtd-rw)
 # with node_properties.a8_kernel: mtd-rw, to update their bootloader.
+# The open nodes of a gateway with several open nodes boot nothing of their
+# own (gateway_multi_on.virtual_ips).
 - name: Build the list of the gateways booting a root filesystem image
   ansible.builtin.set_fact:
     gateway_rootfs_nodes: >-
@@ -35,12 +84,13 @@
             {%- set gw_type = props.gw_type | default('') or '' -%}
             {%- set target = 'a8' if gw_type in ['', 'iotlab'] else gw_type -%}
             {%- set tag = props.gateway_rootfs_tag | default(gateway_rootfs_tags[target] | default('')) -%}
+            {%- set node_id = props.node_id | int -%}
+            {%- set ip_addr = archi_cfg.subnet ~ '.'
+              ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
+              ~ '.' ~ (node_id % 256) -%}
             {%- if props.production | default('YES') != 'NO'
-              and target in gateway_rootfs_targets and tag -%}
-              {%- set node_id = props.node_id | int -%}
-              {%- set ip_addr = archi_cfg.subnet ~ '.'
-                ~ (brnodes_subnet | int + archi_cfg.subnet_start | int + node_id // 256)
-                ~ '.' ~ (node_id % 256) -%}
+              and target in gateway_rootfs_targets and tag
+              and ip_addr not in gateway_multi_on.virtual_ips -%}
               {%- set bootloader = gateway_rootfs_targets[target].bootloader -%}
               {%- if bootloader == 'uboot-nand' -%}
                 {%- set kernel = 'uImage-mtd-rw' if props.a8_kernel | default('') == 'mtd-rw' else 'uImage' -%}

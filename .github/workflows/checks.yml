@@ -52,6 +52,9 @@ jobs:
           python -m pytest --doctest-modules tools/yocto_open
           python -m doctest roles/site/host/upload_yocto/filter_plugins/yocto_open.py
 
+      - name: Test the grouping of the gateways with several open nodes
+        run: python -m pytest --doctest-modules roles/site/host/rootfs_images_nodes/filter_plugins
+
       - name: Test the site command dispatcher
         run: python -m pytest --doctest-modules tools/site_command
 

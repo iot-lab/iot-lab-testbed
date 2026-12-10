@@ -138,6 +138,34 @@ See `env/example/hosts/resources/site1/nodes-alias.yml` for a complete example.
 Example: `custom-1.site1.example.org` (a Raspberry Pi 4 gateway with an
 RPi Pico open node) is also aliased as `rpi-pico-1.site1.example.org`.
 
+### Gateways with several open nodes
+
+A Raspberry Pi 3 gateway can drive up to four open nodes on USB (Toulouse:
+DWM1001 and DWM3001 boards, each with its J-Link OB). Declare one `custom`
+node per open node, all with the MAC address of the gateway (`hwaddr`):
+
+- the physical gateway with `gw_detail: rpi3bplus` (any value other than
+  `virtual`), the others with `gw_detail: virtual` (or empty);
+- `usbserial` on each: the USB serial number of its J-Link, which selects
+  its serial port (`/dev/iotlab/tty_<usbserial>`) and its probe for openocd.
+
+The roles group the nodes by MAC address (`rootfs_images_nodes`,
+`gateway_multi_on`):
+
+- DHCP: one entry, the address of the physical gateway; the other
+  addresses are added on the gateway by `gateway-server-network`;
+- `setup_nodes`: the configuration directory of the gateway
+  (`<images>/<ip>/conf`) gets one `open_node<N>/` per open node, the gateway
+  first (`hostname`, `board_type`, `control_node_type`, `ip`, `site`,
+  `serial_number`, `gpios`, `streaming_url`) and no `board_type` at its top:
+  `gateway-server-daemon` then starts one gateway server per open node,
+  bound to its address. The other nodes get no directory and no root
+  filesystem of their own. A `board_type` left at the top by an earlier run
+  is removed.
+
+The layout is the one of the former iot-lab-dev deployment tool. The local
+testbed refuses two nodes with the same MAC address.
+
 ### Register in the nodes group
 
 Each resources file registers its own groups into the global `nodes` group

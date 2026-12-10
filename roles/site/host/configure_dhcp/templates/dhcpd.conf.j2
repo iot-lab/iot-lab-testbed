@@ -66,7 +66,12 @@ shared-network nodes {
 {% set node_id = (props.node_id | default(props.node_id)) | int %}
 {% set ip_addr = archi_cfg.subnet ~ "." ~ (brnodes_subnet | int + archi_cfg.subnet_start + node_id // 256) ~ "." ~ (node_id % 256) %}
 {% set hostname = alias_lookup[node] if node in alias_lookup else node.split('.')[0] %}
-{% if (props.gw_type | default('')) in ['iotlab', ''] %}
+{% if ip_addr in (gateway_multi_on.virtual_ips if gateway_multi_on is defined else []) %}
+{# An open node of a gateway with several open nodes: the gateway, with the
+   same MAC address, takes the address of its first node; this one is added
+   by gateway-server-network (rootfs_images_nodes, gateway_multi_on) #}
+        # {{ hostname }} ({{ ip_addr }}): open node of the gateway with MAC {{ props.hwaddr }}
+{% elif (props.gw_type | default('')) in ['iotlab', ''] %}
 {# A8 gateways booting a root filesystem image load the kernel of the image
    from their per-node TFTP directory: uImage, or uImage-mtd-rw (writable
    NAND) with node_properties.a8_kernel: mtd-rw (see doc/GATEWAY_ROOTFS.md) #}
