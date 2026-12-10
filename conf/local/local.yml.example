@@ -78,6 +78,10 @@ power:
 # port and stack of a gateway: its PoE port (poe mode, OAR properties only).
 # The node names are <group>-<node_id>.local.iotlab.internal with - for _,
 # e.g. custom-1, node-custom-7.
+# A Raspberry Pi 3 gateway with several open nodes (DWM1001, DWM3001): one
+# custom node per open node, all with the MAC address of the gateway, each
+# with the USB serial number of its J-Link (usbserial), gw_detail virtual on
+# all but the gateway (example below, doc/LOCAL_TESTBED.md).
 nodes:
   - group: custom
     node_id: 1
@@ -85,6 +89,24 @@ nodes:
     archi: nrf52840dk:multi
     gw_type: rpi4
     cn_type: "no"
+  # - group: custom
+  #   node_id: 20
+  #   alias: dwm1001-20
+  #   hwaddr: "b8:27:eb:00:00:20"
+  #   archi: dwm1001:dw1000
+  #   gw_type: rpi3
+  #   gw_detail: rpi3bplus
+  #   usbserial: "000760000020"
+  #   cn_type: "no"
+  # - group: custom
+  #   node_id: 21
+  #   alias: dwm1001-21
+  #   hwaddr: "b8:27:eb:00:00:20"
+  #   archi: dwm1001:dw1000
+  #   gw_type: rpi3
+  #   gw_detail: virtual
+  #   usbserial: "000760000021"
+  #   cn_type: "no"
   # - group: node_custom
   #   node_id: 7
   #   alias: jetson-nano-1

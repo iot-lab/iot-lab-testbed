@@ -50,6 +50,27 @@ def test_list_nodes() -> None:
     assert not OPEN_NODE.is_gateway
 
 
+def test_list_nodes_of_a_gateway_with_several_open_nodes() -> None:
+    """The open nodes without DHCP entry come from the comments of configure_dhcp"""
+    conf = ('host dwm1001-20 {hardware ethernet b8:27:eb:00:00:20; '
+            'fixed-address 172.16.206.20; option host-name dwm1001-20;}\n'
+            '        # custom-21 (172.16.206.21): open node of the gateway with MAC '
+            'B8:27:EB:00:00:20\n')
+    nodes = checks.list_nodes(Fake({"dhcpd.conf": Result(0, conf)}))
+    assert [(n.name, n.ip, n.gateway) for n in nodes] == [
+        ("dwm1001-20", "172.16.206.20", ""), ("custom-21", "172.16.206.21", "dwm1001-20")]
+    assert nodes[1].is_gateway
+
+
+def test_open_node_not_served_by_its_gateway() -> None:
+    open_node = Node("custom-21", "b8:27:eb:00:00:20", "172.16.206.21", gateway="dwm1001-20")
+    fake = Fake({"ping": Result(1)})
+    steps = checks.check_node(open_node, fake)
+    assert steps[-1].detail == "its gateway dwm1001-20 doesn't serve its address"
+    assert "check dwm1001-20" in steps[-1].fix
+    assert not any("docker logs" in c for c in fake.commands)
+
+
 def test_docker_permission() -> None:
     result = checks.check_docker(Fake({"docker ps": Result(1, "permission denied")}))
     assert not result.ok

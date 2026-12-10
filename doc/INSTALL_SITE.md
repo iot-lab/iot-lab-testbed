@@ -164,7 +164,8 @@ The roles group the nodes by MAC address (`rootfs_images_nodes`,
   is removed.
 
 The layout is the one of the former iot-lab-dev deployment tool. The local
-testbed refuses two nodes with the same MAC address.
+testbed supports it too ([LOCAL_TESTBED.md](LOCAL_TESTBED.md), Gateway with
+several open nodes).
 
 ### Register in the nodes group
 

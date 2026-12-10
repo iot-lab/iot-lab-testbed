@@ -101,24 +101,58 @@
     label: "{{ item.group | default('?') }}-{{ item.node_id | default('?') }}"
   run_once: true
 
+# A gateway with several open nodes (doc/INSTALL_SITE.md, Gateways with
+# several open nodes): one node per open node, all with the MAC address of
+# the gateway, in the group custom, with a usbserial each, gw_detail virtual
+# (or empty) on all but the gateway itself. They share the MAC address and
+# the switch port of the gateway; any other repeat is refused.
+- name: Check the gateways with several open nodes
+  ansible.builtin.assert:
+    that:
+      - item.value | map(attribute='group') | unique | list == ['custom']
+      - item.value | selectattr('gw_type', 'defined') | selectattr('gw_type', 'equalto', 'none') | list | length == 0
+      - item.value | rejectattr('usbserial', 'defined') | list | length == 0
+      - item.value | map(attribute='usbserial') | map('string') | unique | length == item.value | length
+      - >-
+        item.value | map(attribute='gw_detail', default='') | map('string') | map('lower')
+        | reject('in', ['virtual', '']) | list | length <= 1
+    fail_msg: >-
+      conf/local/local.yml, MAC address {{ item.key }} on several nodes
+      ({{ item.value | map(attribute='node_id') | list }}): the open nodes of one
+      gateway, group custom, each with its own usbserial, gw_detail virtual
+      on all but the gateway itself
+    quiet: true
+  loop: >-
+    {%- set by_mac = {} -%}
+    {%- for node in nodes -%}
+      {%- set mac = node.hwaddr | default('') | lower -%}
+      {%- set _ = by_mac.update({mac: by_mac.get(mac, []) + [node]}) -%}
+    {%- endfor -%}
+    {{ by_mac | dict2items | selectattr('value.1', 'defined') | list }}
+  loop_control:
+    label: "{{ item.key }}"
+  run_once: true
+
 - name: Check that the nodes are unique
   ansible.builtin.assert:
     that:
       - local_node_names | unique | length == local_node_names | length
-      - nodes | map(attribute='hwaddr') | map('lower') | unique | length == nodes | length
       - local_node_ports | unique | length == local_node_ports | length
     fail_msg: >-
-      conf/local/local.yml: two nodes have the same name, alias, MAC address
-      or switch port
+      conf/local/local.yml: two nodes have the same name or alias, or two
+      gateways the same switch port
   vars:
     local_node_names: >-
       {{ (nodes | map(attribute='group') | map('replace', '_', '-')
           | zip(nodes | map(attribute='node_id') | map('string')) | map('join', '-') | list)
          + (nodes | selectattr('alias', 'defined') | map(attribute='alias') | list) }}
+    # one port per MAC address: the open nodes of a gateway share its port
     local_node_ports: >-
-      {{ nodes | selectattr('port', 'defined') | map(attribute='port') | map('string')
-         | zip(nodes | selectattr('port', 'defined') | map(attribute='stack', default='1') | map('string'))
-         | map('join', '/') | list }}
+      {{ nodes | selectattr('port', 'defined')
+         | map(attribute='hwaddr') | map('lower')
+         | zip(nodes | selectattr('port', 'defined') | map(attribute='port') | map('string'),
+               nodes | selectattr('port', 'defined') | map(attribute='stack', default='1') | map('string'))
+         | map('join', '/') | unique | map('regex_replace', '^[^/]*/', '') | list }}
   run_once: true
 
 - name: Check the ssh key of the default user

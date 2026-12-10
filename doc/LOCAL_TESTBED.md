@@ -97,6 +97,28 @@ One-time boot setup:
 | Jetson Nano | U-Boot network boot of its QSPI firmware (iot-lab-local-boot, jetson-nano) |
 | Jetson Orin | UEFI PXE boot over IPv4 first in its boot order ([OPEN_LINUX_ROOTFS.md](OPEN_LINUX_ROOTFS.md)) |
 
+### Gateway with several open nodes
+
+A Raspberry Pi 3 gateway with up to four open nodes on USB (DWM1001 and
+DWM3001 with their J-Link OB, as in Toulouse): one `custom` node per open
+node in `conf/local/local.yml`, all with the MAC address of the gateway
+(`hwaddr`), each with the USB serial number of its J-Link (`usbserial`,
+`cat /sys/bus/usb/devices/*/serial` on the gateway, or `lsusb -v`), and
+`gw_detail: virtual` on all but the gateway itself (example in
+`conf/local/local.yml.example`). In `poe` mode, the `port` of the gateway,
+on one of them.
+
+The gateway gets the address of its node; the others are added by
+`gateway-server-network`, one gateway server per open node, as on the sites
+([INSTALL_SITE.md](INSTALL_SITE.md), Gateways with several open nodes).
+`./iotlab-local check` checks each open node at its address; one that
+doesn't answer while its gateway does means a missing `open_node<N>/` in
+the configuration of the gateway: run `./iotlab-local setup` again.
+
+The preflight refuses a MAC address shared by nodes of another group than
+`custom`, without `usbserial`, with the same `usbserial`, or with more than
+one gateway (`gw_detail` other than `virtual`).
+
 ### SD card of a Raspberry Pi
 
 ```bash

@@ -26,6 +26,11 @@ SERVICES = (
 HOST_RE = re.compile(
     r"host (?P<name>\S+) \{hardware ethernet (?P<mac>[0-9a-fA-F:]+); "
     r"fixed-address (?P<ip>[0-9.]+);")
+# The other open nodes of a gateway with several open nodes: no DHCP entry,
+# a comment line of configure_dhcp
+OPEN_NODE_RE = re.compile(
+    r"# (?P<name>\S+) \((?P<ip>[0-9.]+)\): open node of the gateway with MAC "
+    r"(?P<mac>[0-9a-fA-F:]+)")
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
                "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
                "-o", "LogLevel=ERROR"]
@@ -50,6 +55,9 @@ class Node:
     name: str
     mac: str
     ip: str
+    # an open node of a gateway with several open nodes: the name of the
+    # gateway, which serves its address (gateway-server-network)
+    gateway: str = ""
 
     @property
     def is_gateway(self) -> bool:
@@ -156,7 +164,13 @@ def check_portal(status: Callable[[str], int] = http_status) -> Check:
 def list_nodes(runner: Runner = run) -> list[Node]:
     """Nodes of the testbed, from the configuration of the DHCP server"""
     result = runner(["docker", "exec", "dhcp", "cat", "/etc/dhcp/dhcpd.conf"])
-    return [Node(**match.groupdict()) for match in HOST_RE.finditer(result.output)]
+    nodes = [Node(**match.groupdict()) for match in HOST_RE.finditer(result.output)]
+    gateways = {node.mac.lower(): node.name for node in nodes}
+    for match in OPEN_NODE_RE.finditer(result.output):
+        open_node = Node(**match.groupdict())
+        open_node.gateway = gateways.get(open_node.mac.lower(), "")
+        nodes.append(open_node)
+    return nodes
 
 
 def ssh(node: Node, command: str, runner: Runner = run) -> Check:
@@ -179,6 +193,11 @@ def has_boot_files(node: Node, runner: Runner) -> bool:
 
 def why_no_network(node: Node, runner: Runner) -> Check:
     """The node doesn't answer: how far did its boot go"""
+    if node.gateway:
+        return Check("Network", False,
+                     f"its gateway {node.gateway} doesn't serve its address",
+                     f"./iotlab-local check {node.gateway} first; its configuration "
+                     f"needs conf/open_node<N>/ip {node.ip} (./iotlab-local setup)")
     logs = runner(["docker", "logs", "--since", "2h", "dhcp"]).output
     if f"DHCPACK on {node.ip}" not in logs:
         return Check("Network", False, "no DHCP request from this node",
