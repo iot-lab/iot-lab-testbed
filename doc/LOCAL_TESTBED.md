@@ -321,7 +321,10 @@ them by their properties instead, e.g. `-l
 1,archi=nrf52840dk:multi+site=local,firmware.elf`.
 
 Node names: `<group>-<node_id>.local.iotlab.internal` (site `local`,
-domain `iotlab.internal`), short names in `/etc/hosts`.
+domain `iotlab.internal`), short names in `/etc/hosts`. A node with an
+`alias` is known to the API, `iotlab-status` and `-l` by its alias: the
+`nrf52840dk-1` alias of `custom-2` is `-l local,nrf52840dk,1`, its serial
+port `nc nrf52840dk-1 20000` (pyserial: `socket://nrf52840dk-1:20000`).
 
 Logs: `journalctl -t site-manager`, `-t testbed-manager`, `-t dhcpd`,
 `-t nfsd`, `-t oar-server`, `-t bind`, `-t site-command`,
