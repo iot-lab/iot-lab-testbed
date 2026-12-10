@@ -84,6 +84,10 @@ jobs:
             -e local_state_dir="${state}" -e local_render_dir="${out}"
           docker compose -f "${out}/iotlab/docker-compose.main.yml" config -q
           docker compose -f "${out}/iotlab/docker-compose.site.yml" config -q
+          # udev serial rules of the gateway images, one rule per open node
+          udevadm verify --no-summary "${out}/iotlab/conf/udev/iotlab-serial.rules"
+          test "$(grep -c '^SUBSYSTEM==' "${out}/iotlab/conf/udev/iotlab-serial.rules")" = 2
+          grep -q '# dwm3001-21 (172.16.206.21): open node' "${out}/iotlab/conf/dhcp/dhcpd.conf"
 
   reuse:
     runs-on: ubuntu-latest

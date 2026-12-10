@@ -56,13 +56,5 @@
     executable: /bin/bash
   changed_when: true
 
-- name: Deploy the udev serial rules of the site
-  ansible.builtin.template:
-    src: "{{ testbed_shared_templates }}/iotlab_serial_udev.rules.j2"
-    dest: "{{ rootfs_images_root }}/etc/udev/rules.d/iotlab-serial.rules"
-    owner: root
-    group: root
-    mode: "0644"
-
 - name: Add the J-Link software of the site
   ansible.builtin.include_tasks: jlink.yml

@@ -121,6 +121,7 @@
         - network
         - site-manager/conf
         - tftp
+        - udev
         - websocket
 
     - name: Find docker (network script)
@@ -158,6 +159,9 @@
           dest: "{{ conf_root_path }}/network/iotlab-local-net.service"
         - src: local/network/templates/hosts.j2
           dest: "{{ conf_root_path }}/network/hosts"
+        # udev serial rules of the gateway images (deploy_rootfs_images)
+        - src: ../env/common/templates/iotlab_serial_udev.rules.j2
+          dest: "{{ conf_root_path }}/udev/iotlab-serial.rules"
       loop_control:
         label: "{{ item.src }}"
 

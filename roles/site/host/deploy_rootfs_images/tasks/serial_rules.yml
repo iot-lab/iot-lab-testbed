@@ -1,0 +1,14 @@
+---
+# udev serial rules of the site in a gateway root filesystem
+# (rootfs_images_root): /dev/iotlab/tty_<usbserial> of the open nodes
+# identified by the USB serial number of their probe (several open nodes on
+# one gateway, doc/INSTALL_SITE.md). One file for every gateway of the site:
+# a rule only matches the probe with its serial number. Read by udev at the
+# boot of a gateway: reboot the gateways whose nodes changed.
+- name: Deploy the udev serial rules of the site
+  ansible.builtin.template:
+    src: "{{ testbed_shared_templates }}/iotlab_serial_udev.rules.j2"
+    dest: "{{ rootfs_images_root }}/etc/udev/rules.d/iotlab-serial.rules"
+    owner: root
+    group: root
+    mode: "0644"

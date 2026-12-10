@@ -114,6 +114,10 @@ The gateway gets the address of its node; the others are added by
 `./iotlab-local check` checks each open node at its address; one that
 doesn't answer while its gateway does means a missing `open_node<N>/` in
 the configuration of the gateway: run `./iotlab-local setup` again.
+After adding or changing a `usbserial`: `./iotlab-local setup`, then
+reboot the gateway (power cycle): its udev rules
+(`/dev/iotlab/tty_<usbserial>`, the serial port of each open node) are
+read at boot.
 
 The preflight refuses a MAC address shared by nodes of another group than
 `custom`, without `usbserial`, with the same `usbserial`, or with more than

@@ -5,9 +5,10 @@
 # <kind dir>/<flavour>/<version>/       root filesystem
 # <tftp kind dir>/<flavour>/<version>/  boot files (/boot/iotlab of the image)
 # <kind dir>/<flavour>/<tag>, <tftp kind dir>/<flavour>/<tag> -> <version>
-# A version directory is never modified once complete: gateways may be
+# A version directory is never modified once complete (gateways may be
 # running from it, it is the lower layer of the open Linux nodes in an
-# experiment.
+# experiment), except the udev serial rules of the gateway images
+# (serial_rules.yml), read by a gateway at its next boot.
 
 - name: Set the image kind and reference
   ansible.builtin.set_fact:
@@ -112,6 +113,17 @@
           - "{{ rootfs_images_version_dir }}.tmp"
           - "{{ rootfs_images_version_dir }}"
       changed_when: true
+
+# On every run, not only at the unpacking: the USB serial numbers of the
+# nodes (usbserial) change without a new version of the image
+- name: Deploy the udev serial rules of the site
+  ansible.builtin.include_tasks: serial_rules.yml
+  vars:
+    rootfs_images_root: "{{ rootfs_images_version_dir }}"
+  # in check mode, a version not unpacked yet has no directory
+  when:
+    - rootfs_images_kind.site_layer | bool
+    - rootfs_images_complete.stat.exists or not ansible_check_mode
 
 - name: Check if the boot files are deployed
   ansible.builtin.stat:

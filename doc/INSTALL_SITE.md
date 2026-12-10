@@ -162,6 +162,12 @@ The roles group the nodes by MAC address (`rootfs_images_nodes`,
   bound to its address. The other nodes get no directory and no root
   filesystem of their own. A `board_type` left at the top by an earlier run
   is removed.
+- the gateway images (`upload_yocto` for Yocto, `deploy_rootfs_images` for
+  the root filesystem images): `/etc/udev/rules.d/iotlab-serial.rules`, one
+  rule per node with a `usbserial`, the link `/dev/iotlab/tty_<usbserial>`.
+  One file for all the gateways of the site, rewritten at every run. A
+  gateway reads it at boot: after a change of `usbserial`, run `setup_host`
+  with the tag of its images, then reboot the gateway.
 
 The layout is the one of the former iot-lab-dev deployment tool. The local
 testbed supports it too ([LOCAL_TESTBED.md](LOCAL_TESTBED.md), Gateway with

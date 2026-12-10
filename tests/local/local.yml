@@ -55,3 +55,24 @@ nodes:
     gw_type: none
     cn_type: "no"
     port: 7
+  # a gateway with two open nodes (doc/LOCAL_TESTBED.md)
+  - group: custom
+    node_id: 20
+    alias: dwm1001-20
+    hwaddr: "b8:27:eb:00:00:20"
+    archi: dwm1001:dw1000
+    gw_type: rpi3
+    gw_detail: rpi3bplus
+    usbserial: "000760000020"
+    cn_type: "no"
+    port: 20
+  - group: custom
+    node_id: 21
+    alias: dwm3001-21
+    hwaddr: "b8:27:eb:00:00:20"
+    archi: dwm3001:dw3000
+    gw_type: rpi3
+    gw_detail: virtual
+    usbserial: "000760000021"
+    cn_type: "no"
+    port: 20
