@@ -80,7 +80,8 @@ Two power modes (`power.mode` of `conf/local/local.yml`):
   with their open node (MCU board) and, behind a gateway with a control
   node, an open Linux node.
 - `poe`: a managed PoE switch of the IoT-LAB types (`cisco`, `sg350`,
-  `juniper`, `tplink`). Also the open Linux nodes without gateway
+  `juniper`, `tplink`), or any switch of the POWER-ETHERNET-MIB through
+  SNMP (`snmp`). Also the open Linux nodes without gateway
   (`node_custom`, `gw_type: none`: Jetson Nano, Jetson Orin, Raspberry Pi
   4 and 5), power cycled at the start and at the end of each experiment.
 
@@ -121,7 +122,7 @@ the testbed ([RPI_BOOT_FILES.md](RPI_BOOT_FILES.md)), or
 power:
   mode: poe
   switch:
-    type: tplink          # cisco, sg350, juniper, tplink
+    type: tplink          # cisco, sg350, juniper, tplink, snmp
     ip: 172.16.207.250    # in 172.16.<nodes_subnet>.0/21
     user: admin           # cisco (default root); juniper: always iotlab
     password: "..."
@@ -136,14 +137,53 @@ nodes:
     port: 7               # PoE port of the switch (stack: default 1)
 ```
 
-Give the switch a static management address in the nodes network, not
-one of the services (`.192` to `.197` and `.254` of
+Give the switch a static management address in the nodes network, or
+leave it in DHCP mode and set `hwaddr` (its MAC address) in
+`power.switch`: the DHCP of the testbed then gives it `ip`. Not one of
+the services (`.192` to `.197` and `.254` of
 `172.16.<nodes_subnet + 7>`): the site-command container reaches it
 there. The password stays in `/iotlab/conf/site-command/etc` (root only).
-Cisco and TP-Link switches also accept the key
+The community of an snmp switch stays there too. Cisco and TP-Link
+switches also accept the key
 `~/.local/share/iotlab-local/secrets/ssh_switch.pub` (RSA, generated on
 the first run). The host key of the switch is accepted at the first
 connection.
+
+#### SNMP switch
+
+`type: snmp` drives the PoE of the ports through SNMP v2c, with the
+POWER-ETHERNET-MIB of RFC 3621 (`pethPsePortAdminEnable.<stack>.<port>`,
+1 on, 2 off, read back after each change): no CLI needed on the switch.
+
+```yaml
+power:
+  mode: poe
+  switch:
+    type: snmp
+    ip: 172.16.207.250
+    community: "..."      # read-write SNMP v2c community
+```
+
+On the switch (the menus depend on the vendor):
+
+- management address: static, as above, or DHCP with
+  `hwaddr: <MAC address of the switch>` in `power.switch`;
+- SNMP v1/v2c: a read-write community, enabled, open to the
+  site-command container (`172.16.<nodes_subnet + 7>.197`,
+  `172.16.207.197` by default) or to any address; replace or disable
+  any default read-write community (such as `private`).
+
+`port` of a node: the number of the port on the switch (index of the
+MIB), `stack` 1. Check the switch before the setup, from this machine
+(package `snmp`):
+
+```bash
+snmpget -v2c -c <community> 172.16.207.250 1.3.6.1.2.1.105.1.1.1.3.1.<port>   # 1: powered
+snmpset -v2c -c <community> 172.16.207.250 1.3.6.1.2.1.105.1.1.1.3.1.<port> i 2 # off
+```
+
+The community is in clear on the nodes network (SNMP v2c): keep this
+network to the testbed.
 
 Power a node by hand:
 

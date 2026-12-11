@@ -70,6 +70,39 @@
   when: local_power_mode == 'poe'
   run_once: true
 
+# The DHCP of the testbed gives the switch its management address when its
+# MAC address is set (switch in DHCP mode)
+- name: Check the MAC address of the PoE switch
+  ansible.builtin.assert:
+    that:
+      - (local_switch.hwaddr | string) is match('^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+      - local_switch.ip is match('^172[.]16[.]')
+      - local_switch.hwaddr | lower not in (nodes | map(attribute='hwaddr') | map('lower') | list)
+    fail_msg: >-
+      conf/local/local.yml: power.switch.hwaddr ({{ local_switch.hwaddr }})
+      must be a MAC address (aa:bb:cc:dd:ee:ff) other than the ones of the
+      nodes, with an ip in 172.16.{{ local_nodes_subnet }}.0/21
+  when:
+    - local_power_mode == 'poe'
+    - local_switch.hwaddr | default('') | length > 0
+  run_once: true
+
+# snmp switches (POWER-ETHERNET-MIB): the read-write
+# SNMP v2c community, on one line (snmp.conf of tools/poe_control)
+- name: Check the community of the SNMP switch
+  ansible.builtin.assert:
+    that:
+      - switch.snmp_pwd | length > 0
+      - "'\n' not in switch.snmp_pwd and '\r' not in switch.snmp_pwd"
+    fail_msg: >-
+      conf/local/local.yml: the snmp switch needs power.switch.community, its
+      read-write SNMP v2c community, on one line
+  no_log: true
+  when:
+    - local_power_mode == 'poe'
+    - local_switch.type | default('') == 'snmp'
+  run_once: true
+
 - name: Check the nodes
   ansible.builtin.assert:
     that:

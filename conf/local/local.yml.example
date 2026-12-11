@@ -12,7 +12,9 @@ nodes_interface: enx00e04c680001
 
 # Power of the nodes.
 # manual: the nodes are on their own power supply, any switch.
-# poe: managed PoE switch of IoT-LAB (cisco, sg350, juniper, tplink); needed
+# poe: managed PoE switch of IoT-LAB (cisco, sg350, juniper, tplink), or any
+# switch of the POWER-ETHERNET-MIB through SNMP v2c (snmp: community,
+# its read-write community, no user); needed
 # by the open Linux nodes without gateway, power cycled at each experiment.
 # Its management address in the nodes network (static, in
 # 172.16.<nodes_subnet>.0/21), e.g. 172.16.207.250 with the default
@@ -25,6 +27,13 @@ power:
   #   ip: 172.16.207.250
   #   user: admin
   #   password: "..."
+  # switch:
+  #   type: snmp
+  #   ip: 172.16.207.250
+  #   community: "..."
+  #   # optional, any type: MAC address of the switch left in DHCP mode, the
+  #   # DHCP of the testbed gives it the ip above
+  #   hwaddr: "54:07:7d:00:00:01"
 
 # Directory of the configuration, data (images, results of the
 # experiments) and compose files of the testbed, owned by root; 10 to 30 GB.

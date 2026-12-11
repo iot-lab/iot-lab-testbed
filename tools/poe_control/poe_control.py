@@ -2,10 +2,12 @@
 """PoE switch control script using pexpect.
 
 Supports Cisco (and SG350), Juniper, and TP-Link T1500G switches
-via SSH hop through the site host.
+via SSH hop through the site host, and any switch implementing the
+POWER-ETHERNET-MIB (RFC 3621) through SNMP v2c (type snmp), with the
+net-snmp tools (snmpset, snmpget).
 
 Usage:
-  poe_control.py --type {cisco,sg350,juniper,tplink}
+  poe_control.py --type {cisco,sg350,juniper,tplink,snmp}
                  --switch <ip>
                  --action {start,stop,lldp,change_vlan}
                  --ports <port_ranges>  (e.g. "1-5 7 10-12")
@@ -19,12 +21,17 @@ Port ranges are space-separated, each element either a single port
 number or a range "first-last".
 
 The switch password can also be provided via the POE_PASSWORD
-environment variable, which keeps it out of the process list.
+environment variable, which keeps it out of the process list. For the snmp
+type, the password is the read-write community, and --stack the PSE group
+(1 on a switch alone).
 """
 
 import argparse
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import pexpect
 
 
@@ -279,6 +286,87 @@ class TPLinkSwitch:
         self.child.close()
 
 
+# POWER-ETHERNET-MIB (RFC 3621) pethPsePortAdminEnable.<group>.<port>,
+# TruthValue: true(1) powers the port, false(2) cuts it
+PETH_PSE_PORT_ADMIN_ENABLE = '1.3.6.1.2.1.105.1.1.1.3'
+SNMP_TRUE = '1'
+SNMP_FALSE = '2'
+SNMP_TIMEOUT = 3
+SNMP_RETRIES = 2
+
+
+class SnmpError(RuntimeError):
+    """SNMP request failed or the port did not take the value"""
+
+
+def snmp_port_oid(group, port):
+    """pethPsePortAdminEnable of a port
+
+    >>> snmp_port_oid(1, 7)
+    '1.3.6.1.2.1.105.1.1.1.3.1.7'
+    """
+    return '{}.{}.{}'.format(PETH_PSE_PORT_ADMIN_ENABLE, int(group), int(port))
+
+
+def snmp_conf(community):
+    """snmp.conf of the requests: the community stays out of the command
+    line (process list)
+
+    >>> print(snmp_conf('s3cret'), end='')
+    defVersion 2c
+    defCommunity s3cret
+    """
+    if not community or any(c in community for c in '\r\n'):
+        raise SnmpError('snmp switch: a read-write community is needed, '
+                        'on one line (--password or POE_PASSWORD)')
+    return 'defVersion 2c\ndefCommunity {}\n'.format(community)
+
+
+class SnmpSwitch:
+    """PoE of the ports through SNMP v2c (POWER-ETHERNET-MIB), each set read
+    back. The community is written in a temporary snmp.conf (mode 0600),
+    read by the net-snmp tools through SNMPCONFPATH."""
+
+    def __init__(self, switch_ip, password=None):
+        self.switch_ip = switch_ip
+        conf = snmp_conf(password)
+        self.confdir = tempfile.mkdtemp(prefix='poe-snmp-')
+        path = os.path.join(self.confdir, 'snmp.conf')
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as conf_file:
+            conf_file.write(conf)
+        # No MIB files: numeric OIDs only, no warning of missing MIBs
+        self.env = dict(os.environ, SNMPCONFPATH=self.confdir,
+                        SNMP_PERSISTENT_DIR=self.confdir, MIBS='')
+
+    def _snmp(self, tool, *args):
+        """Value of the answer of snmpget or snmpset"""
+        argv = [tool, '-t', str(SNMP_TIMEOUT), '-r', str(SNMP_RETRIES),
+                '-Oqv', self.switch_ip] + list(args)
+        proc = subprocess.run(argv, env=self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT,
+                              universal_newlines=True, check=False)
+        output = proc.stdout.strip()
+        if proc.returncode != 0:
+            raise SnmpError('{} {}: {}'.format(tool, ' '.join(args), output))
+        return output
+
+    def poe_action(self, action, ports, stack=1):
+        value = SNMP_TRUE if action == 'start' else SNMP_FALSE
+        for port in sorted(set(int(p) for p in ports)):
+            oid = snmp_port_oid(stack, port)
+            self._snmp('snmpset', oid, 'i', value)
+            read = self._snmp('snmpget', oid)
+            print('{} port {}: pethPsePortAdminEnable {}'.format(
+                self.switch_ip, port, read))
+            if read != value:
+                raise SnmpError('port {}: pethPsePortAdminEnable is {}, '
+                                'not {}'.format(port, read, value))
+
+    def close(self):
+        shutil.rmtree(self.confdir, ignore_errors=True)
+
+
 # ------------------------------------------------------------------
 # Entry point
 # ------------------------------------------------------------------
@@ -286,7 +374,7 @@ class TPLinkSwitch:
 def main():
     parser = argparse.ArgumentParser(description='PoE switch control via pexpect')
     parser.add_argument('--type', required=True,
-                        choices=['cisco', 'sg350', 'juniper', 'tplink'])
+                        choices=['cisco', 'sg350', 'juniper', 'tplink', 'snmp'])
     parser.add_argument('--switch', required=True, help='Switch IP address')
     parser.add_argument('--action', required=True,
                         choices=['start', 'stop', 'lldp', 'change_vlan'])
@@ -310,6 +398,15 @@ def main():
         switch = JuniperSwitch(args.switch, password=password)
     elif switch_type == 'tplink':
         switch = TPLinkSwitch(args.switch, password=password)
+    elif switch_type == 'snmp':
+        if args.action not in ('start', 'stop'):
+            print('snmp switches: start and stop only', file=sys.stderr)
+            sys.exit(1)
+        try:
+            switch = SnmpSwitch(args.switch, password=password)
+        except SnmpError as err:
+            print(err, file=sys.stderr)
+            sys.exit(1)
     else:
         print('Unknown switch type: {}'.format(switch_type), file=sys.stderr)
         sys.exit(1)
@@ -334,6 +431,9 @@ def main():
                 kwargs['vlan_new'] = args.vlan_new
                 kwargs['vlan_old'] = args.vlan_old
             switch.poe_action(args.action, ports, **kwargs)
+    except SnmpError as err:
+        print(err, file=sys.stderr)
+        sys.exit(1)
     finally:
         switch.close()
 

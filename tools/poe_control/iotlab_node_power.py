@@ -126,12 +126,15 @@ def poe_control_argv(table: dict, port: dict, action: str) -> list[str]:
 '--stack', '2', '--user', 'root']
     >>> poe_control_argv({'switch_type': 'juniper'}, port, 'start')[2:]
     ['--type', 'juniper', '--switch', '192.168.14.2', '--action', 'start', '--ports', '27']
+    >>> poe_control_argv({'switch_type': 'snmp'}, port, 'start')[2:]
+    ['--type', 'snmp', '--switch', '192.168.14.2', '--action', 'start', '--ports', '27', \
+'--stack', '2']
     """
     switch_type = table["switch_type"]
     argv = [sys.executable, POE_CONTROL, "--type", switch_type,
             "--switch", port["switch"], "--action", action,
             "--ports", str(port["port"])]
-    if switch_type in ("cisco", "sg350", "tplink"):
+    if switch_type in ("cisco", "sg350", "tplink", "snmp"):
         argv += ["--stack", str(port.get("stack", 1))]
     if switch_type in ("cisco", "sg350"):
         argv += ["--user", table.get("switch_user", "root")]
