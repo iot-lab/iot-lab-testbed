@@ -11,6 +11,25 @@
     name: python3-pexpect
     state: present
 
+# snmp switches: the read-write SNMP v2c community, from the vault, on one
+# line (snmp.conf written by poe_control.py)
+- name: Check the community of the SNMP switch
+  ansible.builtin.assert:
+    that:
+      - (switch | default({})).snmp_pwd | default('') | length > 0
+      - "'\n' not in switch.snmp_pwd and '\r' not in switch.snmp_pwd"
+    fail_msg: >-
+      switch_type snmp needs switch.snmp_pwd (vault), the read-write SNMP
+      v2c community of the switch, on one line
+  when: (host.switch_type | default('')) == 'snmp'
+
+# snmpset and snmpget of the switches of type snmp (POWER-ETHERNET-MIB)
+- name: Install the net-snmp tools (snmp switches)
+  ansible.builtin.apt:
+    name: snmp
+    state: present
+  when: (host.switch_type | default('')) == 'snmp'
+
 - name: Install poe_control.py on site host
   ansible.builtin.copy:
     src: "{{ poe_control_project_root }}/tools/poe_control/poe_control.py"

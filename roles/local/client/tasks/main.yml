@@ -30,5 +30,5 @@
       - "SD card of a Raspberry Pi gateway: ansible-playbook playbooks/local/sdcard.yml -e node=<node>"
       - "Logs: journalctl -t site-manager, -t dhcpd, -t nfsd, -t testbed-manager, -t site-command"
     local_client_poe_report:
-      - "PoE switch {{ local_switch.type }} {{ local_switch.ip }}: key authentication (Cisco, TP-Link) with {{ local_secrets_dir }}/ssh_switch.pub"
+      - "PoE switch {{ local_switch.type }} {{ local_switch.ip }}: {{ 'SNMP v2c, read-write community of power.switch.community' if local_switch.type == 'snmp' else 'key authentication (Cisco, TP-Link) with ' ~ local_secrets_dir ~ '/ssh_switch.pub' }}"
       - "Power a node without gateway: sudo docker exec site-command iotlab-node-power cycle <node>"

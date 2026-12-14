@@ -89,6 +89,20 @@ jobs:
           test "$(grep -c '^SUBSYSTEM==' "${out}/iotlab/conf/udev/iotlab-serial.rules")" = 2
           grep -q '# dwm3001-21 (172.16.206.21): open node' "${out}/iotlab/conf/dhcp/dhcpd.conf"
 
+      # The same configuration with an snmp switch (the power of the extra
+      # vars merged into the one of the file, hash_behaviour merge)
+      - name: Render the local testbed with an SNMP switch
+        env:
+          ANSIBLE_CONFIG: conf/local/ansible.cfg
+        run: |
+          state="${RUNNER_TEMP}/local-state"
+          out="${RUNNER_TEMP}/local-render-snmp"
+          ansible-playbook playbooks/local/render.yml \
+            -e local_config_file="${PWD}/tests/local/local.yml" \
+            -e local_state_dir="${state}" -e local_render_dir="${out}" \
+            -e '{"power": {"mode": "poe", "switch": {"type": "snmp", "ip": "172.16.207.250", "community": "ci-community"}}}'
+          docker compose -f "${out}/iotlab/docker-compose.site.yml" config -q
+
   reuse:
     runs-on: ubuntu-latest
     steps:

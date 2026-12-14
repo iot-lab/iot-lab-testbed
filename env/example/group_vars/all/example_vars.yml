@@ -74,12 +74,14 @@ tm_jwt_private_key: CHANGE_ME
 tm_jwt_key_id: "1"
 
 # Accounts of the PoE switch of the sites (node power), the key of
-# host.switch_type of the site: cisco (and sg350), juniper or tplink
+# host.switch_type of the site: cisco (and sg350), juniper, tplink or snmp
+# (snmp_pwd: the read-write SNMP v2c community)
 switch:
   cisco_user: CHANGE_ME
   cisco_pwd: CHANGE_ME
   juniper_pwd: CHANGE_ME
   tplink_pwd: CHANGE_ME
+  snmp_pwd: CHANGE_ME
 
 # Passwords with a DUMMY_ default in common_vars
 kvm:

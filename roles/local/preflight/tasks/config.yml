@@ -70,6 +70,21 @@
   when: local_power_mode == 'poe'
   run_once: true
 
+# snmp switches (POWER-ETHERNET-MIB): the read-write
+# SNMP v2c community, on one line (snmp.conf of tools/poe_control)
+- name: Check the community of the SNMP switch
+  ansible.builtin.assert:
+    that:
+      - switch.snmp_pwd | length > 0
+      - "'\n' not in switch.snmp_pwd and '\r' not in switch.snmp_pwd"
+    fail_msg: >-
+      conf/local/local.yml: the snmp switch needs power.switch.community, its
+      read-write SNMP v2c community, on one line
+  when:
+    - local_power_mode == 'poe'
+    - local_switch.type | default('') == 'snmp'
+  run_once: true
+
 - name: Check the nodes
   ansible.builtin.assert:
     that:

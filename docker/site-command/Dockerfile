@@ -1,7 +1,8 @@
 # Site commands of the site manager (tools/site_command): an sshd on port
 # 2222 whose only entry is the forced command of the site manager key, with
 # what the commands need: the Docker CLI (user images, nfs container),
-# python3 and pexpect (PoE switches), nsenter and ss (NFS connections of a
+# python3 and pexpect (PoE switches), the net-snmp tools (PoE switches of
+# type snmp, POWER-ETHERNET-MIB), nsenter and ss (NFS connections of a
 # powered off node). Mounted at run time (roles/local/site_command): the
 # commands in /usr/local/bin, their configuration in /etc/iotlab, the keys
 # of root in /etc/site-command (entrypoint.sh).
@@ -26,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   openssh-server \
   python3 \
   python3-pexpect \
+  snmp \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/* \
   && rm -f /etc/ssh/ssh_host_*

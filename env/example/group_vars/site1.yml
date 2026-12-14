@@ -5,8 +5,8 @@ main_server: main-host
 site_name: site1
 
 host:
-  # PoE switch of the nodes: cisco, sg350, juniper or tplink (its account:
-  # switch in group_vars/all/example_vars.yml)
+  # PoE switch of the nodes: cisco, sg350, juniper, tplink or snmp (its
+  # account or SNMP community: switch in group_vars/all/example_vars.yml)
   switch_type: cisco
   # Three interfaces: the WAN (iface), the servers network (iface_brservers)
   # and the nodes network (iface_brnodes). With one interface for both
