@@ -13,14 +13,21 @@ BRIDGE={{ local_nodes_bridge }}
 
 sysctl -q -w net.ipv4.ip_forward=1
 
-SUBNETS="{{ local_nodes_network }} {{ local_nodes_a8_network }} "
+SUBNETS="{{ local_nodes_network }} {{ local_nodes_a8_network }}"
+
+# Subnets of a list, sorted: Docker doesn't keep the order of creation (29.x)
+sorted_subnets() {
+    printf '%s\n' $1 | sort | tr '\n' ' '
+}
+
 if ! docker network inspect iotlab_nodes >/dev/null 2>&1; then
     docker network create --driver macvlan --opt parent="$BRIDGE" \
         --subnet {{ local_nodes_network }} --gateway {{ local_nodes_gw_ipaddr }} \
         --subnet {{ local_nodes_a8_network }} --gateway {{ local_nodes_a8_gw_ipaddr }} \
         iotlab_nodes > /dev/null
     echo "iotlab-local-net: Docker network iotlab_nodes created"
-elif [ "$(docker network inspect -f '{% raw %}{{range .IPAM.Config}}{{.Subnet}} {{end}}{% endraw %}' iotlab_nodes)" != "$SUBNETS" ]; then
+elif [ "$(sorted_subnets "$(docker network inspect -f '{% raw %}{{range .IPAM.Config}}{{.Subnet}} {{end}}{% endraw %}' iotlab_nodes)")" \
+        != "$(sorted_subnets "$SUBNETS")" ]; then
     # nodes_subnet changed: the network can't change under its containers
     echo "iotlab-local-net: iotlab_nodes is not on $SUBNETS: stop the testbed" \
         "(playbooks/local/stop.yml), then run the setup playbook" >&2
