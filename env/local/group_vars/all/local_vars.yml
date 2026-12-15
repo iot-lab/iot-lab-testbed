@@ -168,11 +168,11 @@ gateway_rootfs_tags:
 # Default open Linux images: a8, rpi4 (armhf), rpi5 (arm64) from
 # open_linux_rootfs_image, the Jetson images
 open_linux_rootfs_tags:
-  a8: 1.0.5
-  rpi4: 1.0.5
-  rpi5: 1.0.5
-  jetson-nano: 1.0.5
-  jetson-orin: 1.0.5
+  a8: 1.0.6
+  rpi4: 1.0.6
+  rpi5: 1.0.6
+  jetson-nano: 1.0.6
+  jetson-orin: 1.0.6
 
 ipv6:
   # Unique local addresses (RFC 4193) of the nodes network: global ID

@@ -19,16 +19,16 @@ open_linux_rootfs_image: fitiotlab/iot-lab-open-linux-iotlab
 #
 # A node can also select its own tag with
 # node_properties.open_linux_rootfs_tag (canary node, rollback of a single
-# node). Default: every site pre-downloads the 1.0.5 image of each of its
+# node). Default: every site pre-downloads the 1.0.6 image of each of its
 # open Linux types (only the types with nodes on the site are pulled): the
 # open A8 and Raspberry Pi 3 offer it (image=oci) next to Yocto, the Jetson
 # nodes boot it. The Raspberry Pi 3 boot files are in the debian-armhf
 # image (/boot/iotlab/rpi3), the one of the A8.
 open_linux_rootfs_tags:
-  a8: "1.0.5"
-  rpi3: "1.0.5"
-  jetson-nano: "1.0.5"
-  jetson-orin: "1.0.5"
+  a8: "1.0.6"
+  rpi3: "1.0.6"
+  jetson-nano: "1.0.6"
+  jetson-orin: "1.0.6"
 
 # Open Linux node types that can boot a root filesystem image.
 #   group:      inventory group suffix of the nodes (<site>_nodes_<group>)

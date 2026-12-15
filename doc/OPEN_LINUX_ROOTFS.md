@@ -285,7 +285,7 @@ experiment). At most 2 distros per site.
 - `open_linux_rootfs_image`: image name,
   `fitiotlab/iot-lab-open-linux-iotlab`
 - `open_linux_rootfs_tags`: tag per node type; by default every
-  type (`a8`, `rpi3`, `jetson-nano`, `jetson-orin`) has `1.0.5`, pulled on
+  type (`a8`, `rpi3`, `jetson-nano`, `jetson-orin`) has `1.0.6`, pulled on
   the sites having nodes of the type. For the open A8 and
   Raspberry Pi 3 the tag offers the image (`oci`), it no longer makes it
   the default (`open_linux_default_images`)
