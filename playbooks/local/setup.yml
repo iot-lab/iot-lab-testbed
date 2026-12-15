@@ -64,6 +64,30 @@
     - role: main/setup_oar_resources
       tags:
         - setup_oar_resources
+  tasks:
+    # The testbed manager keeps the OAR nodes in a cache for
+    # NODE_CACHE_TTL_SECONDS (10 min): a request served before
+    # setup_oar_resources added the nodes would refuse the new ones in the
+    # experiments until then. PUT /api/nodes reloads it, as
+    # playbooks/nodes/add_nodes.yml does on the sites.
+    - name: Reload the nodes of the testbed manager
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ local_api_port }}/api/nodes"
+        method: PUT
+        user: webportal
+        password: "{{ ldap.webportal_passwd }}"
+        force_basic_auth: true
+        status_code: [200, 204]
+      register: local_nodes_reload
+      # the testbed manager may still be starting
+      retries: 10
+      delay: 3
+      until: local_nodes_reload.status in [200, 204]
+      no_log: true
+      changed_when: false
+      become: false
+      tags:
+        - setup_oar_resources
 
 - name: Site services
   hosts: local_host
