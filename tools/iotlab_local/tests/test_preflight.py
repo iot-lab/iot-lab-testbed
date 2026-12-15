@@ -51,6 +51,15 @@ def test_duplicate_mac(tmp_path: Path) -> None:
     assert "used twice" in details(config(tmp_path, nodes=nodes() + nodes()))
 
 
+def test_open_nodes_of_one_gateway_share_its_mac(tmp_path: Path) -> None:
+    gateway = dict(nodes()[0], usbserial="000760000020")
+    other = dict(gateway, node_id=2, alias="nrf-2", usbserial="000760000021")
+    assert config(tmp_path, nodes=[gateway, other]) == []
+    without = {k: v for k, v in other.items() if k != "usbserial"}
+    assert "used twice" in details(config(tmp_path, nodes=[gateway, without]))
+    assert "used twice" in details(config(tmp_path, nodes=[nodes()[0], other]))
+
+
 def test_open_node_needs_poe(tmp_path: Path) -> None:
     node = dict(nodes()[0], gw_type="none", group="node_custom", archi="jetson-nano:maxwell")
     assert "poe" in details(config(tmp_path, nodes=[node]))

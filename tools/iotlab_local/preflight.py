@@ -121,7 +121,8 @@ def check_nodes(nodes: Any, mode: str) -> list[Check]:
         return [Check("Configuration", False, "no node configured",
                       "add your nodes, see conf/local/local.yml.example")]
     problems = []
-    seen: set[str] = set()
+    # MAC address -> whether the nodes seen with it all have a usbserial
+    seen: dict[str, bool] = {}
     for index, node in enumerate(nodes, start=1):
         name = node.get("alias") or f"node {index}"
 
@@ -129,11 +130,17 @@ def check_nodes(nodes: Any, mode: str) -> list[Check]:
             problems.append(Check("Configuration", False, f"{name}: {detail}", fix))
 
         mac = str(node.get("hwaddr", ""))
+        # The open nodes of a gateway with several open nodes share its MAC
+        # address, each with the usbserial of its probe; the role
+        # local/preflight checks the rest (group, serials, one gateway)
+        usbserial = bool(node.get("usbserial"))
         if not MAC_RE.match(mac):
             problem(f"invalid MAC address {mac!r}", "the format is dc:a6:32:00:00:01")
-        elif mac.lower() in seen:
-            problem(f"MAC address {mac} used twice", "each node has its own")
-        seen.add(mac.lower())
+        elif mac.lower() in seen and not (seen[mac.lower()] and usbserial):
+            problem(f"MAC address {mac} used twice",
+                    "each node has its own, except the open nodes of one gateway, "
+                    "each with its usbserial (doc/LOCAL_TESTBED.md)")
+        seen[mac.lower()] = seen.get(mac.lower(), True) and usbserial
         if node.get("group") not in GROUPS:
             problem(f"group {node.get('group')!r}", f"one of {', '.join(GROUPS)}")
         if not ARCHI_RE.match(str(node.get("archi", ""))):
