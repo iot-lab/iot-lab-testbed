@@ -5,17 +5,24 @@
 
 gateway_rootfs_image: fitiotlab/iot-lab-gateway-rootfs
 
-# Image tag deployed per gateway type. A gateway type missing from this
-# mapping keeps booting its Yocto image. Sites override or extend it in
-# their group_vars (hash_behaviour = merge), e.g. in
-# env/prod/group_vars/<site>.yml:
+# Image tag deployed per gateway type: every gateway type boots the image
+# by default (tested on the A8 and the Raspberry Pi 2, 3, 4 and 5). Sites
+# override it in their group_vars (hash_behaviour = merge), e.g. in
+# env/prod/group_vars/<site>.yml. An empty tag keeps a type on its Yocto
+# image (a merged mapping can't lose an entry):
 #
 #   gateway_rootfs_tags:
-#     rpi5: "2.11.0"
+#     rpi5: "2.13.2"     # another version
+#     rpi2: ""           # the Yocto image
 #
 # A node can also select its own tag with node_properties.gateway_rootfs_tag
-# (canary node, rollback of a single node).
-gateway_rootfs_tags: {}
+# (canary node, rollback of a single node, "" for its Yocto image).
+gateway_rootfs_tags:
+  a8: "2.14.0"
+  rpi2: "2.14.0"
+  rpi3: "2.14.0"
+  rpi4: "2.14.0"
+  rpi5: "2.14.0"
 
 # Gateway types that can boot a root filesystem image. Gateways with an
 # empty gw_type, or gw_type iotlab, are the var-som-am35 (A8) gateways.

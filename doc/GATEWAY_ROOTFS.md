@@ -7,9 +7,9 @@ site host, exported read-only over NFS and booted by the gateways as their
 root filesystem, with a RAM overlay on top of it. Every reboot starts from
 the image content again.
 
-The migration is done per gateway type and per site: a gateway boots an
-image only when a tag is selected for it in the inventory, the others keep
-booting their Yocto image (`upload_yocto`, `configure_rpi_netboot`,
+Every gateway type boots the image by default. A site keeps a type on its
+Yocto image with an empty tag in the inventory, and a node with an empty
+`gateway_rootfs_tag` (`upload_yocto`, `configure_rpi_netboot`,
 [ADD_NODES.md](ADD_NODES.md)). The same playbook deploys the root
 filesystem images of the open Linux nodes
 ([OPEN_LINUX_ROOTFS.md](OPEN_LINUX_ROOTFS.md)).
@@ -168,8 +168,9 @@ again: the root filesystem is on NFS. The interface keeps its kernel name,
 `env/common/group_vars/all/gateway_rootfs_vars.yml`:
 
 - `gateway_rootfs_image`: image name, `fitiotlab/iot-lab-gateway-rootfs`
-- `gateway_rootfs_tags`: tag per gateway type, empty by default (every
-  gateway boots its Yocto image)
+- `gateway_rootfs_tags`: tag per gateway type, the current release for
+  every type by default; an empty tag (`""`) keeps the gateways of a type on
+  their Yocto image
 - `gateway_rootfs_targets`: platform, flavour (directory of the base image
   family) and bootloader of each gateway type
 - `udev_archi_rules`: serial udev rules of the gateway images (shared with
