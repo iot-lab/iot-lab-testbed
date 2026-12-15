@@ -64,30 +64,6 @@
     - role: main/setup_oar_resources
       tags:
         - setup_oar_resources
-  tasks:
-    # The testbed manager keeps the OAR nodes in a cache for
-    # NODE_CACHE_TTL_SECONDS (10 min): a request served before
-    # setup_oar_resources added the nodes would refuse the new ones in the
-    # experiments until then. PUT /api/nodes reloads it, as
-    # playbooks/nodes/add_nodes.yml does on the sites.
-    - name: Reload the nodes of the testbed manager
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ local_api_port }}/api/nodes"
-        method: PUT
-        user: webportal
-        password: "{{ ldap.webportal_passwd }}"
-        force_basic_auth: true
-        status_code: [200, 204]
-      register: local_nodes_reload
-      # the testbed manager may still be starting
-      retries: 10
-      delay: 3
-      until: local_nodes_reload.status in [200, 204]
-      no_log: true
-      changed_when: false
-      become: false
-      tags:
-        - setup_oar_resources
 
 - name: Site services
   hosts: local_host
@@ -153,3 +129,43 @@
       tags:
         - compose
         - setup_nodes
+
+    # The testbed manager keeps the OAR nodes in a cache for
+    # NODE_CACHE_TTL_SECONDS (10 min): a request served before
+    # setup_oar_resources added the nodes would refuse the new ones in the
+    # experiments until then. PUT /api/nodes reloads it, then asks the site
+    # manager to reload its nodes (as playbooks/nodes/add_nodes.yml on the
+    # sites): last, once the site manager runs (local/compose of this play).
+    - name: Reload the nodes of the testbed manager and of the site manager
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ local_api_port }}/api/nodes"
+        method: PUT
+        user: webportal
+        password: "{{ ldap.webportal_passwd }}"
+        force_basic_auth: true
+        status_code: [200, 204]
+      register: local_nodes_reload
+      # the site manager may still be starting
+      retries: 10
+      delay: 3
+      until: local_nodes_reload.status in [200, 204]
+      failed_when: false
+      no_log: true
+      changed_when: false
+      become: false
+      tags:
+        - compose
+        - setup_oar_resources
+
+    # The cache of the testbed manager is reloaded before the call to the
+    # site manager: the new nodes are known to the API even when this fails
+    - name: Warn when the reload of the nodes failed
+      ansible.builtin.debug:
+        msg: >-
+          PUT /api/nodes answered {{ local_nodes_reload.status | default('nothing') }}:
+          the site manager didn't reload its nodes, run ./iotlab-local setup
+          again or restart it (docker restart site-manager)
+      when: local_nodes_reload.status | default(0) not in [200, 204]
+      tags:
+        - compose
+        - setup_oar_resources
