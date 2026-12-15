@@ -80,6 +80,27 @@ def test_machine(tmp_path: Path, monkeypatch: Any) -> None:
     assert "100 MB" in text
 
 
+def test_configured_ssh_key(tmp_path: Path, monkeypatch: Any) -> None:
+    """A key with another name than the defaults, set in the configuration"""
+    monkeypatch.setattr(preflight, "available_memory_mb", lambda: 100000)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh" / "iotlab_key.pub").write_text("ssh-ed25519 AAAA test\n")
+    ok = details(preflight.check_machine(lambda *_, **__: Result(0), tmp_path,
+                                         ssh_public_key="~/.ssh/iotlab_key.pub"))
+    assert "ssh" not in ok.lower()
+    missing = details(preflight.check_machine(lambda *_, **__: Result(0), tmp_path,
+                                              ssh_public_key="~/.ssh/other.pub"))
+    assert "~/.ssh/other.pub not found" in missing
+    assert "no ssh key" in details(preflight.check_machine(lambda *_, **__: Result(0), tmp_path))
+
+
+def test_configured_ssh_key_of_the_config() -> None:
+    assert preflight.configured_ssh_key({"local_user": {"ssh_public_key": "~/k.pub"}}) == "~/k.pub"
+    assert preflight.configured_ssh_key({"local_user": {"login": "x"}}) is None
+    assert preflight.configured_ssh_key({}) is None
+    assert preflight.configured_ssh_key(None) is None
+
+
 def test_command_in_sbin(tmp_path: Path, monkeypatch: Any) -> None:
     """iptables in /usr/sbin, not in the PATH of the user (Debian)"""
     def which(name: str, path: Any = None) -> Any:

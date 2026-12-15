@@ -136,14 +136,14 @@ def check_command(name: Optional[str], runner: Runner = run) -> int:
 
 def preflight_command(runner: Runner = run) -> int:
     """Every problem of this machine and of its configuration"""
-    problems = preflight.check_machine(runner)
+    config = preflight.load_config(CONFIG) if CONFIG.is_file() else None
+    problems = preflight.check_machine(runner,
+                                       ssh_public_key=preflight.configured_ssh_key(config))
     if not CONFIG.is_file():
         problems.append(Check("Configuration", False, "no conf/local/local.yml",
                               f"cp {CONFIG}.example {CONFIG}, then edit it"))
-    else:
-        config = preflight.load_config(CONFIG)
-        if config is not None:
-            problems.extend(preflight.check_config(config))
+    elif config is not None:
+        problems.extend(preflight.check_config(config))
     warning = preflight.running_warning(runner)
     if warning:
         print(f"Warning: {warning}", file=sys.stderr)

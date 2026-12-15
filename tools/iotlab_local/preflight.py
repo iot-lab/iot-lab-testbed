@@ -48,17 +48,38 @@ def installed(name: str) -> bool:
     return bool(shutil.which(name) or shutil.which(name, path=os.pathsep.join(SBIN_DIRS)))
 
 
-def check_machine(runner: Runner = run, home: Optional[Path] = None) -> list[Check]:
-    """Problems of this machine"""
+def configured_ssh_key(config: Any) -> Optional[str]:
+    """local_user.ssh_public_key of conf/local/local.yml, None when not set"""
+    if not isinstance(config, dict):
+        return None
+    key = (config.get("local_user") or {}).get("ssh_public_key")
+    return str(key) if key else None
+
+
+def check_machine(runner: Runner = run, home: Optional[Path] = None,
+                  ssh_public_key: Optional[str] = None) -> list[Check]:
+    """Problems of this machine. ssh_public_key: the public key file set in
+    the configuration (local_user.ssh_public_key), any file name; without
+    it, one of SSH_KEYS in ~/.ssh, as the role local/preflight"""
     problems = [Check(name, False, f"{name} is not installed", fix)
                 for name, fix in COMMANDS.items() if not installed(name)]
     if shutil.which("docker") and not runner(["docker", "compose", "version"]).ok:
         problems.append(Check("Docker", False, "the compose plugin is missing",
                               "install the docker-compose-plugin package"))
-    ssh_dir = (home or Path.home()) / ".ssh"
-    if not any((ssh_dir / key).is_file() for key in SSH_KEYS):
-        problems.append(Check("SSH key", False, "no ssh key in ~/.ssh",
-                              "ssh-keygen -t ed25519"))
+    if ssh_public_key:
+        key_file = Path(ssh_public_key).expanduser()
+        if home is not None and ssh_public_key.startswith("~/"):
+            key_file = home / ssh_public_key[2:]
+        if not key_file.is_file():
+            problems.append(Check("SSH key", False,
+                                  f"local_user.ssh_public_key: {ssh_public_key} not found",
+                                  "fix the path in conf/local/local.yml"))
+    else:
+        ssh_dir = (home or Path.home()) / ".ssh"
+        if not any((ssh_dir / key).is_file() for key in SSH_KEYS):
+            problems.append(Check("SSH key", False, "no ssh key in ~/.ssh",
+                                  "ssh-keygen -t ed25519, or set local_user.ssh_public_key "
+                                  "in conf/local/local.yml"))
     memory = available_memory_mb()
     if memory < MIN_MEMORY_MB:
         problems.append(Check("Memory", False, f"only {memory} MB available",
