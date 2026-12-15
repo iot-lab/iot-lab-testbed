@@ -55,4 +55,4 @@ lvm:
 # Root filesystem images of the gateways (gateway_rootfs_vars.yml): the
 # Raspberry Pi 4 gateways boot this tag
 gateway_rootfs_tags:
-  rpi4: "2.13.0"
+  rpi4: "2.14.0"

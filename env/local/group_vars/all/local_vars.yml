@@ -159,11 +159,11 @@ release_experiment_authorized_keys: "{{ local_user_ssh_public_key }}\n"
 
 # Released images, overridable in conf/local/local.yml
 gateway_rootfs_tags:
-  a8: 2.11.0-rc14
-  rpi2: 2.11.0-rc14
-  rpi3: 2.11.0-rc14
-  rpi4: 2.11.0-rc14
-  rpi5: 2.11.0-rc14
+  a8: 2.14.0
+  rpi2: 2.14.0
+  rpi3: 2.14.0
+  rpi4: 2.14.0
+  rpi5: 2.14.0
 
 # Default open Linux images: a8, rpi4 (armhf), rpi5 (arm64) from
 # open_linux_rootfs_image, the Jetson images

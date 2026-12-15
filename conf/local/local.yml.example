@@ -62,7 +62,7 @@ power:
 
 # Released images (default: env/local/group_vars/all/local_vars.yml)
 # gateway_rootfs_tags:
-#   rpi4: 2.11.0-rc14
+#   rpi4: 2.14.0
 # open_linux_rootfs_tags:
 #   jetson-nano: test
 
