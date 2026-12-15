@@ -82,3 +82,15 @@ udev_archi_rules:
     idvendor: '1366'
     idproduct: '0105'
     manufacturer: SEGGER
+  # J-Link OB with two virtual COM ports: interface, the USB interface of
+  # the console (the first port)
+  nrf54l15dk:
+    idvendor: '1366'
+    idproduct: '1069'
+    manufacturer: SEGGER
+    interface: '00'
+  nrf54lm20dk:
+    idvendor: '1366'
+    idproduct: '1068'
+    manufacturer: SEGGER
+    interface: '00'

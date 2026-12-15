@@ -8,7 +8,7 @@
 {% if board_type in udev_archi_rules and props.usbserial is defined and props.usbserial %}
 {% set usb = udev_archi_rules[board_type] %}
 # {{ node.split('.')[0] }}
-SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="{{ usb.idvendor }}", ATTRS{idProduct}=="{{ usb.idproduct }}", ATTRS{manufacturer}=="{{ usb.manufacturer }}", ATTRS{serial}=="{{ props.usbserial }}", SYMLINK+="iotlab/tty_{{ props.usbserial }}"
+SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="{{ usb.idvendor }}", ATTRS{idProduct}=="{{ usb.idproduct }}", ATTRS{manufacturer}=="{{ usb.manufacturer }}", ATTRS{serial}=="{{ props.usbserial }}",{{ ' ENV{ID_USB_INTERFACE_NUM}=="' ~ usb.interface ~ '",' if usb.interface is defined else '' }} SYMLINK+="iotlab/tty_{{ props.usbserial }}"
 {% endif %}
 {% endfor %}
 {% endif %}
