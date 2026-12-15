@@ -59,6 +59,10 @@
       - "{{ lookup('pipe', 'id -u') }}:{{ lookup('pipe', 'id -g') }}"
       - --volume
       - "{{ testbed_webportal_local_dir }}:/usr/src/testbed-webportal"
+      # the uid of the user has no account in the node image unless it is
+      # 1000 (node): HOME would be /, where npm can't write its cache
+      - -e
+      - HOME=/tmp
       - -e
       - "VUE_APP_IOTLAB_HOST={{ www_server }}"
       - "node:{{ testbed_webportal_build_node_version }}"
