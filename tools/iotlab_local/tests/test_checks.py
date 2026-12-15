@@ -35,7 +35,7 @@ def healthy(**extra: Result) -> dict[str, Result]:
     answers = {
         "curl": Result(0, "200"),
         "ls /dev/iotlab": Result(0, "ttyON_JLINK\nttyON_RPI3\n"),
-        "psql": Result(0, "Alive\n"),
+        "psql": Result(0, "nrf52840dk-2.local.iotlab.internal Alive\n"),
     }
     answers.update(extra)
     return answers
@@ -203,9 +203,10 @@ def test_jlink_not_recognized() -> None:
 
 
 def test_suspected() -> None:
-    steps = checks.check_node(GATEWAY, Fake(healthy(psql=Result(0, "Suspected\n"))))
+    steps = checks.check_node(GATEWAY, Fake(healthy(
+        psql=Result(0, "nrf52840dk-2.local.iotlab.internal Suspected\n"))))
     assert "Suspected" in steps[-1].detail
-    assert "oarnodesetting" in steps[-1].fix
+    assert "oarnodesetting -s Alive -h nrf52840dk-2.local.iotlab.internal" in steps[-1].fix
 
 
 def test_unknown_in_oar() -> None:

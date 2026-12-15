@@ -219,11 +219,14 @@ def why_no_network(node: Node, runner: Runner) -> Check:
 
 def check_oar(node: Node, runner: Runner) -> Check:
     """State of the node for the experiments"""
-    query = ("select state from resources where network_address like "
+    # network_address and state, the OAR name of the node is its full name
+    query = ("select network_address, state from resources where network_address like "
              f"'{node.name}.%' or network_address = '{node.name}'")
     result = runner(["docker", "exec", "oar-postgres", "psql", "-U", "oar", "-d", "oar",
-                     "-At", "-c", query])
-    states = set(result.output.split())
+                     "-At", "-F", " ", "-c", query])
+    rows = [line.split() for line in result.output.splitlines() if len(line.split()) == 2]
+    states = {state for _, state in rows}
+    oar_name = rows[0][0] if rows else node.name
     if not result.ok or not states:
         return Check("Experiments", False, "this node is not known",
                      "./iotlab-local setup")
@@ -232,7 +235,7 @@ def check_oar(node: Node, runner: Runner) -> Check:
     return Check("Experiments", False,
                  f"state {', '.join(sorted(states))}: experiments are refused",
                  f"it comes back alone once it answers, or now: docker exec oar-server "
-                 f"oarnodesetting -s Alive -h {node.name}")
+                 f"oarnodesetting -s Alive -h {oar_name}")
 
 
 def check_deployed_image(node: Node, runner: Runner) -> Optional[Check]:
