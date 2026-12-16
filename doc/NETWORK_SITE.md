@@ -90,6 +90,26 @@ host:
 For example, a WAN that is a tunnel interface (`tun1`) set up by `/etc/network/interfaces` on
 the host.
 
+### Applying the configuration
+
+The role writes `/etc/network/interfaces` and brings up `brservers` and `brnodes`
+(`ifup`), but never takes the WAN interface down: it carries the connection of the
+playbook. Its IPv6 stanza, and a changed line of a bridge already up (`ifup` is then a
+no-op), would only be applied at the next reboot. So, when `ipv6` is set, the role also
+applies them live with `ip -6 ... replace` (nothing removed, IPv4 untouched):
+
+- the WAN address `ipv6.ipaddr6` and the default route via `ipv6.gateway6`, on
+  `host.iface` (`brwan` in Trunk mode);
+- the route of the users' prefixes `ipv6.srvssh_prefix6` via the SSH frontend
+  (`ipv6.srvssh6`), on `brservers`.
+
+The other changes of the file (IPv4 of the WAN, VLANs, bridge members) still need a reboot
+of the site host, or a manual `ifdown`/`ifup` from its console.
+
+To check on a site host: `ip -6 addr show dev <WAN> scope global`, `ip -6 route show
+default` and `ip -6 route get <an address of srvssh_prefix6>` (via the frontend, not the
+WAN); `ping -6 -c3 2001:4860:4860::8888` from the host and from the frontend.
+
 ## macvlan and container addressing
 
 A network shim (or shim interface) is a virtual interface used in containerized environments,

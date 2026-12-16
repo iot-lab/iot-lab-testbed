@@ -143,6 +143,41 @@
     cmd: ifup brservers
   ignore_errors: true
 
+# The IPv6 of the uplink is in the interfaces file but the uplink is never
+# brought down and up again (it carries the connection of this playbook): on
+# a new or reinstalled host its address and default route were only applied
+# at the next reboot (Lille and Saclay, 2026-12-16). Same for a changed line
+# of a bridge already up (ifup is then a no-op): the route of the users'
+# prefixes. Applied here with replace: nothing removed, IPv4 untouched.
+- name: Apply the IPv6 of the uplink and the route of the users' prefixes
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      state() {
+        ip -6 -o addr show dev {{ local_uplink6 }} scope global
+        ip -6 route show default
+        {% if ipv6.srvssh_prefix6 is defined and ipv6.srvssh6 is defined %}
+        ip -6 route show {{ ipv6.srvssh_prefix6 }}
+        {% endif %}
+      }
+      before=$(state)
+      ip -6 addr replace {{ ipv6.ipaddr6 }}/{{ ipv6.netmask6 }} dev {{ local_uplink6 }}
+      ip -6 route replace default via {{ ipv6.gateway6 }} dev {{ local_uplink6 }}
+      {% if ipv6.srvssh_prefix6 is defined and ipv6.srvssh6 is defined %}
+      ip -6 route replace {{ ipv6.srvssh_prefix6 }} via {{ ipv6.srvssh6 }} dev brservers onlink
+      {% endif %}
+      [ "$before" = "$(state)" ] || echo changed
+    executable: /bin/bash
+  vars:
+    # the interface of the inet6 stanza with the gateway: brwan in trunk mode
+    local_uplink6: "{{ 'brwan' if template_name.endswith('_trunk') else host.iface }}"
+  register: configure_network_ipv6
+  changed_when: "'changed' in configure_network_ipv6.stdout"
+  when:
+    - ipv6 is defined and ipv6_enabled | default(true) | bool
+    - ipv6.ipaddr6 is defined and ipv6.gateway6 is defined
+    - host.manage_interfaces | default(true) | bool
+
 # Docker macvlan networks for servers/nodes are tied to brservers/brnodes,
 # which ifupdown tears down and recreates fresh at every boot; Docker does
 # not reliably reattach to them on its own if it starts first. The

@@ -83,6 +83,10 @@ The `configure_network` role supports three modes (Default, Dedicated, Trunk), s
 automatically from the `host` variables, plus a Docker `macvlan` setup for container
 addressing. See [NETWORK_SITE.md](NETWORK_SITE.md) for the full explanation.
 
+The role never takes the WAN interface down: the IPv6 of the WAN and the route of the users'
+prefixes are applied live, the other changes of the interfaces file at the next reboot of the
+host (NETWORK_SITE.md, Applying the configuration).
+
 
 ## Add the srvssh guest entry in the SSH config
 
