@@ -232,6 +232,71 @@ services:
         cp /etc/letsencrypt/live/{{ www_server }}/privkey.pem /etc/iotlab/ssl/private/ssl-iot-lab.key &&
         python3 -c 'import socket; s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(\"/var/run/docker.sock\"); s.send(b\"POST /containers/www/restart HTTP/1.1\r\nHost: localhost\r\n\r\n\"); s.recv(200)'"
 
+{% if monitoring_enabled | default(false) %}
+  # Monitoring of the host (doc/MONITORING.md): Prometheus scrapes the
+  # node_exporter of the host, cadvisor and the guests; nginx exposes it to
+  # the federation of the monitoring server (https, basic auth, DNAT of
+  # tcp/9090 from sup.external_ip in configure_iptables)
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:{{ prometheus_version }}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.size={{ host_monitoring_retention_size | default('5GB') }}
+      - --storage.tsdb.retention.time={{ host_monitoring_retention_time | default('15d') }}
+      - --web.listen-address=:9091
+    volumes:
+      - {{ conf_root_path }}/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - {{ data_root_path }}/prometheus:/prometheus
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvprometheus }}
+    logging:
+      driver: syslog
+      options:
+        tag: prometheus
+    restart: always
+
+  cadvisor:
+    container_name: cadvisor
+    image: gcr.io/cadvisor/cadvisor:{{ cadvisor_version }}
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      # data_root of common/install_docker
+      - /{{ iotlab_partition_name }}/data/docker:/var/lib/docker:ro
+    devices:
+      - /dev/kmsg
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvcadvisor }}
+    logging:
+      driver: syslog
+      options:
+        tag: cadvisor
+    restart: always
+
+  nginx:
+    container_name: nginx
+    image: nginx:{{ nginx_version }}
+    volumes:
+      - {{ conf_root_path }}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - {{ conf_root_path }}/nginx/htpasswd:/etc/nginx/htpasswd:ro
+      - {{ conf_root_path }}/nginx/prometheus.crt:/etc/nginx/prometheus.crt:ro
+      - {{ conf_root_path }}/nginx/prometheus.key:/etc/nginx/prometheus.key:ro
+    depends_on:
+      - prometheus
+    networks:
+      iotlab:
+        ipv4_address: {{ services.srvnginx }}
+    logging:
+      driver: syslog
+      options:
+        tag: nginx
+    restart: always
+{% endif %}
+
 networks:
   iotlab:
     driver: bridge

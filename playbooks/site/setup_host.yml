@@ -132,6 +132,16 @@
     - role: site/host/release_experiment
       tags:
         - release_experiment
+    - role: common/install_node_exporter
+      when: monitoring_enabled | default(false)
+      tags:
+        - install_node_exporter
+        - monitoring
+    - role: common/configure_host_monitoring
+      when: monitoring_enabled | default(false)
+      tags:
+        - configure_host_monitoring
+        - monitoring
     - role: site/host/configure_docker
       tags:
         - configure_docker

@@ -126,5 +126,10 @@ mail:
   smtp_host: localhost
   smtp_port: 25
 
+# Monitoring of the hosts (doc/MONITORING.md): node_exporter, cadvisor and a
+# Prometheus per main and site host, federated over tcp/9090 by the
+# monitoring server at sup.external_ip only. Needs monitoring_federation_password
+# (vault) when enabled.
+monitoring_enabled: false
 sup:
     external_ip: 192.0.2.1

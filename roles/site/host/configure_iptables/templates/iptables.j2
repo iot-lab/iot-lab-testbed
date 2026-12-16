@@ -24,9 +24,11 @@ SRV_WS={{ services.srvws }}
 {# SRV_CAM={{ services.srvcam }} #}
 SRV_SSH={{ guest.srvssh }}
 SRV_NFS_NODES={{ brnodes_srvnfs_ipaddr }}
-{# SRV_PROM={{ services.srvprometheus }}
+{% if monitoring_enabled | default(false) %}
+SRV_PROM={{ services.srvprometheus }}
 SRV_NGINX={{ services.srvnginx }}
-SERVICE_MONITORING={{ sup.external_ip }} #}
+SERVICE_MONITORING={{ sup.external_ip }}
+{% endif %}
 
 NETWORK_A8={{ brnodes_a8_network }}/21
 
@@ -123,15 +125,20 @@ $IPTABLES -A FORWARD -s $SRV_EH -d $NETWORK_A8 -p tcp --dport 22 -j ACCEPT
 $IPTABLES -A FORWARD -s $SRV_WS -d $NETWORK_A8 -p tcp --dport 22 -j ACCEPT
 $IPTABLES -A FORWARD -i $ITF_NODES -d $NETWORK_A8 -p tcp --dport 20000 -j ACCEPT
 
+{% if monitoring_enabled | default(false) %}
 # Redirect Prometheus Federation pull traffic on port 9090 to SRV_NGINX
-#$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 9090 -j DNAT -s $SERVICE_MONITORING --to $SRV_NGINX:9090
-#$IPTABLES -A FORWARD -p tcp -s $SERVICE_MONITORING -d $SRV_NGINX --dport 9090 -j ACCEPT
+# (doc/MONITORING.md): only from the monitoring server of this platform
+$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 9090 -j DNAT -s $SERVICE_MONITORING --to $SRV_NGINX:9090
+$IPTABLES -A FORWARD -p tcp -s $SERVICE_MONITORING -d $SRV_NGINX --dport 9090 -j ACCEPT
+{% endif %}
 
 # authorize SNMP
 #$IPTABLES -A FORWARD -i $ITF_SERVERS -m udp -p udp --dport 161:162 -j ACCEPT
 
+{% if monitoring_enabled | default(false) %}
 # Allow node exporter from SRV_PROM
-#$IPTABLES -A INPUT -i $ITF_MACVLAN_SERVERS -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+$IPTABLES -A INPUT -i $ITF_MACVLAN_SERVERS -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+{% endif %}
 
 # Source local file if available
 if [ -f "$IPTABLES_LOCAL_FILE" ]; then

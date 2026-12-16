@@ -17,9 +17,9 @@ docker_nfs_version: latest
 docker_cron_version: latest
 docker_websocket_version: "0.6.0"
 docker_camera_proxy_version: "0.2.0"
-docker_prometheus_version: latest
-docker_cadvisor_version: latest
-docker_nginx_version: latest
+docker_prometheus_version: v3.17.0
+docker_cadvisor_version: v0.61.1
+docker_nginx_version: 1.30.9-alpine
 
 docker_brnodes_srveh_ipaddr: "172.16.{{ brnodes_srv_subnet }}.193"
 docker_brnodes_srvdhcp_ipaddr: "172.16.{{ brnodes_srv_subnet }}.194"

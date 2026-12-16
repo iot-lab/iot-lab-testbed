@@ -21,7 +21,9 @@ SRV_SSH={{ guest.srvssh }}
      | selectattr('midspan_ip', 'defined')
      | map(attribute='midspan_ip')
      | select | unique | sort | list %}
-{# SRV_PROM={{ srvprometheus }} #}
+{% if monitoring_enabled | default(false) %}
+SRV_PROM={{ services.srvprometheus }}
+{% endif %}
 
 
 ####################################################################
@@ -81,7 +83,9 @@ $IPTABLES -A INPUT -i $WAN -p tcp --dport 22 -j ACCEPT
 $IPTABLES -A INPUT -i $WAN -p tcp --dport 2222 -j ACCEPT
 # Allow SSH input from open-a8 nodes
 $IPTABLES -A INPUT -i $WAN_NODES -p tcp --dport 22 -j ACCEPT
-# Allow Node Exporter polling from SRVPROM server
-#$IPTABLES -A INPUT -i $WAN -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+{% if monitoring_enabled | default(false) %}
+# Allow Node Exporter polling from the Prometheus of the site host
+$IPTABLES -A INPUT -i $WAN -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+{% endif %}
 # timeout with node's site not booking by an experiment
 $IPTABLES -A OUTPUT -o $WAN_NODES -j REJECT

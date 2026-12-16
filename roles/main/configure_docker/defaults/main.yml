@@ -13,6 +13,6 @@ tm_workers: 4
 # import the application on a loaded host)
 tm_worker_healthcheck_timeout: 30
 www_version: latest
-prometheus_version: latest
-cadvisor_version: latest
-nginx_version: latest
+prometheus_version: v3.17.0
+cadvisor_version: v0.61.1
+nginx_version: 1.30.9-alpine

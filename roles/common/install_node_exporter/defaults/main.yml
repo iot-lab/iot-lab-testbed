@@ -1,0 +1,13 @@
+---
+# Prometheus node_exporter, run by systemd on the host (doc/MONITORING.md).
+# The release archive is checked against the sha256 of the release.
+node_exporter_version: "1.13.1"
+node_exporter_sha256: 5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477
+node_exporter_listen_address: ":9100"
+# Same uid and gid as the install_lib recipes, so the existing users match
+node_exporter_uid: 203
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+# Collectors beyond the defaults: systemd for the SystemdServiceFailed alert
+# of the monitoring server
+node_exporter_extra_flags:
+  - --collector.systemd

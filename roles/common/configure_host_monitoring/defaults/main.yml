@@ -1,0 +1,19 @@
+---
+# Prometheus of a main or site host, federated by the monitoring server of
+# its platform through nginx (https, basic auth, port 9090). doc/MONITORING.md
+host_monitoring_conf_dir: "{{ conf_root_path }}/prometheus"
+host_monitoring_nginx_dir: "{{ conf_root_path }}/nginx"
+host_monitoring_retention_size: 5GB
+host_monitoring_retention_time: 15d
+# Address of the host on its servers network (brservers or br-iotlab), where
+# the Prometheus container reaches the node_exporter of the host
+host_monitoring_host_ipaddr: "192.168.{{ host.brservers_subnet }}.254"
+# Guests running a node_exporter (job guest): the frontend on the sites
+host_monitoring_guests: "{{ {'srvssh': guest.srvssh} if (guest | default({})).srvssh is defined else {} }}"
+# Basic auth user of the federation; monitoring_federation_password is in
+# the vault (the monitoring server uses the same one)
+host_monitoring_federation_user: admin
+host_monitoring_data_dir: "{{ data_root_path }}/prometheus"
+# Name label of the host: www_server on a main host (two main hosts of a
+# platform must not share a name), <site_name>.<domain> on a site host
+host_monitoring_name: "{{ www_server | default(site_name ~ '.' ~ dns.domain) }}"

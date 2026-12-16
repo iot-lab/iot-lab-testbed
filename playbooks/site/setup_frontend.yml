@@ -81,6 +81,11 @@
     - role: site/frontend/configure_network
       tags:
         - configure_network
+    - role: common/install_node_exporter
+      when: monitoring_enabled | default(false)
+      tags:
+        - install_node_exporter
+        - monitoring
     - role: site/frontend/configure_iptables
       tags:
         - configure_iptables

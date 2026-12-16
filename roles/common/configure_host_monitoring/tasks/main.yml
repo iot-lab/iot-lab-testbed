@@ -1,0 +1,83 @@
+---
+- name: Check that the federation password is set
+  ansible.builtin.assert:
+    that:
+      - monitoring_federation_password is defined
+      - monitoring_federation_password | length > 0
+    fail_msg: monitoring_federation_password (vault) is needed when monitoring_enabled is true
+    quiet: true
+
+- name: Create the Prometheus and nginx configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ host_monitoring_conf_dir }}"
+    - "{{ host_monitoring_nginx_dir }}"
+
+# The prom/prometheus image runs as nobody (65534)
+- name: Create the Prometheus data directory
+  ansible.builtin.file:
+    path: "{{ host_monitoring_data_dir }}"
+    state: directory
+    owner: "65534"
+    group: "65534"
+    mode: "0755"
+
+- name: Deploy prometheus.yml
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ host_monitoring_conf_dir }}/prometheus.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy nginx.conf
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: "{{ host_monitoring_nginx_dir }}/nginx.conf"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Self-signed: the monitoring server does not check it (insecure_skip_verify),
+# as with the install_lib certificate. Made once, kept afterwards.
+- name: Create the self-signed certificate of the federation endpoint
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650
+      -subj "/CN={{ site_name }}.{{ dns.domain }}"
+      -keyout {{ host_monitoring_nginx_dir }}/prometheus.key
+      -out {{ host_monitoring_nginx_dir }}/prometheus.crt
+    creates: "{{ host_monitoring_nginx_dir }}/prometheus.crt"
+
+- name: Restrict the private key of the federation endpoint
+  ansible.builtin.file:
+    path: "{{ host_monitoring_nginx_dir }}/prometheus.key"
+    owner: root
+    group: root
+    mode: "0600"
+
+# SHA-512 crypt, read by nginx through crypt(); the salt is derived from the
+# host name so that the hash, and the file, only change with the password
+- name: Hash the federation password
+  ansible.builtin.command:
+    cmd: "openssl passwd -6 -stdin -salt {{ (inventory_hostname | hash('sha1'))[:16] }}"
+    stdin: "{{ monitoring_federation_password }}"
+  register: host_monitoring_hash
+  changed_when: false
+  # Read only: the hash is needed by the next task in check mode too
+  check_mode: false
+  no_log: true
+
+- name: Deploy the htpasswd of the federation endpoint
+  ansible.builtin.copy:
+    content: "{{ host_monitoring_federation_user }}:{{ host_monitoring_hash.stdout }}\n"
+    dest: "{{ host_monitoring_nginx_dir }}/htpasswd"
+    owner: root
+    group: root
+    mode: "0644"
+  no_log: true

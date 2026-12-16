@@ -1,0 +1,39 @@
+# {{ ansible_managed }}
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+  scrape_timeout: 10s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9091']
+        labels:
+          name: '{{ host_monitoring_name }}'
+          site: '{{ site_name }}'
+          platform: '{{ platform }}'
+  - job_name: kvm
+    static_configs:
+      - targets: ['{{ host_monitoring_host_ipaddr }}:9100']
+        labels:
+          name: 'kvm.{{ host_monitoring_name }}'
+          site: '{{ site_name }}'
+          platform: '{{ platform }}'
+  - job_name: cadvisor
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          name: 'kvm.{{ host_monitoring_name }}'
+          site: '{{ site_name }}'
+          platform: '{{ platform }}'
+{% if host_monitoring_guests %}
+  - job_name: guest
+    static_configs:
+{% for guest_name, guest_ip in host_monitoring_guests | dictsort %}
+      - targets: ['{{ guest_ip }}:9100']
+        labels:
+          name: '{{ guest_name }}.{{ site_name }}.{{ dns.domain }}'
+          site: '{{ site_name }}'
+          platform: '{{ platform }}'
+{% endfor %}
+{% endif %}

@@ -37,6 +37,10 @@ services:
   srvtftp: 192.168.1.196
   srvcron: 192.168.1.197
   srvws: 192.168.1.198
+  # Monitoring (monitoring_enabled, doc/MONITORING.md)
+  srvprometheus: 192.168.1.200
+  srvcadvisor: 192.168.1.201
+  srvnginx: 192.168.1.202
 # IPv6 (remove it for an IPv4 only site): a /60 routed to the site, one /64
 # for the open A8 nodes, one per A8 M3 co-processor, one for the servers
 ipv6:

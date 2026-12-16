@@ -17,9 +17,11 @@ SRV_OAR_SERVER={{ services.srvoar_server }}
 SRV_TM={{ services.srvtm }}
 SRV_TM_OLD={{ services.srvtm_old }}
 SRV_WWW={{ services.srvwww }}
-#SRV_PROM={{ services.srvprometheus }}
-#SRV_NGINX={{ services.srvnginx }}
-#SERVICE_MONITORING={{ sup.external_ip }}
+{% if monitoring_enabled | default(false) %}
+SRV_PROM={{ services.srvprometheus }}
+SRV_NGINX={{ services.srvnginx }}
+SERVICE_MONITORING={{ sup.external_ip }}
+{% endif %}
 
 ####################################################################
 # Flush
@@ -100,9 +102,14 @@ $IPTABLES -t nat -A POSTROUTING -o $WAN -j MASQUERADE
 $IPTABLES -A FORWARD -i $SERVERS_IFACE -o $WAN -j ACCEPT
 $IPTABLES -A FORWARD -i $CONTAINER_DEFAULT_IFACE -o $WAN -j ACCEPT
 
+{% if monitoring_enabled | default(false) %}
 # Redirect Prometheus Federation pull traffic on port 9090 to SRV_NGINX
-#$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 9090 -j DNAT -s $SERVICE_MONITORING --to $SRV_NGINX:9090
-#$IPTABLES -A FORWARD -p tcp -s $SERVICE_MONITORING -d $SRV_NGINX --dport 9090 -j ACCEPT
+# (doc/MONITORING.md): only from the monitoring server of this platform
+$IPTABLES -t nat -A PREROUTING -p tcp -i $WAN --dport 9090 -j DNAT -s $SERVICE_MONITORING --to $SRV_NGINX:9090
+$IPTABLES -A FORWARD -p tcp -s $SERVICE_MONITORING -d $SRV_NGINX --dport 9090 -j ACCEPT
+{% endif %}
 
+{% if monitoring_enabled | default(false) %}
 # Allow node exporter from SRV_PROM
-#$IPTABLES -A INPUT -i $SERVERS_IFACE -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+$IPTABLES -A INPUT -i $SERVERS_IFACE -s $SRV_PROM -p tcp --dport 9100 -j ACCEPT
+{% endif %}
