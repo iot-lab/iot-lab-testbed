@@ -83,5 +83,9 @@ iface brnodes inet6 static
 iface brservers inet6 static
         address {{ ipv6.brservers_ipaddr6 }}
         netmask 64
-        up ip route add {{ ipv6.srvssh_prefix6 }} via {{ ipv6.srvssh6 }}
+        # users' prefixes, to the SSH frontend. dev and onlink: accepted while
+        # the bridge has no carrier yet (frontend VM not started at boot), the
+        # route was then missing (Grenoble, 2026-12-16); replace: no error when
+        # it is already there
+        up ip -6 route replace {{ ipv6.srvssh_prefix6 }} via {{ ipv6.srvssh6 }} dev brservers onlink
 
