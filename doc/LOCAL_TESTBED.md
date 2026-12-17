@@ -42,6 +42,16 @@ what fails.
 ./iotlab-local sdcard <node> <device>   # write the SD card of a Raspberry Pi
 ```
 
+Why the sudo password: the setup turns this machine into the site of the
+testbed. It runs as root to create the bridge of the nodes network
+(NetworkManager), the forwarding and NAT rules of the nodes, the node names
+in `/etc/hosts`, the NFS and loop kernel modules, a boot unit, and
+`/iotlab`, owned by root. It installs no package and doesn't touch the
+hostname, DNS, NTP, firewall or disks of this machine: the full list is in
+[What the setup changes](#what-the-setup-changes), and how to undo it in
+[Removing the testbed](#removing-the-testbed). The password is the one of
+your login on this machine; the playbooks ask for it with `-K`.
+
 `power` needs a PoE switch, and asks for no confirmation: it interrupts the
 experiment of the node, and powering a gateway also cuts its open node. All the
 output of a playbook is in `~/.local/share/iotlab-local/<playbook>.log`, and a
@@ -231,6 +241,8 @@ root. Run it again after a change of `conf/local/local.yml`: it is
 idempotent. Tags restrict a run (`--tags compose`, `--tags
 configure_dhcp`, ...); the checks of the `local/preflight` role always run.
 
+### What the setup changes
+
 What the playbook changes on this machine:
 
 - NetworkManager connections `iotlab-nodes` (bridge `br-iotlab-nodes`,
@@ -244,7 +256,8 @@ What the playbook changes on this machine:
   `DOCKER-USER` rules (forward the nodes out, their replies in, the web
   shell of the websocket service to the nodes) and the NAT of the nodes;
   nothing is flushed;
-- the `nfs` and `nfsd` modules (`/etc/modules`);
+- the `nfs` and `nfsd` modules (`/etc/modules`) and the `loop` module
+  (`/etc/modules-load.d/loop.conf`), for the disks of the experiments;
 - a block of node names (and aliases) in `/etc/hosts`;
 - `/iotlab` (configuration, data, compose files);
 - the image `fitiotlab/iot-lab-site-command:local`, built from
@@ -288,6 +301,23 @@ Alive` in the oar-server container).
 To start from scratch, stop the testbed before deleting `iotlab_dir` and
 `~/.local/share/iotlab-local`: containers still running would keep their old
 passwords.
+
+## Removing the testbed
+
+There is no uninstall command. `stop.yml` (above) removes the containers,
+the nodes network and its rules, and disables the boot unit; then, as
+root, remove what stays:
+
+```bash
+sudo rm /etc/systemd/system/iotlab-local-net.service /usr/local/sbin/iotlab-local-net
+sudo systemctl daemon-reload
+sudo sed -i '/# BEGIN IOT-LAB LOCAL TESTBED NODES/,/# END IOT-LAB LOCAL TESTBED NODES/d' /etc/hosts   # the node names
+sudo sed -i '/^nfsd\?$/d' /etc/modules                # unless NFS is used for something else
+sudo rm /etc/modules-load.d/loop.conf
+sudo rm -r /iotlab                                    # iotlab_dir: configuration and data
+rm -r ~/.local/share/iotlab-local                     # secrets, env file and logs
+sudo docker image ls | grep -E 'fitiotlab|iot-lab'    # then docker image rm the images you don't need
+```
 
 ## Secrets
 
