@@ -351,10 +351,10 @@ Your `~/.iotlabrc` (IoT-LAB credentials) is never touched: the CLI reads
 the local credentials from `IOTLAB_PASSWORD_FILE`.
 
 The CLI builds the node names of `-l <site>,<archi>,<ids>` with the domain
-of `IOTLAB_DOMAIN` (`iotlab.internal`): cli-tools `feat/domain-env`, not
-released yet. An older CLI uses the domain of the IoT-LAB testbed and the
-testbed manager refuses the nodes (`Invalid experiment nodes part`): select
-them by their properties instead, e.g. `-l
+of `IOTLAB_DOMAIN` (`iotlab.internal`): cli-tools 3.4.0 or later. An older
+CLI uses the domain of the IoT-LAB testbed and the testbed manager refuses
+the nodes (`Invalid experiment nodes part`): select them by their
+properties instead, e.g. `-l
 1,archi=nrf52840dk:multi+site=local,firmware.elf`.
 
 Node names: `<group>-<node_id>.local.iotlab.internal` (site `local`,
