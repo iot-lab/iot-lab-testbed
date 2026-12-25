@@ -2,9 +2,9 @@
 # Compose file of the main server (local-main) or of the site (local-site):
 # docker-compose.<local_compose_kind>.yml.j2
 local_compose_kind: "{{ 'main' if inventory_hostname in groups['main_host'] else 'site' }}"
-# Pull the missing images only: the site-command image is built on this
-# machine, not in a registry. Update the published images with
-# docker compose pull (doc/LOCAL_TESTBED.md).
+# Pull the missing images only: an image built on this machine
+# (local_site_command_version: local) is not in a registry. Update the
+# published images with docker compose pull (doc/LOCAL_TESTBED.md).
 local_compose_pull: missing
 
 # Images: same defaults as roles/main/configure_docker and

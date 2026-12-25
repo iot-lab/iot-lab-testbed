@@ -62,10 +62,12 @@ switch:
 
 # site-command container: the site commands of the site manager (node power,
 # user images), on the servers network and on the nodes network (the
-# switch), image built from docker/site-command
+# switch). Published image of docker/site-command; the version "local" is
+# built on this machine, to test a change of docker/site-command
 local_site_command_ipaddr: "192.168.{{ local_servers_subnet }}.198"
 local_site_command_nodes_ipaddr: "172.16.{{ local_nodes_srv_subnet }}.197"
-local_site_command_image: fitiotlab/iot-lab-site-command:local
+local_site_command_version: 1.0.0-rc1
+local_site_command_image: "fitiotlab/iot-lab-site-command:{{ local_site_command_version }}"
 
 # Port of the testbed manager API on 127.0.0.1 (IOTLAB_API_URL of the CLI)
 local_api_port: 8081

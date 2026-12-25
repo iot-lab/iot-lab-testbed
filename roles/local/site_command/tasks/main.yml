@@ -1,8 +1,8 @@
 ---
 # site-command container (docker/site-command): the forced command of the
 # site manager key (iotlab-site-command) runs the node power and user image
-# commands, as on the site hosts. Its image is built here, its service is
-# in the site compose file.
+# commands, as on the site hosts. Its service is in the site compose file,
+# with the published image; the version "local" of the image is built here.
 
 - name: Create the site-command directories
   ansible.builtin.file:
@@ -69,6 +69,7 @@
   register: local_site_command_image_before
   changed_when: false
   failed_when: false
+  when: local_site_command_version == 'local'
 
 # Rebuilt at each run, from the cache when docker/site-command is unchanged
 - name: Build the image of the site-command container
@@ -84,3 +85,4 @@
   changed_when: >-
     local_site_command_build.stdout | trim
     != local_site_command_image_before.stdout | default('') | trim
+  when: local_site_command_version == 'local'

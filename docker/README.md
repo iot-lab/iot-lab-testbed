@@ -41,4 +41,8 @@ Push an image (`docker login` first), then select its tag in the inventory
     $ make -C docker push-dhcp TAG=<tag>
 
 The CI (`.github/workflows/docker.yml`) builds every image when the
-`docker` directory changes.
+`docker` directory changes. When a git tag is pushed, it also publishes
+the `site-command` image with this tag (secrets `DOCKERHUB_USERNAME` and
+`DOCKERHUB_TOKEN` of the repository); then select it for the local
+testbed (`local_site_command_version`,
+`env/local/group_vars/all/local_vars.yml`).

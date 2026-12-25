@@ -260,8 +260,6 @@ What the playbook changes on this machine:
   (`/etc/modules-load.d/loop.conf`), for the disks of the experiments;
 - a block of node names (and aliases) in `/etc/hosts`;
 - `/iotlab` (configuration, data, compose files);
-- the image `fitiotlab/iot-lab-site-command:local`, built from
-  `docker/site-command`;
 - the web portal, built in a `node` container as you, in
   `/tmp/testbed-webportal` (removed after the build).
 
@@ -504,6 +502,10 @@ key, restricted to `iotlab-site-command` (`on|off|cycle <node>`,
 `user-image pull ...`). The container is root on this machine through
 the Docker socket.
 
+Its image is published, `fitiotlab/iot-lab-site-command`. To test a
+change of `docker/site-command`, set `local_site_command_version: local`
+in `conf/local/local.yml`: the playbook builds the image at each run.
+
 User images (`image` association of the open Linux nodes in
 `iotlab-experiment submit`, cli-tools `feat/user-images`):
 pulled by the Docker of this machine, unpacked in
@@ -526,11 +528,11 @@ missing images: update the published ones with
 
 ```bash
 sudo docker compose -f /iotlab/docker-compose.main.yml pull
-sudo docker compose -f /iotlab/docker-compose.site.yml pull --ignore-pull-failures
+sudo docker compose -f /iotlab/docker-compose.site.yml pull
 ```
 
-then the playbook (`--tags compose`). The site-command image is rebuilt
-at each run, the web portal when asked (`-e local_webportal_build=always`).
+then the playbook (`--tags compose`). The web portal is built again when
+asked (`-e local_webportal_build=always`).
 
 ## Addresses
 
