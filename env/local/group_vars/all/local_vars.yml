@@ -82,7 +82,7 @@ local_webportal_build: missing
 # testbed-webportal Vue 3 (API and websockets on the origin of the page):
 # a commit of its release-candidate branch, with the local build mode (not
 # in the released versions, v1.5 and earlier)
-testbed_webportal_version: 10358905b44b974dd7438987f0b22e7b4c57f429
+testbed_webportal_version: 3643cc020bf02cc0316873dc10d860ff489a16a7
 # npm run build:local (VUE_APP_IOTLAB_LOCAL=true, base /testbed/): no login,
 # signup, password reset, logout nor admin pages, the user of /api
 # (authenticated by Apache, roles/local/www); no credential in the build.
