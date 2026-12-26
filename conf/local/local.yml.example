@@ -59,12 +59,14 @@ power:
 
 # Web portal, http://localhost:<local_www_port>/testbed/ (default 8080, on
 # 127.0.0.1 only), without login: anything that reaches the port acts as
-# the default user (doc/LOCAL_TESTBED.md, Web portal). Built when missing (local_webportal_build: missing,
-# always or never) from testbed_webportal_url at testbed_webportal_version;
-# the Vue 3 portal is not published yet: a local clone of testbed-webportal
+# the default user (doc/LOCAL_TESTBED.md, Web portal). Built when missing
+# (local_webportal_build: missing, always or never) from its public
+# repository; testbed_webportal_url and testbed_webportal_version only to
+# build your own changes, from a local clone
 # local_www_port: 8080
 # local_webportal_build: missing
 # testbed_webportal_url: /path/to/testbed-webportal
+# testbed_webportal_version: my-branch
 
 # Released images (default: env/local/group_vars/all/local_vars.yml)
 # gateway_rootfs_tags:

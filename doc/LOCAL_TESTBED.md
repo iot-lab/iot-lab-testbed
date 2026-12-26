@@ -453,19 +453,21 @@ skips it:
 ansible-playbook -K playbooks/local/setup.yml --tags webportal -e local_webportal_build=always
 ```
 
-The version is `testbed_webportal_version` (default: the Vue 3 commit
-7cb7e39 of testbed-webportal, with the local build mode; a branch, a tag
-or a commit) of
-`testbed_webportal_url`. The Vue 3 portal is not published yet: until it
-is, clone testbed-webportal and set in `conf/local/local.yml`
+The setup clones the portal from its public repository
+(`testbed_webportal_url`) at `testbed_webportal_version` (by default a
+commit of its `release-candidate` branch): nothing to clone or to set. To
+build your own changes, commit them in a local clone and set in
+`conf/local/local.yml`
 
 ```yaml
 testbed_webportal_url: /path/to/testbed-webportal
+testbed_webportal_version: my-branch
 ```
 
-or `local_webportal_build: never` (the setup stops on a failed build).
-The released versions (v1.5 and earlier) call `https://<host>/api` and
-don't work here, nor the versions without `build:local`.
+(a branch, a tag or a commit), then build again with the command above.
+The setup stops on a failed build. The released versions (v1.5 and
+earlier) call `https://<host>/api` and don't work here, nor the versions
+without `build:local`.
 
 New password of the default user: change it through the API (any
 password of the policy: an upper case letter, three lower case ones, a
@@ -589,7 +591,7 @@ node, with the fix.
 | `Invalid nodes state` when submitting | same as above | `./iotlab-local check <node>` |
 | `HTTP Error 401` of the CLI | the environment of the local testbed is not loaded | `source ~/.local/share/iotlab-local/env` |
 | SD card I/O errors | card or reader | try another one: `./iotlab-local sdcard` verifies what it writes |
-| The setup stops on `Clone testbed-webportal repository` or `Checkout requested version` | the Vue 3 portal is not published | `testbed_webportal_url` to a local clone in `conf/local/local.yml` (Web portal) |
+| The setup stops on `Clone testbed-webportal repository` or `Checkout requested version` | no access to github.com, or `testbed_webportal_url` is a local clone without this version | check the access, or remove `testbed_webportal_url` from `conf/local/local.yml` (Web portal) |
 | `http://localhost:8080/testbed/` answers 403 Forbidden | the portal is not built | `--tags webportal -e local_webportal_build=always`, or `./iotlab-local logs www` |
 | The portal shows "Local testbed API unreachable", the API refused the local user (HTTP 401) | the Apache configuration doesn't hold the password of `secrets/user` | `ansible-playbook -K playbooks/local/setup.yml --tags www` |
 | The portal shows "Local testbed API unreachable", no answer or HTTP 502/503 | the testbed manager or the LDAP is down | `./iotlab-local check`, `./iotlab-local logs testbed-manager` |

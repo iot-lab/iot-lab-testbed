@@ -80,8 +80,8 @@ local_www_url: "http://localhost:{{ local_www_port }}"
 # user): missing (when no portal is deployed), always, or never
 local_webportal_build: missing
 # testbed-webportal Vue 3 (API and websockets on the origin of the page):
-# the commit of dev/2026-12-07 with the local build mode. Not pushed yet:
-# set testbed_webportal_url to a local clone in conf/local/local.yml
+# a commit of its release-candidate branch, with the local build mode (not
+# in the released versions, v1.5 and earlier)
 testbed_webportal_version: 10358905b44b974dd7438987f0b22e7b4c57f429
 # npm run build:local (VUE_APP_IOTLAB_LOCAL=true, base /testbed/): no login,
 # signup, password reset, logout nor admin pages, the user of /api
