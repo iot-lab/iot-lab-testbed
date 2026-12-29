@@ -29,4 +29,4 @@ oar_testbed_manager_url: http://testbed-manager:8081/api
 tm_workers: 1
 # testbed manager image tag of the local testbed: sessions and personal
 # tokens of the web portal
-tm_version: 2.0.0-rc8
+tm_version: 2.0.0-rc10
